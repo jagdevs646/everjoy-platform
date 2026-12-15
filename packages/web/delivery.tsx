@@ -1,5 +1,5 @@
 import {hoursLabel,withinHours,type Hours} from '../shared/store-hours';
-import { FormEvent, lazy, Suspense, useState } from 'react';
+import { FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { api, ApiError, Order, Service } from './api';
 import { translate as t, uiLocale } from './i18n';
 import { go, useFormAction, useLoad } from './lib';
@@ -15,13 +15,21 @@ export type Booking={
   pickup_day:string;pickup_time:string;instructions:string;service_id:number;service_name:string;
   state:'REQUESTED'|'ACCEPTED'|'LINKED'|'DISPATCHED';order_id:number|null;order_no:string|null;order_status:Order['status']|null;
 };
-type Data={hours?:Hours & {open:boolean};addresses:Address[];rows:Booking[];today:string;lastDay:string};
+type Data={hours?:Hours & {open:boolean;timezone?:string;opensAt?:string;next?:{date:string;time:string}};addresses:Address[];rows:Booking[];today:string;lastDay:string};
 type Catalog=Pick<Service,'id'|'name'>[];
 const path='/me/delivery';
 const label=(a:Address)=>[a.house,a.locality,a.city,a.postcode,a.landmark].filter(Boolean).join(', ');
 export const tripTime=(b:Booking)=>new Date(b.pickup_day+'T'+b.pickup_time).toLocaleString(uiLocale(),{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
 export const tripStatus=(b:Booking)=>b.state==='REQUESTED'?t('Awaiting confirmation'):b.state==='ACCEPTED'?t('Pickup confirmed'):
   b.state==='DISPATCHED'?t('Out for delivery'):b.order_status==='READY'?t('Ready for delivery'):b.order_status==='WASHING'?t('Washing'):t('Laundry received');
+
+function bookingStatus(hours:NonNullable<Data['hours']>){
+  if(hours.open) return 'Counter open';
+  if(!hours.opensAt) return 'Bookings are closed';
+  return 'Bookings reopen '+new Date(hours.opensAt).toLocaleString(uiLocale(),{
+    timeZone:hours.timezone,weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short'
+  });
+}
 
 export function HomeDelivery({services,profileAddress}:{services:Catalog;profileAddress?:string}) {
   const list=useLoad(async()=>{
@@ -31,6 +39,14 @@ export function HomeDelivery({services,profileAddress}:{services:Catalog;profile
   const [screen,setScreen]=useState<'book'|'addresses'|null>(null);
   const {busy,error,submit}=useFormAction();
   const d=list.data;
+  const opensAt=d?.hours?.opensAt;
+  useEffect(()=>{
+    if(!opensAt) return;
+    const wait=Date.parse(opensAt)-Date.now();
+    if(wait<0) return;
+    const timer=setTimeout(()=>void list.reload(),wait+500);
+    return ()=>clearTimeout(timer);
+  },[opensAt,list.reload]);
   if(!d) return list.error ? <ErrorNote error={list.error} retry={list.reload}/> : null;
   const pending=d.rows.some(b=>!b.order_id);
   async function cancel(b:Booking){
@@ -53,8 +69,8 @@ export function HomeDelivery({services,profileAddress}:{services:Catalog;profile
         <button className="delivery-link" disabled={busy} onClick={()=>cancel(b)}>{t('Cancel pickup')}</button>}
     </div>)}
     {(error || list.error) && <ErrorNote error={error || list.error!} retry={list.reload}/>}
-    {d.hours && <p className="small">{d.hours.open?'Counter open':'Counter closed'}<br/> {hoursLabel(d.hours)}</p>}
-    {!pending && (services.length ? <Button tone="primary" block disabled={d.hours?.open===false} onClick={()=>setScreen('book')}>{t('Book a pickup')}</Button> :
+    {d.hours && <p className="small">{bookingStatus(d.hours)}<br/> {hoursLabel(d.hours)}</p>}
+    {!pending && (services.length ? <Button tone="primary" block onClick={()=>{setScreen('book');void list.reload();}}>{d.hours?.open===false?'Plan a pickup':t('Book a pickup')}</Button> :
       <p className="muted">{t('No services available')}</p>)}
     {screen && <BookingSheet data={d} services={services} profileAddress={profileAddress} booking={screen==='book'}
       reload={list.reload} close={()=>setScreen(null)}/>}
@@ -63,10 +79,10 @@ export function HomeDelivery({services,profileAddress}:{services:Catalog;profile
 
 function BookingSheet({data,services,profileAddress,booking,reload,close}:{data:Data;services:Catalog;profileAddress?:string;
   booking:boolean;reload:()=>Promise<void>;close:()=>void}){
-  const [edit,setEdit]=useState<Address|'new'|null>(booking && !data.addresses.length?'new':null);
+  const [edit,setEdit]=useState<Address|'new'|null>(booking && data.hours?.open!==false && !data.addresses.length?'new':null);
   const [chosen,setChosen]=useState(data.addresses[0]?.id);
   const [service,setService]=useState(services[0]?.id);
-  const [day,setDay]=useState(data.today);
+  const [day,setDay]=useState(data.hours?.next?.date??data.today);
   const [time,setTime]=useState('');
   const [instructions,setInstructions]=useState('');
   const {busy,error,submit}=useFormAction();
@@ -88,6 +104,7 @@ function BookingSheet({data,services,profileAddress,booking,reload,close}:{data:
     close={()=>setEdit(null)} saved={async id=>{await reload();setChosen(id);setEdit(null);}}/>;
   return <Sheet title={booking?t('Book a pickup'):t('Saved addresses')} onClose={close}>
     <form className="stack" onSubmit={book}>
+      {booking && data.hours?.open===false && <p role="status"><b>{bookingStatus(data.hours)}</b><br/>You can prepare your pickup here. Submit it when the counter opens.</p>}
       {booking && <p className="muted small">{t('We’ll collect and return your laundry at the same address.')}</p>}
       {data.addresses.map(a=><div className="delivery-address" key={a.id}>
         <label>{booking && <input type="radio" name="destination" checked={address.id===a.id} onChange={()=>setChosen(a.id)}/>}
@@ -111,7 +128,7 @@ function BookingSheet({data,services,profileAddress,booking,reload,close}:{data:
         <p className="small muted">{t('Staff will confirm your pickup. Final pricing depends on the laundry received.')}</p>
       </>}
       {error && <ErrorNote error={error}/>}
-       {booking && data.hours && <p role="status" className="small">{outside?(data.hours.open?'Choose a time during opening hours':'Bookings are closed'):'Counter hours'} · {hoursLabel(data.hours)}</p>}
+       {booking && data.hours && <p role="status" className="small">{outside && data.hours.open?'Choose a time during opening hours':'Counter hours'} · {hoursLabel(data.hours)}</p>}
       {booking && address && <Button disabled={outside} tone="primary"  busy={busy} type="submit">{t('Request pickup')}</Button>}
     </form>
   </Sheet>;

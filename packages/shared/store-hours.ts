@@ -15,3 +15,14 @@ export function hoursLabel(s:Hours){
   const days=names.length===7?'Daily':names.length===6&&!s.store_days.includes(7)?'Mon–Sat':names.join(', ');
   return days+' · '+(s.store_open===s.store_close?'24 hours':clock(s.store_open)+'–'+clock(s.store_close));
 }
+
+// Calendar days and current time must both use the outlet's time zone.
+export function nextOpening(s:Hours,today:string,time:string){
+  const day=new Date(today+'T12:00Z');
+  const start=s.store_open===s.store_close?'00:00':s.store_open;
+  for(let i=0;i<=7;i++){
+    const date=day.toISOString().slice(0,10);
+    if((i>0 || time<start) && openDay(s,date)) return {date,time:start};
+    day.setUTCDate(day.getUTCDate()+1);
+  }
+}

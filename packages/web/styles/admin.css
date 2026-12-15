@@ -686,3 +686,4 @@ html[data-theme='admin'] [hidden] { display: none !important; }
 .master-choices label { display:flex;gap:12px;align-items:center;padding:10px 2px;border-top:1px solid var(--line);cursor:pointer;overflow-wrap:anywhere }
 .master-choices input { flex:none }
 @media(max-width:680px){.master-entry{grid-template-columns:1fr;gap:10px}.master-entry button{justify-self:start}}
+.master-actions {display:flex;gap:8px;flex-wrap:wrap;align-items:center}

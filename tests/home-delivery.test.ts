@@ -1,5 +1,5 @@
 import { signInAdmin, signInStaff } from './sign-in.js';
-import {withinHours} from '../packages/shared/store-hours.js';
+import {withinHours,nextOpening} from '../packages/shared/store-hours.js';
 import request from 'supertest';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createApp } from '../apps/api/app.js';
@@ -8,6 +8,9 @@ import { addDays, dayKey } from '../apps/api/util.js';
 
 it('includes opening time but excludes closing time and closed days',()=>{
   const hours={store_days:[1,2,3,4,5,6],store_open:'08:00',store_close:'19:00'};
+  expect(nextOpening(hours,'2026-12-12','07:59')).toEqual({date:'2026-12-12',time:'08:00'});
+  expect(nextOpening(hours,'2026-12-12','19:00')).toEqual({date:'2026-12-14',time:'08:00'});
+  expect(nextOpening({...hours,store_close:'08:00'},'2026-12-13','09:00')).toEqual({date:'2026-12-14',time:'00:00'});
   expect(withinHours(hours,'2026-12-12','07:59')).toBe(false);
   expect(withinHours(hours,'2026-12-12','08:00')).toBe(true);
   expect(withinHours(hours,'2026-12-12','18:59')).toBe(true);

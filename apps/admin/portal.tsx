@@ -1553,6 +1553,39 @@ function WorkspaceTargets({places,ids,set}:{places:Place[];ids:number[];set:(ids
   </fieldset>;
 }
 
+function DeleteMaster({rows,service,done}:{rows:MasterRow[];service?:Service;done:()=>void}){
+  const [open,show]=useState(false);
+  const [ids,setIds]=useState<number[]>([]);
+  const {busy,error,submit}=useFormAction();
+  const place=rows[0].place;
+  const label=service?'Delete service':'Delete payment method';
+  const close=()=>{if(!busy) show(false);};
+  const remove=async()=>{
+    const assignments=service?rows.filter(r=>ids.includes(r.place.id)).map(r=>({
+      workspace:r.place.id,service:r.services.find(s=>s.name===service.name)!.id
+    })):[];
+    const ok=await submit(()=>service?
+      api('/admin/master/services',{method:'DELETE',body:{assignments}}):
+      api('/admin/master/payments/'+place.id,{method:'DELETE'}),
+      service?'Service deleted':'Payment method deleted');
+    if(ok){show(false);done();}
+  };
+  return <>
+    <Button size="sm" tone="danger" icon="trash" onClick={()=>{setIds(rows.length===1?[place.id]:[]);show(true);}}>Delete</Button>
+    {open && <Sheet title={label} onClose={close} footer={<>
+      <Button disabled={busy} onClick={close}>Cancel</Button>
+      <Button tone="danger" busy={busy} disabled={!ids.length} onClick={remove}>{label}</Button>
+    </>}>
+      <div className="stack">
+        {service?<><p>Delete <b>{service.name}</b> from {rows.length===1?<b>{place.name} · {place.code}</b>:'the selected locations'}? Existing orders and invoices will stay unchanged.</p>
+          {rows.length>1 && <WorkspaceTargets places={rows.map(r=>r.place)} ids={ids} set={setIds}/>}</>:
+          <p>Remove the UPI ID, payee name and QR code for <b>{place.name} · {place.code}</b>? GST, pickup rules and past payments will stay unchanged.</p>}
+        {error && <ErrorNote error={error}/>}
+      </div>
+    </Sheet>}
+  </>;
+}
+
 function Master({payments}:{payments:boolean}){
   const {can}=useEmployee();
   const data=useLoad(()=>api<{rows:MasterRow[]}>('/admin/master/'+(payments?'payments':'services')),[]);
@@ -1582,14 +1615,20 @@ function Master({payments}:{payments:boolean}){
     <div>
       {payments?filtered.map(r=><div key={r.place.id} className="master-entry">
         <div><b>{r.place.name} · {r.place.code}</b><small>{r.place.address || (r.place.kind==='CAMPUS'?'Campus':'Retail outlet')}</small></div>
-        <div>{r.payment.upi_id||'No UPI ID'}{r.payment.hasQr?' · QR uploaded':''}<small>GST {r.payment.gst_rate}% · {r.payment.pay_before_pickup?'Pay before pickup':'Payment can follow pickup'}</small></div>
-        {can('edit') && <Button size="sm" onClick={()=>pick(r)}>Edit & assign</Button>}
+        <div>{r.payment.upi_id||r.payment.upi_name||(r.payment.hasQr?'UPI':'No payment method')}{r.payment.hasQr?' · QR uploaded':''}<small>GST {r.payment.gst_rate}% · {r.payment.pay_before_pickup?'Pay before pickup':'Payment can follow pickup'}</small></div>
+        <div className="master-actions">
+          {can('edit') && <Button size="sm" onClick={()=>pick(r)}>Edit & assign</Button>}
+          {can('delete') && !!(r.payment.hasQr || r.payment.upi_id || r.payment.upi_name) && <DeleteMaster rows={[r]} done={done}/>}
+        </div>
       </div>):services.map(({service:s,ids})=><div key={s.id} className="master-entry">
         <div><b>{s.name}{!s.active?' · Hidden':''}</b><small>{places.filter(w=>ids.includes(w.id)).map(w=>w.name+' ('+w.code+')').join(', ')}</small></div>
         <div><b>{rupees(s.rate)} / {s.unit==='KG'?'kg':'piece'}</b>
           {places.some(w=>ids.includes(w.id)&&w.kind==='CAMPUS')&&<small>Hostel plan · {rupees(s.hosteler_rate)}{s.uses_allowance?' · Free kg apply':''}</small>}
           {!!s.garment_rates?.length && <small>{s.garment_rates.map(g=>g.name+' '+rupees(g.rate)).join(' · ')}</small>}</div>
-        {can('edit') && <Button size="sm" onClick={()=>edit({service:s,ids})}>Edit & assign</Button>}
+        <div className="master-actions">
+          {can('edit') && <Button size="sm" onClick={()=>edit({service:s,ids})}>Edit & assign</Button>}
+          {can('delete') && <DeleteMaster rows={rows.filter(r=>ids.includes(r.place.id))} service={s} done={done}/>}
+        </div>
       </div>)}
       {!(payments?filtered:services).length && <p>No matching entries.</p>}
     </div>

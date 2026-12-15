@@ -1,4 +1,4 @@
-import {withinHours,hoursLabel} from '../../../packages/shared/store-hours.js';
+import {withinHours,hoursLabel,nextOpening} from '../../../packages/shared/store-hours.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db, insertId, logActivity, notify } from '../db.js';
@@ -30,7 +30,11 @@ async function storeHours(){
   const s={store_open,store_close,store_days};
   const now=new Date();
   const time=now.toLocaleTimeString('en-GB',{timeZone:currentWorkspace().timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  return {...s,open:withinHours(s,dayKey(now),time)};
+  const today=dayKey(now);
+  const open=withinHours(s,today,time);
+  const next=open?undefined:nextOpening(s,today,time);
+  return {...s,open,timezone:currentWorkspace().timezone,next,
+    opensAt:next?localDateTimeIso(next.date,next.time):undefined};
 }
 async function allowed(req:unknown) {
   if (!await deliveryAllowed(actor(req),await getSettings())) throw new HttpError(403,'Home service is unavailable.');

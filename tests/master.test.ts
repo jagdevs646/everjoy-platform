@@ -49,3 +49,25 @@ it('keeps payment QRs tied to the intended UPI account',async()=>{
  await admin.put(url).set(h).send({...copy,upi_id:'two@bank',qr:'keep'}).expect(400);
  await admin.put(url).set(h).send({...copy,upi_id:'two@bank',qr:'remove'}).expect(200);
 });
+it('deletes only the chosen service and payment method, keeping location rules',async()=>{
+ const url='/api/admin/master/';
+ const staff=request.agent(app);await signInStaff(staff,'STAFF1');
+ await staff.delete(url+'payments/1').set('x-ej','1').expect(403);
+ await admin.delete(url+'payments/99999').set(h).expect(403);
+ const payments=async()=> (await admin.get(url+'payments').set(h)).body.rows;
+ const before=await payments();
+ await admin.delete(url+'payments/1').set(h).expect(200);
+ const after=await payments();
+ expect(after[0].payment).toEqual({...before[0].payment,upi_id:'',upi_name:'',hasQr:false});
+ expect(after.slice(1)).toEqual(before.slice(1));
+ const services=async()=> (await admin.get(url+'services').set(h)).body.rows;
+ const initial=await services();
+ const service=initial[0].services[0].id;
+ const remove=(assignments:object[])=>admin.delete(url+'services').set(h).send({assignments});
+ await remove([{workspace:1,service},{workspace:2,service:999999}]).expect(409);
+ expect(await services()).toEqual(initial);
+ await remove([{workspace:1,service}]).expect(200);
+ const updated=await services();
+ expect(updated[0].services).toEqual(initial[0].services.slice(1));
+ expect(updated.slice(1)).toEqual(initial.slice(1));
+});

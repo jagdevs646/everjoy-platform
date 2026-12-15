@@ -1,6 +1,6 @@
 {
   "name": "everjoy-platform",
-  "version": "2.0.10",
+  "version": "2.0.11",
   "private": true,
   "scripts": {
     "dev": "concurrently -k -n api,customers,staff,admin \"npm:dev:api\" \"npm:dev:customer\" \"npm:dev:staff\" \"npm:dev:admin\"",

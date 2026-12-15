@@ -36,6 +36,27 @@ master.get('/admin/master/:kind',handle(async(req,res)=>{
 
 // Keep the local service IDs referenced by orders. Only explicitly removed assignments
 // are archived, so editing a subset doesn't affect other locations.
+master.delete('/admin/master/services',handle(async(req,res)=>{
+  const actor=req as AuthedRequest;
+  const {assignments}=parse(z.object({assignments:z.array(z.object({workspace:zId,service:zId})).min(1).max(500)}),req.body);
+  await outsideWorkspace(()=>db.tx(async()=>{
+    for(const w of await locations(actor,assignments.map(a=>a.workspace))) await inWorkspace(w,async()=>{
+      const id=assignments.find(a=>a.workspace===w.id)!.service;
+      const old=await db.get<{name:string}>('SELECT name FROM services WHERE workspace_id=? AND id=? AND deleted_at IS NULL',[w.id,id]);
+      if(!old) throw new HttpError(409,'The service changed. Refresh and retry.');
+      await archiveService(actor.user.id,w,id,old.name);
+    });
+  }));
+  res.json({ok:true});
+}));
+
+async function archiveService(actor:number,w:{id:number;name:string},id:number,name:string){
+  if(!await db.get('SELECT id FROM services WHERE workspace_id=? AND id<>? AND active=1 AND deleted_at IS NULL',[w.id,id]))
+    throw new HttpError(400,'Keep an active service in '+w.name+'.');
+  await db.run('UPDATE services SET active=0,deleted_at=? WHERE workspace_id=? AND id=?',[nowIso(),w.id,id]);
+  await logActivity(actor,'SERVICE_DELETED','service',id,name);
+}
+
 master.put('/admin/master/services',handle(async(req,res)=>{
   const user=(req as AuthedRequest).user;
   const b=parse(z.object({workspaces:z.array(zId).max(500),remove:z.array(zId).default([]),previous:z.string().trim().min(2).optional(),
@@ -50,13 +71,9 @@ master.put('/admin/master/services',handle(async(req,res)=>{
       const removing=b.remove.includes(w.id);
       if(removing && !old) throw new HttpError(409,'The service changed. Refresh and retry.');
       if(old && !b.previous && !b.replace) throw new HttpError(409,'A service with this name already exists in '+w.name+'. Edit it instead.');
-      if(old?.active && (removing||!s.active) && !await db.get('SELECT id FROM services WHERE id<>? AND active=1 AND deleted_at IS NULL',[old.id]))
+      if(removing) return archiveService(user.id,w,old!.id,b.previous!);
+      if(old?.active && !s.active && !await db.get('SELECT id FROM services WHERE id<>? AND active=1 AND deleted_at IS NULL',[old.id]))
         throw new HttpError(400,'Keep an active service in '+w.name+'.');
-      if(removing){
-        await db.run('UPDATE services SET active=0,deleted_at=? WHERE workspace_id=? AND id=?',[nowIso(),w.id,old!.id]);
-        await logActivity(user.id,'SERVICE_DELETED','service',old!.id,b.previous);
-        return;
-      }
       const values=[s.name,s.unit,s.rate,s.hosteler_rate,Number(s.uses_allowance),Number(s.active),s.sort,JSON.stringify(s.garment_rates)];
       if(!old && !has(user,'create')) throw denied();
       if(await db.get('SELECT id FROM services WHERE lower(name)=lower(?) AND id<>? AND deleted_at IS NULL',[s.name,old?.id??0]))
@@ -95,6 +112,21 @@ master.put('/admin/master/payments',photoUpload.single('qr'),handle(async(req,re
         await storeFile(image.mime,image.mime==='image/png'?'.png':image.mime==='image/webp'?'.webp':'.jpg',Buffer.from(image.data)):await savePhoto(req.file!);
       await saveSettings(actor.user.id,{...payment,upi_qr_file:next});
       if(before.upi_qr_file && next!==before.upi_qr_file) await removeFile(before.upi_qr_file);
+    });
+  }));
+  res.json({ok:true});
+}));
+
+// Delete only the saved payment method. Tax, collection policy and ledger entries survive.
+master.delete('/admin/master/payments/:id',handle(async(req,res)=>{
+  const actor=req as AuthedRequest;
+  const id=parse(z.coerce.number().int().positive(),req.params.id);
+  await outsideWorkspace(()=>db.tx(async()=>{
+    const [place]=await locations(actor,[id]);
+    await inWorkspace(place,async()=>{
+      const {upi_qr_file}=await getSettings();
+      await saveSettings(actor.user.id,{upi_id:'',upi_name:'',upi_qr_file:''});
+      if(upi_qr_file) await removeFile(upi_qr_file);
     });
   }));
   res.json({ok:true});
