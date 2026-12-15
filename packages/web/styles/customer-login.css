@@ -1,0 +1,29 @@
+.public .auth-home { color:inherit; text-decoration:none; }
+.public .category-chooser > a {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:14px;
+  align-items:center; padding:16px 14px; border:1px solid var(--line);
+  color:var(--ink); border-radius:var(--radius); text-decoration:none;
+}
+.public .category-chooser > a:hover { border-color:var(--focus); background:var(--surface-2); }
+.category-chooser i { display:grid; place-items:center; width:44px; height:44px; border-radius:14px; background:#ece9fa; color:#5b49a3; }
+.category-chooser a + a i { background:#e2edff; color:#2459c9; }
+.category-chooser b { font-weight:750; font-size:1.1rem; }
+.category-chooser small { display:block; margin-top:.15rem; color:var(--ink-2); font-size:.9rem; }
+.public .auth-card .auth-back { justify-self:start; color:var(--accent-text); background:none; border:none; padding:0; min-height:36px; }
+.account-location {
+  display:flex; align-items:center; gap:.625rem;
+  padding:.25rem .75rem; background:var(--surface-2); border-radius:var(--radius-sm);
+}
+.account-location > span { flex:1; font-weight:650; overflow-wrap:anywhere; }
+.account-location > svg { flex-shrink:0; color:var(--accent-text); }
+.account-location button, .login-methods button { min-height:44px; font-weight:650; color:var(--accent-text); }
+.login-methods { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0 12px; margin-block:-9px; }
+.otp-delivery { font-size:.925rem; color:var(--ink-2); }
+.public .customer-signin .login-setup { border-color:var(--line); border-bottom:0; padding-block:6px 0; }
+.customer-signin .login-links { margin-top:-10px; padding-inline:6px; }
+.location-picker ul { list-style:none; max-height:min(42vh, 16rem); margin:.5rem 0 0; padding:.3rem; overflow:auto; border-radius:var(--radius-sm); border:1px solid var(--line); }
+.location-picker li { display:flex; align-items:center; gap:12px; justify-content:space-between; cursor:pointer; min-height:48px; padding:.625rem; border-radius:.5rem; overflow-wrap:anywhere; }
+.location-picker li[aria-disabled] { cursor:default; color:var(--ink-2); }
+.location-picker li small { font-size:.875rem; color:var(--ink-2); }
+.location-picker li[aria-selected=true] { background:var(--accent-soft); color:var(--accent-text); font-weight:650; }
+.location-picker li[aria-selected=false]:hover { background:var(--surface-2); }

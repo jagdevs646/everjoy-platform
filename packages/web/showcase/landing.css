@@ -1,0 +1,80 @@
+.ej-site { background:white; color:#10244a; --brand:#195be5; --ink:#10244a; overflow-wrap:anywhere; }
+.ej-site :is(header,footer) { max-width:1390px; margin:auto; padding:16px 6%; display:flex; align-items:center; gap:28px; }
+.ej-site .brand { margin-right:auto; }
+.ej-site a,.ej-site button { text-decoration:none; color:inherit; font-weight:700; }
+.ej-site button { background:none; border:0; padding:0; }
+.ej-site .language-picker span { position:absolute; clip-path:inset(100%); }
+.ej-site .language-picker select { border:none; width:98px; padding:0; background:white; }
+.ej-site .ej-action { background:var(--brand); color:white; border-radius:40px; padding:0 24px; min-height:44px; display:inline-flex; align-items:center; justify-content:center; gap:10px; }
+.ej-site .ej-action:hover { background:#123fbb; }
+.ej-site :is(a,button):hover:not(.ej-action) { color:var(--brand); }
+.ej-hero { background:linear-gradient(100deg,#eff8ff,#b1ddfc); display:grid; grid-template-columns:1fr 1fr; align-items:center; padding-inline:max(5%, (100% - 1220px)/2); overflow:hidden; }
+.ej-intro { z-index:1; padding:56px 0; }
+.ej-site h1 { font-size:clamp(44px,5.65vw,80px); letter-spacing:-.055em; line-height:1.03; }
+.ej-site em { display:block; font-style:normal; color:var(--brand); }
+.ej-site main p { max-width:445px; font-size:clamp(17px,1.5vw,21px); line-height:1.55; color:#394f6e; margin:22px 0 30px; }
+.ej-links { display:flex; align-items:center; gap:18px 26px; flex-wrap:wrap; }
+.ej-links .ej-action { min-height:52px; }
+.ej-intro .ej-links { gap:12px; }
+.ej-intro .ej-action { padding:10px 18px; }
+.ej-intro .ej-local { background:white; color:#08634e; }
+.ej-intro .ej-local:hover { color:white; background:#08634e; }
+.ej-links button span { font-size:20px; }
+.ej-photo { position:relative; align-self:stretch; min-height:clamp(500px,45vw,640px); }
+.ej-photo img { position:absolute; height:100%; width:110%; left:0; max-width:none; object-fit:fill; mask-image:linear-gradient(90deg,transparent,black 10%,black 94%,transparent); }
+.ej-photo .ej-ready { position:absolute; left:0; bottom:14%; font-weight:700; display:flex; align-items:center; gap:10px; padding:10px 20px 10px 10px; border-radius:40px; background:white; box-shadow:0 12px 32px #0b357533; animation:ej-float 2s ease-in-out 2 alternate; }
+.ej-ready i { display:grid; place-items:center; border-radius:50%; background:#cbf7e5; color:#00744f; width:32px; height:32px; }
+@keyframes ej-float { to { transform:translateY(-7px) } }
+.ej-gallery { padding:clamp(48px,6vw,90px) max(6%, (100% - 1120px)/2); display:grid; grid-template-columns:1fr 1fr; align-items:center; gap:8%; outline:none; }
+.ej-copy h2 { color:var(--brand); font-size:1.15rem; }
+.ej-copy .ej-links { margin-top:32px; }
+.ej-copy .ej-links .ej-action { padding-block:10px; text-align:center; }
+.ej-copy h3 { font-size:clamp(34px,4vw,56px); letter-spacing:-.045em; line-height:1.08; margin-top:14px; }
+.ej-controls { display:flex; align-items:center; }
+.ej-controls button { width:46px; height:46px; border-radius:100%; font-size:23px; border:1px solid #ccd7ec; }
+.ej-controls button[aria-pressed] { width:32px; border:none; display:grid; place-items:center; }
+.ej-controls button[aria-pressed]::before { content:''; width:9px; height:9px; background:#c7d3e7; border-radius:9px; }
+.ej-controls button[aria-pressed=true]::before { width:24px; background:var(--brand); }
+.ej-stage { grid-area:1/1; background:radial-gradient(circle,#c3d9ff 48%,#eaf2ff 48.3%); border-radius:32px; display:grid; justify-items:center; padding:32px 0; overflow:hidden; touch-action:pan-y pinch-zoom; }
+.ej-stage img { width:min(75%,260px); height:auto; aspect-ratio:390/800; box-sizing:content-box; border:7px solid #142443; border-radius:29px; box-shadow:0 18px 30px #132f6529; animation:ej-enter .35s ease-out; }
+@keyframes ej-enter { from { opacity:.4; transform:translateY(12px) } }
+.ej-retail { --brand:#5b49a3; background:#f7f5ff; color:#27203f; }
+.ej-retail .ej-stage { grid-column:2; background:radial-gradient(circle,#c3b2e7 48%,#ece9fa 48.3%); padding-bottom:16px; }
+.ej-retail .ej-stage img { border-color:#302747; }
+.ej-retail .ej-controls button { border-color:#d9cff1; }
+.ej-retail .ej-controls button[aria-pressed=false]::before { background:#a48fda; }
+.ej-retail .ej-stage small { color:#40375f; margin-top:14px; }
+.ej-retail .ej-action:hover { background:#473684; }
+html:not([lang=en]) .ej-site :is(h1,h3) { line-height:1.35; letter-spacing:normal; font-size:clamp(32px,4vw,56px); }
+@media(max-width:800px) {
+  .ej-site :is(header,footer) { padding:12px 4%; gap:10px; }
+  .ej-download { display:none; }
+  .ej-site .brand-word { font-size:15px; }
+  .ej-site .brand { gap:4px; }
+  .ej-site .brand-mark { width:23px; }
+  .ej-site .language-picker select { width:74px; font-size:13px; }
+  .ej-site header .ej-action { padding:0 13px; font-size:14px; }
+  .ej-hero { grid-template-columns:100%; padding:0; text-align:center; background:linear-gradient(#f2faff,#b2ddfc); }
+  .ej-intro { padding:42px 4% 0; }
+  .ej-site h1 { font-size:clamp(36px,11vw,62px); }
+  .ej-site main p { margin:16px auto 22px; }
+  .ej-links,.ej-controls { justify-content:center; gap:12px; font-size:15px; }
+  .ej-links .ej-action { padding:0 16px; min-height:46px; }
+  .ej-photo { min-height:0; height:min(94vw,490px); }
+  .ej-photo img { width:100%; left:0; mask-image:linear-gradient(transparent,black 22%); object-fit:contain; }
+  .ej-photo .ej-ready { left:8%; bottom:6%; font-size:14px; padding:6px 14px 6px 6px; }
+  .ej-gallery { display:flex; flex-direction:column; text-align:center; gap:22px; }
+  .ej-stage { width:100%; }
+  .ej-stage img { width:min(80%,230px); }
+}
+@media(max-width:375px) { .ej-site header .brand-word b { display:none; } }
+@media (max-width:1000px) {
+  .ej-intro .ej-links { gap:8px; }
+  .ej-intro .ej-action { font-size:14px; gap:4px; padding:8px 10px; }
+}
+@media (max-width:460px) {
+  html[lang=ta] .ej-site header .brand-word b { display:none; }
+  .ej-site header .brand-word { white-space:nowrap; }
+  .ej-site header .ej-action { text-align:center; padding:6px 10px; }
+  .ej-intro .ej-action { flex:1 1 auto; max-width:320px; }
+}

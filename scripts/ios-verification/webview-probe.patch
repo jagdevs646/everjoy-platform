@@ -1,0 +1,138 @@
+diff --git a/ios/App/App/SceneDelegate.swift b/ios/App/App/SceneDelegate.swift
+index 61b5cf1..b08d7a1 100644
+--- a/ios/App/App/SceneDelegate.swift
++++ b/ios/App/App/SceneDelegate.swift
+@@ -1,5 +1,8 @@
+ import UIKit
+ import Capacitor
++#if targetEnvironment(simulator)
++import WebKit
++#endif
+
+ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+     var window: UIWindow?
+@@ -30,7 +33,124 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+ class EverjoyBridgeViewController: CAPBridgeViewController {
+     override open func capacitorDidLoad() {
+         bridge?.registerPluginInstance(PrivacyScreenPlugin())
++#if targetEnvironment(simulator)
++        Task { await verifySignIn() }
++#endif
+     }
++
++#if targetEnvironment(simulator)
++    private func verifySignIn() async {
++        NSLog("Everjoy simulator sign-in check started")
++        for _ in 0..<120 {
++            guard let web = bridge?.webView else {
++                try? await Task.sleep(nanoseconds: 500_000_000)
++                continue
++            }
++            let ready = try? await web.evaluateJavaScript(
++                "document.querySelector('.login-setup') !== null", in: nil, contentWorld: .page
++            )
++            if ready as? Bool == true {
++                await verifySignInRoutes(web)
++                return
++            }
++            try? await Task.sleep(nanoseconds: 500_000_000)
++        }
++        writeVerification("Sign-in did not appear")
++    }
++
++    private func verifySignInRoutes(_ web: WKWebView) async {
++        do {
++            let result = try await web.callAsyncJavaScript(#"""
++                const wait = async predicate => {
++                  for (let n = 0; n < 100; n++) {
++                    if (predicate()) return;
++                    await new Promise(resolve => setTimeout(resolve, 100));
++                  }
++                  throw new Error('Timed out: ' + predicate);
++                };
++                const click = selector => document.querySelector(selector).click();
++                const heading = text => document.querySelector('h1')?.textContent === text;
++                const tag = document.querySelector('.demo-tag').getBoundingClientRect();
++                const links = [...document.querySelectorAll('.login-setup a')];
++                const animation = getComputedStyle(document.querySelector('.demo-tag-hanger')).animationName;
++                if (document.documentElement.dataset.device !== 'app' || tag.width < 100 ||
++                    animation !== (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'tag-swing') ||
++                    document.documentElement.scrollWidth > innerWidth || links.length !== 3 ||
++                    links.some(link => link.getBoundingClientRect().height < 44)) {
++                  throw new Error('Missing or clipped app artwork or account actions');
++                }
++                for (const [route, title, input] of [
++                  ['register', 'Register', '[autocomplete="tel-national"]'],
++                  ['claim', 'Have a claim code?', '[autocomplete="one-time-code"]'],
++                  ['customer', 'Create a customer account', '[autocomplete="street-address"]']
++                ]) {
++                  click('.login-setup a[href="#/' + route + '"]');
++                  await wait(() => heading(title) && document.querySelector(input));
++                  click('.auth-back');
++                  await wait(() => heading('Sign in'));
++                }
++                click('.login-recovery');
++                await wait(() => heading('Forgot password'));
++                click('.auth-back');
++                await wait(() => heading('Sign in'));
++                if (!document.querySelector('.login-links a[href="guide/students.html"]')) {
++                  throw new Error('Student guide unavailable');
++                }
++                const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
++                for (const [selector, value] of [['[autocomplete=username]', 'ADMIN'], ['input[type=password]', 'Everjoy@123']]) {
++                  const input = document.querySelector(selector);
++                  set.call(input, value);
++                  input.dispatchEvent(new Event('input', { bubbles: true }));
++                }
++                document.querySelector('form.auth-card').requestSubmit();
++                await wait(() => document.querySelector('.ad-context'));
++                location.hash = '/w/CAMPUS/register?from=';
++                const cell = label => document.querySelector('.order-ledger td[data-label="' + label + '"]');
++                await wait(() => cell('Room no.') && cell('Hostel no.'));
++                if (['Room no.', 'Hostel no.'].some(label => !cell(label).getBoundingClientRect().height)) {
++                  throw new Error('Room and hostel must each be visible in Orders');
++                }
++                location.hash = '/w/CAMPUS/students?status=LEFT&q=QAROSTER';
++                const deleteButton = () => [...document.querySelectorAll('.filters button')].find(button => button.textContent === 'Delete permanently');
++                await wait(() => document.querySelectorAll('.ledger tbody input[type=checkbox]').length === 2);
++                if (!deleteButton()?.disabled) throw new Error('Delete must require selection');
++                click('.student-selection input');
++                await wait(() => document.querySelectorAll('.ledger tbody input:checked').length === 2 && !deleteButton()?.disabled);
++                deleteButton().click();
++                const confirm = () => [...document.querySelectorAll('[role=dialog] button')].find(button => button.textContent === 'Delete permanently');
++                await wait(confirm);
++                if (document.documentElement.scrollWidth > innerWidth) throw new Error('Student confirmation overflows');
++                confirm().click();
++                await wait(() => document.querySelector('.ad-main')?.textContent.includes('Nobody has been removed'));
++                location.hash = '/w/CAMPUS/students?status=UNCLAIMED&q=QACODES';
++                await wait(() => document.querySelector('.ledger tbody tr')?.textContent.includes('QA Access Codes'));
++                click('.student-selection input');
++                await wait(() => document.querySelector('.student-bulk-actions')?.textContent.includes('Email access codes'));
++                [...document.querySelectorAll('.ledger tbody button')].find(button => button.textContent === 'View access code').click();
++                await wait(() => [...document.querySelectorAll('[role=dialog] td')].some(cell => /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(cell.textContent)));
++                click('[role=dialog] [aria-label=Close]');
++                [...document.querySelectorAll('.filters button')].find(button => button.textContent === 'Resend codes to unclaimed students').click();
++                await wait(() => [...document.querySelectorAll('[role=dialog] button')].some(button => button.textContent === 'Resend access code email'));
++                return 'PASS iOS WKWebView: sign-in, roster and access-code actions at ' + innerWidth + ' CSS px';
++                """#, arguments: [:], in: nil, contentWorld: .page)
++            writeVerification(result as? String ?? "Missing WebView result")
++        } catch {
++            writeVerification(String(describing: error))
++        }
++    }
++
++    private func writeVerification(_ result: String) {
++        NSLog("Everjoy simulator sign-in check: %@", result)
++        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
++        do {
++            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
++            try result.write(to: folder.appendingPathComponent("sign-in-verification.txt"), atomically: true, encoding: .utf8)
++        } catch {
++            NSLog("Could not save the sign-in result: %@", String(describing: error))
++        }
++    }
++#endif
++
+ }
+
+ // MARK: - PrivacyScreen (iPhone)
