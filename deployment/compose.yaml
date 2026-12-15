@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set database password}
+      POSTGRES_DB: everjoy
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d everjoy"]
+      interval: 5s
+      retries: 15
+  api:
+    build: {context: .., dockerfile: deployment/Dockerfile, target: api}
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db/everjoy?sslmode=disable
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?required}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?required}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?required}
+      CUSTOMER_URL: ${CUSTOMER_URL:?required}
+      TRUST_PROXY: "1"
+    restart: unless-stopped
+  web:
+    build: {context: .., dockerfile: deployment/Dockerfile, target: web}
+    ports: ["127.0.0.1:8080:80"]
+    depends_on: [api]
+    restart: unless-stopped
+volumes:
+  pgdata:
