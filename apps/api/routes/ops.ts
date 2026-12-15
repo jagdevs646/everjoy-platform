@@ -285,6 +285,7 @@ router.post('/ops/orders', handle(async (req, res) => {
 }));
 
 const orderFilters = z.object({
+  account_tag:z.enum(['','campus','retail','walk_in']).optional(), 
   customerType:z.enum(['STUDENT','NON_STUDENT']).optional(), customerId:zId.optional(),
   status: z.string().optional(), q: z.string().optional(), from: z.string().optional(), to: z.string().optional(),
   hostel: z.string().optional(), payment: z.string().optional(), limit: z.coerce.number().int().optional(), offset: z.coerce.number().int().min(0).optional(),

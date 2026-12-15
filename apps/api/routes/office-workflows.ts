@@ -21,12 +21,12 @@ const savedView = z.object({
     status: z.enum(['', 'OPEN', 'LATE', 'UNCONFIRMED', 'AGED_UNSIGNED', 'DISPUTED', 'AGED_READY', 'RECEIVED',
       'WASHING', 'READY', 'DELIVERED', 'CANCELLED']).optional(),
     hostel: z.string().trim().max(100).optional(),
-    customerType: z.enum(['', 'STUDENT', 'NON_STUDENT']).optional(),
+    account_tag:z.enum(['','campus','retail','walk_in']).optional(), customerType: z.enum(['', 'STUDENT', 'NON_STUDENT']).optional(),
     payment: z.enum(['', 'DUE', 'PAID', 'WAIVED', 'NONE']).optional(),
     section: z.enum(['laundry', 'money']).optional(),
   }),
 }).superRefine(({ page, dateMode, filters }, ctx) => {
-  const allowed = page === 'register' ? ['from','to','status','hostel','customerType','payment'] : ['from','to','section'];
+  const allowed = page === 'register' ? ['from','to','status','hostel','account_tag','customerType','payment'] : ['from','to','section'];
   if (Object.keys(filters).some(key => !allowed.includes(key))) {
     ctx.addIssue({ code: 'custom', message: 'Choose filters from this page.' });
   }

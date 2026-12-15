@@ -341,7 +341,7 @@ const ackText = (ack: unknown, at: unknown) => {
 router.get('/admin/export', handle(async (req, res) => {
   const r = parse(z.object({
     from: zDate.optional(), to: zDate.optional(), status: z.string().optional(), hostel: z.string().optional(),
-    summary: z.literal('money').optional(), payment: z.string().optional(), customerType: z.enum(['STUDENT','NON_STUDENT']).optional(), q: z.string().max(200).optional(),
+    account_tag:z.enum(['','campus','retail','walk_in']).optional(), summary: z.literal('money').optional(), payment: z.string().optional(), customerType: z.enum(['STUDENT','NON_STUDENT']).optional(), q: z.string().max(200).optional(),
   }).refine(r => !r.from || !r.to || r.from <= r.to, 'Start date must be before end date'), req.query);
   if (r.summary && (!r.from || !r.to)) throw new HttpError(400, 'Choose a date range for the money report.');
   const { rows, total } = r.summary ? { rows: [], total: 0 } : await listOrders({ ...r, limit: 5000, includeDeleted: true });
@@ -372,7 +372,9 @@ router.get('/admin/export', handle(async (req, res) => {
     'Student Confirmed Drop-off': ackText(o.dropoff_ack, o.dropoff_ack_at),
     'Student Confirmed Collection': ackText(o.pickup_ack, o.pickup_ack_at),
     'Extra kg': o.extra_kg,
-    'Customer type': o.customer_type==='NON_STUDENT'?'Non-student':'Student',
+    'Category': o.account_tag==='campus'?'Campus B2B2C':'Retail B2C',
+    'Customer type': o.account_tag==='campus'?'Campus Students':o.account_tag==='retail'?'Registered (App Users)':'Unregistered (Walk-In Customers)',
+    'Account tag':o.account_tag,
     'Payment mode at intake': o.intake_mode ?? '',
     'Subtotal (₹)': o.subtotal ?? '', 'Express fee (₹)':o.express_fee ?? '', 'GST rate (%)':o.gst_rate ?? '', 'GST (₹)':o.gst_amount ?? '',
     'Amount (₹)': o.amount,

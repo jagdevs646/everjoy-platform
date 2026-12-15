@@ -297,6 +297,16 @@ export async function migrate() {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_institution_email ON students (workspace_id, lower(email)) WHERE email IS NOT NULL;
     DROP INDEX IF EXISTS idx_students_email_u;
   `);
+  await db.tx(async () => {
+    const name='order-segment-v1';
+    if(db.dialect==='postgres') await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
+    if(await db.get('SELECT name FROM schema_versions WHERE name=?',[name])) return;
+    await db.run("ALTER TABLE orders ADD COLUMN account_tag TEXT NOT NULL DEFAULT 'campus' CHECK(account_tag IN ('campus','retail','walk_in'))");
+    await db.run("UPDATE orders SET account_tag=CASE WHEN student_id IN (SELECT id FROM users WHERE account_type='CUSTOMER') THEN 'retail' ELSE 'walk_in' END WHERE customer_type='NON_STUDENT'");
+    await db.run("CREATE INDEX idx_account_orders ON orders(workspace_id,account_tag,day_key)");
+    await db.run("CREATE INDEX idx_user_mobile ON users(workspace_id,mobile) WHERE role='STUDENT'");
+    await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
+  });
   await migrateStaffPermissions();
   await migrateInvoices();
   await migrateInvoiceCards();

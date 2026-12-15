@@ -1844,6 +1844,10 @@ it('allows staff to delete incoming and washing orders but rejects Ready and ord
   const update = (agent: Agent, id: number, status: string) => post(agent, '/api/ops/orders/status', { ids: [id], status });
   const received = (await order(student.id, 1, 2).expect(201)).body;
   await remove(student.agent, received.id).expect(403);
+  await remove(staff, received.id).expect(403);
+  const {db}=await import('../apps/api/db.js');
+  const {roleDefaults}=await import('../packages/shared/access.js');
+  await db.run("UPDATE employee_access SET permissions=? WHERE user_id=(SELECT id FROM users WHERE login_id='COUNTER1')",[JSON.stringify([...roleDefaults.STORE_STAFF,'delete'])]);
   await remove(staff, received.id).expect(200);
   expect((await staff.get('/api/ops/orders').query({ q: received.order_no }).expect(200)).body.total).toBe(0);
   const archived = (await admin.get('/api/ops/orders').query({ q: received.order_no, status: 'CANCELLED' }).expect(200)).body.rows[0];

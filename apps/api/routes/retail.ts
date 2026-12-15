@@ -27,7 +27,7 @@ const intake = profileInput.extend({
 });
 type Profile = z.output<typeof profileInput>;
 type Customer = Profile & { user_id:number; account_type:'CUSTOMER'|'GUEST'; active:number; orders:number };
-const customerSql = `SELECT c.user_id,c.mobile,c.address,u.name,u.account_type,u.active,c.email,u.created_at,COALESCE(cs.logins,0) AS logins,cs.last_login,cs.support,
+const customerSql = `SELECT c.user_id,c.mobile,c.address,u.name,u.account_type,CASE WHEN u.account_type='CUSTOMER' THEN 'retail' ELSE 'walk_in' END AS account_tag,u.active,c.email,u.created_at,COALESCE(cs.logins,0) AS logins,cs.last_login,cs.support,
   (SELECT AVG(r.stars) FROM service_ratings r JOIN orders ro ON ro.id=r.order_id WHERE ro.student_id=c.user_id AND ro.deleted_at IS NULL) AS rating,
   (SELECT COUNT(*) FROM orders o WHERE o.student_id=c.user_id AND o.deleted_at IS NULL AND o.status!='CANCELLED') AS orders
   FROM customers c JOIN users u ON u.id=c.user_id LEFT JOIN customer_stats cs ON cs.user_id=c.user_id`;

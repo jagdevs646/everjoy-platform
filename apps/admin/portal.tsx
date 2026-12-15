@@ -430,7 +430,7 @@ const REGISTER_MIN_WIDTHS: Record<string, number> = {
 const REGISTER_COLUMN_KEYS = Object.keys(REGISTER_MIN_WIDTHS);
 
 function Register({ open, retail, version, place }: { open: Openers; retail:boolean; version:number; place: Place }) {
-  const defaults = { q: '', customerType: '', from: officeDate(place).slice(0, 7) + '-01', to: '', status: '', hostel: '', payment: '' };
+  const defaults = { q: '', account_tag:'', customerType: '', from: officeDate(place).slice(0, 7) + '-01', to: '', status: '', hostel: '', payment: '' };
   const [f, setF] = useState(() => officeFilters(defaults));
   const [expanded, setExpanded] = useState(false);
   const update = (next: typeof f) => { setF(next); replaceOfficeFilters(next); };
@@ -472,6 +472,7 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
         {!retail && <select value={f.hostel} onChange={set('hostel')} aria-label={translate("Hostel")}>
           <option value="">{translate("All hostels")}</option>{hostels.data?.hostels.map(h => <option key={h.id}>{h.name}</option>)}
         </select>}
+        {retail && <select aria-label="Retail B2C" value={f.account_tag} onChange={set('account_tag')}><option value="">Retail B2C</option><option value="retail">Registered (App Users)</option><option value="walk_in">Unregistered (Walk-In Customers)</option></select>}
         {!retail && <select value={f.customerType} onChange={set('customerType')} aria-label={translate("Customer type")}>
           <option value="">{translate("Any customer type")}</option><option value="STUDENT">{translate("Student")}</option><option value="NON_STUDENT">{translate("Non-student")}</option>
         </select>}
