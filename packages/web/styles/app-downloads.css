@@ -1,0 +1,7 @@
+.apk-links { border-top:1px solid var(--line); padding-top:14px; text-align:center; }
+.apk-links strong { font-size:.85rem; color:var(--ink-2); }
+.apk-links > div { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin-top:8px; }
+.apk-links > div > a { display:inline-flex; gap:5px; align-items:center; justify-content:center; min-height:42px; padding:7px 10px; border:1px solid var(--line); border-radius:10px; font-size:.9rem; color:var(--accent-text); font-weight:650; text-decoration:none; }
+.apk-links a:hover, .apk-links a:focus-visible { text-decoration:underline; }
+.ad-account .apk-links { padding:8px; }
+.ad-account[open] > div { max-height:70dvh; overflow-y:auto; }

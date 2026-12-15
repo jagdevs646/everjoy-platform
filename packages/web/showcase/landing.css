@@ -78,3 +78,8 @@ html:not([lang=en]) .ej-site :is(h1,h3) { line-height:1.35; letter-spacing:norma
   .ej-site header .ej-action { text-align:center; padding:6px 10px; }
   .ej-intro .ej-action { flex:1 1 auto; max-width:320px; }
 }
+
+.ej-site .ej-mobile-apk { display:none; }
+@media(max-width:800px) {
+  .ej-site .ej-mobile-apk { display:flex; align-items:center; justify-content:center; gap:7px; padding:11px; color:var(--accent-text); background:var(--surface); border-top:1px solid var(--line); font-weight:650; }
+}

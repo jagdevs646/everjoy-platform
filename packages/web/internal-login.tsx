@@ -1,3 +1,4 @@
+import {AppDownloads} from './app-downloads';
 import { useState, type FormEvent } from 'react';
 import { api, type SignedIn, type User } from './api';
 import { useFormAction } from './lib';
@@ -117,6 +118,7 @@ export function InternalLogin({ portal, onSignedIn }: Props) {
               </button>}
               <button type="button" disabled={busy} onClick={() => changeMode('reset')}>{t('Forgot password?')}</button>
             </div>}
+          {!challenge && !reset && <AppDownloads portal={portal}/>}
         </form>
       </main>
     </div>

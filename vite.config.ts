@@ -13,10 +13,22 @@ export default defineConfig(({mode}) => {
   if (!Object.hasOwn(portals, site)) throw Error('Unknown site');
   const {title, port, theme, guide} = portals[site as keyof typeof portals];
   const outDir = mode === 'app' ? 'dist' : 'apps/' + site + '/dist';
+  // Keep APKs outside public/ so they never enter a native bundle or an unrelated site.
+  const downloads = mode === 'app' ? [] : (site === 'admin' ? ['Admin','Staff','Customer'] : [site === 'staff' ? 'Staff' : 'Customer'])
+    .map(label => 'Everjoy-'+label+'.apk');
   const proxy = {'/api':'http://127.0.0.1:3001'};
   return {
     plugins: [react(), {
       name: 'everjoy-site',
+      configureServer(server) {
+        server.middlewares.use((req,res,next)=>{
+          const filename=downloads.find(file=>req.url==='/downloads/'+file);
+          if (!filename) return next();
+          res.setHeader('Content-Type','application/vnd.android.package-archive');
+          res.setHeader('Content-Disposition','attachment; filename="'+filename+'"');
+          fs.createReadStream(path.join('installers',filename)).pipe(res);
+        });
+      },
       transformIndexHtml: {order:'pre', handler(html, ctx) {
         if (!ctx.filename.endsWith('index.html')) return html;
         return html.replace('/apps/customer/main.tsx', '/apps/'+site+'/main.tsx')
@@ -25,6 +37,9 @@ export default defineConfig(({mode}) => {
           .replace(/<meta name="description".*\/>/, tag => site === 'customer' ? tag : '<meta name="robots" content="noindex,nofollow" />');
       }},
       generateBundle(_, bundle) {
+        for (const file of downloads) {
+          this.emitFile({type:'asset',fileName:'downloads/'+file,source:fs.readFileSync(path.join('installers',file))});
+        }
         for (const part of Object.values(bundle)) if (part.type === 'chunk') {
           for (const id of Object.keys(part.modules)) {
             const portal = id.replaceAll('\\','/').match(/\/apps\/(admin|staff|customer)\/portal\.tsx$/)?.[1];

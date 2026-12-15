@@ -1,3 +1,4 @@
+import {AppDownloads} from '../../packages/web/app-downloads';
 import { eventLabel } from '../../packages/web/order-events';
 import {apiUrl} from '../../packages/web/platform';
 import {ThemePicker} from '../../packages/web/theme-picker';
@@ -693,7 +694,7 @@ function Profile({ home, onSaved, onSignOut, user, onUser }: { home: Home; onSav
         {p.status === 'ACTIVE' && <div><dt>{translate("Hostel plan")}</dt><dd>{translate(planOf(home).label)}</dd></div>}
         <div><dt>{translate("Account")}</dt><dd><span className={`pill acc-${p.status.toLowerCase()}`}>{translate(status[p.status])}</span></dd></div>
       </dl>
-      <div className="menu-list">
+      <AppDownloads portal="customer"/><div className="menu-list">
         <button onClick={()=>go('help')}><Icon name="help"/><span>{translate("Help")}</span><Icon name="next" size={18}/></button>
         <button onClick={() => go('me/edit')}><Icon name="edit" /><span>{translate("Change room, hostel or mobile")}</span><Icon name="next" size={18} /></button>
         <button onClick={() => go('me/myqr')}><Icon name="qr" /><span>{translate("My ID QR for the counter")}</span><Icon name="next" size={18} /></button>
@@ -719,7 +720,7 @@ function CustomerAccount({ profile, user, onUser, onSaved, onSignOut, sub }: {
       <div><dt>{translate("Email")}</dt><dd>{profile.email}{profile.email_verified_at && <small>{translate("Verified")}</small>}</dd></div>
       <div><dt>{translate("Address")}</dt><dd>{profile.address}</dd></div>
     </dl>
-    <div className="menu-list">
+    <AppDownloads portal="customer"/><div className="menu-list">
         <button onClick={()=>go('help')}><Icon name="help"/><span>{translate("Help")}</span><Icon name="next" size={18}/></button>
       <button onClick={()=>go('me/edit')}><Icon name="edit"/><span>{translate("Edit name and address")}</span><Icon name="next" size={18}/></button>
       <button onClick={()=>go('me/password')}><Icon name="lock"/><span>{translate("Change password")}</span><Icon name="next" size={18}/></button>

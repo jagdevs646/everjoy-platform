@@ -1,3 +1,4 @@
+import {AppDownloads} from '../../packages/web/app-downloads';
 import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
 import { roleLabels, type EmployeeRole } from '../../packages/shared/access';
 import {ThemePicker} from '../../packages/web/theme-picker';
@@ -200,7 +201,7 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
             <a className="btn btn-quiet btn-block" href="guide/staff.html"><Icon name="help" size={18} />{translate("Guide for staff and admin")}</a>
             {can("billing","create") && !driver && <Button block icon="rupee" onClick={() => { setMenu(false); setShiftOpen(true); }}>{translate("Close shift")}</Button>}
             {isAdmin && onAdmin && <Button block icon="chart" onClick={() => { setMenu(false); onAdmin(); }}>{translate("Back to admin office")}</Button>}
-            <Button block tone="danger" icon="logout" onClick={onSignOut}>{translate("Sign out")}</Button>
+            <AppDownloads portal="staff"/><Button block tone="danger" icon="logout" onClick={onSignOut}>{translate("Sign out")}</Button>
           </div>
         </Sheet>
       )}

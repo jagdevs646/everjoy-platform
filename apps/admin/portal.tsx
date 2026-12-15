@@ -1,3 +1,4 @@
+import {AppDownloads} from '../../packages/web/app-downloads';
 import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
 import {roleLabels,roleDefaults,permissionLabels,type EmployeeRole} from '../../packages/shared/access';
 import {ThemePicker} from '../../packages/web/theme-picker';
@@ -182,7 +183,7 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
               {!aggregate && can('counter') && onCounter && <Button icon="washer" onClick={() => { if (permitNavigation()) onCounter(); }} className="ad-counter-btn">{translate("Counter")}</Button>}
               <details className="ad-account">
                 <summary aria-label={translate("Account menu")}><Icon name="users" size={18} /><span>{user.name}</span></summary>
-                <div><LanguagePicker /><ThemePicker/><button onClick={() => setPw(true)}>{translate("Change password")}</button><a href="guide/staff.html">{translate("Guide")}</a><button onClick={onSignOut}>{translate("Sign out")}</button></div>
+                <div><LanguagePicker /><ThemePicker/><AppDownloads portal="admin"/><button onClick={() => setPw(true)}>{translate("Change password")}</button><a href="guide/staff.html">{translate("Guide")}</a><button onClick={onSignOut}>{translate("Sign out")}</button></div>
               </details>
             </div>
           </div>
