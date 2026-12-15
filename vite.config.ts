@@ -9,7 +9,7 @@ const portals = {
   admin: {title:'Everjoy Laundry – Admin', port:5175, theme:'admin', guide:'staff'},
 };
 export default defineConfig(({mode}) => {
-  const site = ['app','development','production'].includes(mode) ? 'customer' : mode;
+  const site = mode === 'app' ? (process.env.EJ_PORTAL || 'customer') : ['development','production'].includes(mode) ? 'customer' : mode;
   if (!Object.hasOwn(portals, site)) throw Error('Unknown site');
   const {title, port, theme, guide} = portals[site as keyof typeof portals];
   const outDir = mode === 'app' ? 'dist' : 'apps/' + site + '/dist';

@@ -8,10 +8,6 @@
     "build": "npm run check && npm run build:customer && npm run build:staff && npm run build:admin",
     "start": "tsx apps/api/index.ts",
     "test": "vitest run",
-    "app:build": "tsc --noEmit && vite build --mode app && cap sync",
-    "app:apk": "node scripts/build-apk.mjs",
-    "app:apk:release": "node scripts/build-apk.mjs --release",
-    "app:aab": "node scripts/build-apk.mjs --bundle",
     "app:ios": "tsc --noEmit && vite build --mode app && cap sync ios",
     "gifs": "node scripts/stage-gifs.mjs",
     "check": "tsc --noEmit",
@@ -20,7 +16,8 @@
     "dev:admin": "vite --mode admin",
     "build:admin": "vite build --mode admin",
     "dev:staff": "vite --mode staff",
-    "build:staff": "vite build --mode staff"
+    "build:staff": "vite build --mode staff",
+    "android": "node scripts/portal-android.mjs"
   },
   "type": "module",
   "dependencies": {

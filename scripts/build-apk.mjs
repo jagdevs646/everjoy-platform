@@ -2,9 +2,9 @@
 /**
  * Build the Everjoy Laundry Android APK without Android Studio.
  *
- *   npm run app:apk            → debug APK (install on any phone for testing)
- *   npm run app:apk:release    → signed release APK (needs a keystore, see README "Android app")
- *   npm run app:aab            → signed release bundle (.aab) for the Google Play Store
+ *   npm run android -- customer            → debug APK (install on any phone for testing)
+ *   npm run android -- admin --release    → signed release APK (needs a keystore, see README "Android app")
+ *   npm run android -- staff --bundle            → signed release bundle (.aab) for the Google Play Store
  *
  * It finds Java 21 and the Android SDK, keeps Gradle's large cache off the C: drive when D: exists,
  * rebuilds the app screens (vite --mode app + cap sync) and copies the APK to ./release/.
@@ -25,6 +25,9 @@ function fail(msg) { console.error(`\n✖ ${msg}\n`); process.exit(1); }
 function firstDir(dir) { try { return fs.readdirSync(dir).map(d => path.join(dir, d)).find(d => fs.statSync(d).isDirectory()); } catch { return undefined; } }
 function exists(p) { return !!p && fs.existsSync(p); }
 
+const site=process.env.EJ_PORTAL;
+const portal=JSON.parse(fs.readFileSync(path.join(root,'android','portals.json'),'utf8'))[site];
+if(!portal || skipWeb) fail('Use npm run android -- customer|staff|admin with fresh screens.');
 if (process.argv.includes('--require-push')) {
   const firebaseFile = path.join(root, 'android', 'app', 'google-services.json');
   if (!exists(firebaseFile)) fail('Add the Firebase Android configuration to android/app/google-services.json before building with --require-push.');
@@ -32,9 +35,9 @@ if (process.argv.includes('--require-push')) {
   try { firebase = JSON.parse(fs.readFileSync(firebaseFile, 'utf8')); }
   catch { fail('The Firebase Android configuration is not valid JSON.'); }
   const client = Array.isArray(firebase?.client) && firebase.client.find(entry =>
-    entry?.client_info?.android_client_info?.package_name === 'com.everjoy.lawndry');
+    entry?.client_info?.android_client_info?.package_name === portal.id);
   if (!firebase?.project_info?.project_id || !firebase?.project_info?.project_number || !client?.client_info?.mobilesdk_app_id)
-    fail('The Firebase configuration must contain a project and Android app for com.everjoy.lawndry.');
+    fail('The Firebase configuration must contain a project and Android app for this portal.');
 }
 
 // Java 21: JAVA_HOME, else the portable JDK unpacked under D:/dev-tools/jdk21-extract.
@@ -100,7 +103,7 @@ const built = bundle
 if (!exists(built)) fail(`Gradle finished but ${built} is missing.`);
 // An update for the existing download must retain the same installed identity.
 if (release && !bundle) {
-  const previous = path.join(root, 'downloads', 'everjoy-lawndry.apk');
+  const previous = path.join(root, 'release', site+'-previous.apk');
   if (exists(previous)) {
     const buildTools = path.join(sdk, 'build-tools');
     const jars = fs.readdirSync(buildTools).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
@@ -121,6 +124,6 @@ if (release && !bundle) {
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const outDir = path.join(root, 'release');
 fs.mkdirSync(outDir, { recursive: true });
-const out = path.join(outDir, `everjoy-laundry-${pkg.version}-${variant}.${ext}`);
+const out = path.join(outDir, `everjoy-${site}-${pkg.version}-${variant}.${ext}`);
 fs.copyFileSync(built, out);
 console.log(`\n✔ ${ext.toUpperCase()} ready: ${out} (${(fs.statSync(out).size / 1024 / 1024).toFixed(1)} MB)\n`);

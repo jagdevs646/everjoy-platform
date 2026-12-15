@@ -1,10 +1,14 @@
 apply plugin: 'com.android.application'
 
+def portalKey = System.getenv('EJ_PORTAL') ?: 'customer'
+def portal = new groovy.json.JsonSlurper().parse(rootProject.file('portals.json'))[portalKey]
+if (!portal) throw new GradleException('Unknown Android portal')
+
 android {
     namespace = "com.everjoy.lawndry"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.everjoy.lawndry"
+        applicationId portal.id
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 11
@@ -16,6 +20,8 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    sourceSets.debug.res.srcDir "src/${portalKey}/res"
+    sourceSets.release.res.srcDir "src/${portalKey}/res"
     // Release signing comes from environment variables set by scripts/build-apk.mjs --release
     // (EJ_KEYSTORE, EJ_KEYSTORE_PASSWORD, EJ_KEY_ALIAS, EJ_KEY_PASSWORD). The keystore never goes in the repo.
     signingConfigs {

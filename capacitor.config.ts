@@ -20,9 +20,12 @@ function readAppEnv(): Record<string, string> {
 // Same precedence as Vite: an environment variable beats the .env.app file.
 const httpTestServer = (process.env.VITE_API_BASE ?? readAppEnv().VITE_API_BASE ?? '').startsWith('http://');
 
+const site = process.env.EJ_PORTAL;
+const portal = site ? JSON.parse(fs.readFileSync('android/portals.json','utf8'))[site] : null;
+if(site && !portal) throw new Error('Unknown Android portal');
 const config: CapacitorConfig = {
-  appId: 'com.everjoy.lawndry',
-  appName: 'Everjoy Laundry',
+  appId: portal?.id ?? 'com.everjoy.lawndry',
+  appName: portal?.name ?? 'Everjoy Laundry',
   webDir: 'dist',
   server: {
     cleartext: httpTestServer,

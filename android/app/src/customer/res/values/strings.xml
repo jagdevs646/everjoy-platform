@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Everjoy Customer</string>
+    <string name="title_activity_main">Everjoy Customer</string>
+    <string name="package_name">com.everjoy.laundry.customer</string>
+    <string name="custom_url_scheme">com.everjoy.laundry.customer</string>
+</resources>
