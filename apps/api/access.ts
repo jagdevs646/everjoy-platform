@@ -138,6 +138,7 @@ function area(path:string):Permission | undefined {
     if(['cards','sign-rules','orders','exceptions','scan','campus','quote','retail','summary'].includes(key)) return 'orders';
   }
   if(prefix==='admin') {
+    if(key==='master') return 'settings';
     if(key==='announcements') return 'notices';
     if(key==='students' || key==='delivery-access' || /^\/admin\/import\/(template\/)?students(?:\/|$)/.test(path)) return 'people';
     if(['settings','order-no','services','upi-qr','laundry-offices','hostels'].includes(key)) return 'settings';

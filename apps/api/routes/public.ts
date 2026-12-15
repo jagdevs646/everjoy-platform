@@ -41,8 +41,8 @@ const ALREADY_REGISTERED = 'This ID card no. is already registered. Sign in inst
 router.get('/public/info', handle(async (_req, res) => {
   const s = await getSettings();
   res.json({
-    campuses: await db.all("SELECT id, name, code FROM workspaces WHERE kind='CAMPUS' ORDER BY id"),
-    retail: await db.all("SELECT id, name, code FROM workspaces WHERE kind='RETAIL' ORDER BY id"),
+    campuses: await db.all("SELECT id, name, code, address FROM workspaces WHERE kind='CAMPUS' ORDER BY id"),
+    retail: await db.all("SELECT id, name, code, address FROM workspaces WHERE kind='RETAIL' ORDER BY id"),
     hostels: await db.all('SELECT id, name FROM hostels WHERE active = 1 ORDER BY name'),
     max_kg_per_order: s.max_kg_per_order,
     counter_hours: s.counter_hours,

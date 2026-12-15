@@ -1,7 +1,9 @@
-.apk-links { border-top:1px solid var(--line); padding-top:14px; text-align:center; }
-.apk-links strong { font-size:.85rem; color:var(--ink-2); }
-.apk-links > div { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin-top:8px; }
-.apk-links > div > a { display:inline-flex; gap:5px; align-items:center; justify-content:center; min-height:42px; padding:7px 10px; border:1px solid var(--line); border-radius:10px; font-size:.9rem; color:var(--accent-text); font-weight:650; text-decoration:none; }
-.apk-links a:hover, .apk-links a:focus-visible { text-decoration:underline; }
-.ad-account .apk-links { padding:8px; }
-.ad-account[open] > div { max-height:70dvh; overflow-y:auto; }
+.get-apps,.apk-page a,.apk-item span { display:inline-flex;align-items:center;justify-content:center;gap:7px;color:var(--accent-text);font-weight:650;text-decoration:none;min-height:40px }
+.get-apps { align-self:center;justify-self:center;font-size:.94rem }
+.apk-page { max-width:570px;margin:auto;padding:clamp(20px,6vw,64px) 16px }
+.apk-page section { background:var(--surface);border:1px solid var(--line);border-radius:18px;margin-top:24px;padding:clamp(16px,5vw,32px) }
+.apk-page h1 { margin:14px 0 8px }
+.apk-page p { color:var(--ink-2);margin-bottom:24px }
+.apk-page a.apk-item { display:flex;justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);padding:12px 0;color:var(--ink) }
+.apk-item span { font-size:.88rem }
+.get-apps:hover,.apk-page a:hover { text-decoration:underline }

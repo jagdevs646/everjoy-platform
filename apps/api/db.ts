@@ -292,6 +292,14 @@ export const TABLES = ['users', 'hostels', 'students', 'settings', 'services', '
 export async function migrate() {
   await migrateLegacySchema();
   await migrateWorkspaces();
+  await db.tx(async ()=>{
+    if(db.dialect==='postgres') await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
+    const name='workspace-address-v1';
+    if(await db.get('SELECT name FROM schema_versions WHERE name=?',[name])) return;
+    await db.run('ALTER TABLE workspaces ADD COLUMN address TEXT');
+    await db.run('CREATE UNIQUE INDEX idx_workspace_address ON workspaces(lower(address)) WHERE address IS NOT NULL');
+    await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
+  });
   // The replacement must exist before relaxing the earlier global constraint.
   await db.driver.script(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_institution_email ON students (workspace_id, lower(email)) WHERE email IS NOT NULL;

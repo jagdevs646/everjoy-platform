@@ -1,0 +1,51 @@
+import {beforeAll,afterAll,it,expect} from 'vitest';
+import request from 'supertest';
+import {createApp} from '../apps/api/app.js';
+import {db} from '../apps/api/db.js';
+import {signInAdmin,signInStaff} from './sign-in.js';
+const app=await createApp({demo:true});
+const admin=request.agent(app);
+const h={'x-ej':'1','x-ej-workspace':'-1'};
+beforeAll(async()=>{await signInAdmin(admin);});
+afterAll(()=>db.close());
+it('requires distinct locations but permits repeated names',async()=>{
+  const add=(address:string,code:string,kind:string)=>admin.post('/api/admin/workspaces').set(h).send({name:'Central',address,code,kind});
+  await add('','N1','CAMPUS').expect(400);
+  await add('North Road 12','N1','CAMPUS').expect(201);
+  await add(' NORTH   Road 12 ','N2','RETAIL').expect(409);
+  await add('South Road 12','N2','RETAIL').expect(201);
+});
+it('applies a service across locations and rolls back invalid assignments',async()=>{
+ const url='/api/admin/master/services';
+ const service={name:'Curtains',rate:100,unit:'PIECE',hosteler_rate:80,garment_rates:[{name:'Silk',rate:160}]};
+ const save=(body:object)=>admin.put(url).set(h).send(body);
+ await save({workspaces:[1,2],service}).expect(200);
+ const rows=await db.all("SELECT * FROM services WHERE name='Curtains'");
+ expect(rows.length).toBe(2);
+ await save({workspaces:[2],previous:'Curtains',service:{...service,rate:120}}).expect(200);
+ await save({workspaces:[1,99999],previous:'Curtains',service:{...service,rate:190}}).expect(403);
+ expect((await db.all("SELECT rate FROM services WHERE name='Curtains' ORDER BY workspace_id")).map(r=>r.rate)).toEqual([100,120]);
+ await save({workspaces:[1],remove:[2],previous:'Curtains',service}).expect(200);
+ expect((await db.all("SELECT id FROM services WHERE name='Curtains' AND deleted_at IS NULL")).length).toBe(1);
+ await save({workspaces:[],remove:[1],previous:'Curtains',service}).expect(200);
+ const staff=request.agent(app);await signInStaff(staff,'STAFF1');
+ await staff.get(url).expect(403);
+ await staff.put(url).set('x-ej','1').send({workspaces:[1],service}).expect(403);
+});
+it('applies payments only to selected workspaces',async()=>{
+ const url='/api/admin/master/payments';
+ await admin.put(url).set(h).send({workspaces:[1,2],gst_rate:5,pay_before_pickup:true,upi_id:'store@bank',upi_name:'Store',qr:'keep'}).expect(200);
+ const r=await admin.get(url).set(h).expect(200);
+ expect(r.body.rows.filter((row:any)=>row.payment.upi_id==='store@bank').map((row:any)=>row.place.id)).toEqual([1,2]);
+});
+it('keeps payment QRs tied to the intended UPI account',async()=>{
+ const url='/api/admin/master/payments';
+ const settings={workspaces:[1],gst_rate:5,pay_before_pickup:true,upi_id:'one@bank',upi_name:'Store',qr:'upload'};
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+ await admin.put(url).set(h).field('settings',JSON.stringify(settings)).attach('qr',png,'test.png').expect(200);
+ const copy={...settings,source:1,workspaces:[2],qr:'copy'};
+ await admin.put(url).set(h).send({...copy,upi_id:'two@bank'}).expect(400);
+ await admin.put(url).set(h).send(copy).expect(200);
+ await admin.put(url).set(h).send({...copy,upi_id:'two@bank',qr:'keep'}).expect(400);
+ await admin.put(url).set(h).send({...copy,upi_id:'two@bank',qr:'remove'}).expect(200);
+});

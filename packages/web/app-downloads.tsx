@@ -1,17 +1,22 @@
-import {Icon} from './ui';
+import {Icon, Brand} from './ui';
 import {isApp} from './platform';
-import {translate} from './i18n';
 import './styles/app-downloads.css';
 
-export const customerApk = '/downloads/Everjoy-Customer.apk';
+export function GetApps(){
+  return isApp ? null : <a className="get-apps" href="#/downloads"><Icon name="download" size={17}/>Get Apps</a>;
+}
 
-export function AppDownloads({portal}:{portal:'admin'|'staff'|'customer'}) {
-  if (isApp) return null;
-  const labels = portal === 'admin' ? ['Admin','Staff','Customer'] : [portal === 'staff' ? 'Staff' : 'Customer'];
-  return <section className="apk-links" aria-label="Android downloads">
-    <strong>{translate('Android apps')}</strong>
-    <div>{labels.map(label=><a key={label} download href={'/downloads/Everjoy-'+label+'.apk'} aria-label={'Download Everjoy '+label+' for Android'}>
-      <Icon name="download" size={17}/>{label}
-    </a>)}</div>
-  </section>;
+export function Downloads({site}:{site:'customer'|'staff'|'admin'}) {
+  const labels = site === 'admin' ? ['Admin','Staff','Customer'] : [site === 'staff' ? 'Staff' : 'Customer'];
+  return <main className="apk-page">
+    <Brand/>
+    <section>
+      <a href={site==='customer'?'#/login':'#/'}><Icon name="back" size={16}/>Back to sign in</a>
+      <h1>Android apps</h1>
+      <p>Download the APK for your Android phone. On iPhone, use Everjoy in Safari.</p>
+      {labels.map(label=><a className="apk-item" key={label} download href={'/downloads/Everjoy-'+label+'.apk'}>
+        <strong>Everjoy {label}</strong><span><Icon name="download" size={17}/>Download APK</span>
+      </a>)}
+    </section>
+  </main>;
 }

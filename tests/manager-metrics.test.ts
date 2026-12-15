@@ -44,7 +44,7 @@ beforeAll(async()=>{
   const places=await admin.get('/api/admin/workspaces').set('x-ej-workspace','-1').expect(200);
   retail=places.body.rows.find((w:{kind:string})=>w.kind==='RETAIL').id;
   const second=await admin.post('/api/admin/workspaces').set('x-ej','1').set('x-ej-workspace','-1')
-    .send({name:'Reporting College',code:'REPORT',monthly_value:31000,monthly_operating_cost:15500}).expect(201);
+    .send({address:'Reporting College Road', name:'Reporting College',code:'REPORT',monthly_value:31000,monthly_operating_cost:15500}).expect(201);
   campusB=second.body.id;
 
   const h1=await hostel(1,'Campus hostel');

@@ -1443,7 +1443,7 @@ describe('office claim registration', () => {
 
 describe('workspace isolation', () => {
   it('separates campus identities, staff lists, direct lookups, prices, orders and scoped settings', async () => {
-    const campus = await post(admin, '/api/admin/workspaces', { name:'Test North University',code:'NORTH',hostels:['Test Hostel'],copy_from:1 });
+    const campus = await post(admin, '/api/admin/workspaces', { address:'Test North University Road', name:'Test North University',code:'NORTH',hostels:['Test Hostel'],copy_from:1 });
     expect(campus.status,campus.body.error).toBe(201);
     const ws = String(campus.body.id);
     const north = (await admin.get('/api/public/info').set('x-ej-workspace',ws)).body.hostels;
@@ -1526,7 +1526,7 @@ describe('staff assignments', () => {
 
 it('requires a current campus enrollment grant and preserves it for older admin clients', async () => {
   const { body: campus } = await post(admin, '/api/admin/workspaces', {
-    name: 'Enrollment Test Campus', code: 'ENROLL', hostels: ['Enrollment Hostel'],
+    address:'Enrollment Test Campus Road', name: 'Enrollment Test Campus', code: 'ENROLL', hostels: ['Enrollment Hostel'],
   }).expect(201);
   const second = String(campus.id);
   const { body: remote } = await admin.get('/api/public/info').set('x-ej-workspace', second).expect(200);

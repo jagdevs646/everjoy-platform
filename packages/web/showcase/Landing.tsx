@@ -11,10 +11,6 @@ import retail from './retail.webp';
 import retailSlip from './retail-slip.webp';
 import './landing.css';
 
-import {customerApk} from '../app-downloads';
-import {isApp} from '../platform';
-const downloadUrl = !isApp && customerApk;
-
 type SectionRef = RefObject<HTMLElement | null>;
 
 function explore(section: SectionRef) {
@@ -63,10 +59,10 @@ export function Landing() {
   const studentLabel = t('Campus students');
   const customerLabel = t('Off-campus customers');
   return <div className="ej-site">
-    <header><Brand/>{downloadUrl && <a className="ej-download" download href={downloadUrl}>{t('Get the app')}</a>}
+    <header><Brand/>
       <LanguagePicker/><a className="ej-action" href="#/login">{t('Sign in')}</a>
     </header>
-    {downloadUrl && <a className="ej-mobile-apk" download href={downloadUrl}><Icon name="download" size={17}/>Get the Android app</a>}
+
     <main>
       <section className="ej-hero">
         <div className="ej-intro">
@@ -98,6 +94,6 @@ export function Landing() {
         <a href="#/login/retail">{t('Sign in')}</a>
       </Gallery>
     </main>
-    <footer><Brand/><ThemePicker/>{downloadUrl && <a download href={downloadUrl}>{t('Get the app')}</a>}</footer>
+    <footer><Brand/><ThemePicker/></footer>
   </div>;
 }

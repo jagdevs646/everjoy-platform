@@ -1,3 +1,4 @@
+import {Downloads} from './app-downloads';
 import { useRoute } from './lib';
 import { initializeLanguage, translate, useLanguage } from './i18n';
 import { type ComponentType, Suspense, useCallback, useEffect, useState } from 'react';
@@ -127,6 +128,7 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
   let body;
   if (unreachable && !user) body = <Unreachable onRetry={checkSession} onSignOut={signOut} />;
   else if (user === undefined) body = <div className="boot"><Loading label={translate("Opening Everjoy")} /></div>;
+  else if (!user && !isApp && page==='downloads') body=<Downloads site={site}/>;
   else if (!user) body = <Login onSignedIn={u => { selectWorkspace(''); if (u.role !== 'ADMIN' || !window.location.hash.startsWith('#/w/')) window.location.hash = '/'; setUser(u); }} />;
   else if ((site === 'customer') !== (user.role === 'STUDENT') || (site === 'admin' && user.role !== 'ADMIN'))
     body = <div className="boot"><p>This account cannot open this portal.</p><Button onClick={signOut}>Sign out</Button></div>;

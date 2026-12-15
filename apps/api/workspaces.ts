@@ -9,7 +9,7 @@ import { db, insertId, logActivity } from './db.js';
 import { HttpError, handle, codeKey, dayKey, nowIso, parse, zDate, zId } from './util.js';
 import { aggregateScopes, currentWorkspace, inWorkspace, outsideWorkspace, type Workspace } from './workspace-context.js';
 
-const publicColumns = 'id,code,name,kind,status,timezone';
+const publicColumns = 'id,code,name,kind,status,timezone,address';
 
 export async function visibleWorkspaces(user: AuthedRequest['user'] | undefined): Promise<Workspace[]> {
   if (!user) return db.all(`SELECT ${publicColumns} FROM workspaces WHERE kind='CAMPUS' ORDER BY id`);
@@ -26,6 +26,7 @@ export async function selectWorkspace(req: Request, _res: Response, next: NextFu
     const requested = path === '/auth/me' ? undefined : req.get('x-ej-workspace');
     const aggregate = aggregateScopes.find(w => String(w.id) === requested);
     if (aggregate) {
+      if (user && isSuper(user) && path.startsWith('/admin/master/')) return next();
       if (!user || !isSuper(user)) throw new HttpError(403, 'No access here.');
       if (path === '/auth/me' || path === '/auth/password') return next();
       if (path.startsWith('/admin/workspaces') || /^\/admin\/staff\/\d+\/(logins|revoke)$/.test(path) || /^\/admin\/staff(?:\/\d+)?\/access$/.test(path)) return next();
@@ -83,7 +84,13 @@ export async function assertOrderPrefix(workspace: number, prefix: string, suffi
 
 export const workspaceRouter = Router();
 workspaceRouter.use('/admin/workspaces', requireRole('ADMIN'));
+const addressField=z.string().trim().transform(value=>value.replace(/\s+/g,' ')).pipe(z.string().min(5,'Enter the full address.').max(300));
+async function checkAddress(address:string|undefined,id=0){
+  if(address && await db.get('SELECT id FROM workspaces WHERE lower(address)=lower(?) AND id<>?',[address,id]))
+    throw new HttpError(409,'This address is already in use. Include the building or shop number.');
+}
 const campusFields = {
+  address:addressField.optional(),
   name: z.string().trim().min(2).max(80), code: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,11}$/).refine(code => !aggregateScopes.some(s => s.code === code), 'Choose another campus code'),
   status: z.enum(['ACTIVE','PAUSED']).default('ACTIVE'), timezone: z.string().max(80).default('Asia/Kolkata').refine(tz => {
     try { new Intl.DateTimeFormat('en',{timeZone:tz}); return true; } catch { return false; }
@@ -112,15 +119,16 @@ const schema = z.object({...campusFields, monthly_operating_cost:z.number().nonn
 const datesValid = (b:{contract_from:string;contract_until:string}) => !b.contract_until || !b.contract_from || b.contract_until >= b.contract_from;
 
 workspaceRouter.post('/admin/workspaces', handle(async (req,res) => {
-  const b = parse(schema.extend({kind:z.enum(['CAMPUS','RETAIL']).default('CAMPUS'),copy_from:zId.optional(),hostels:z.array(z.string().trim().min(1).max(40)).max(200).default([])}).refine(datesValid,'Check the contract dates'),req.body);
+  const b = parse(schema.extend({address:addressField,kind:z.enum(['CAMPUS','RETAIL']).default('CAMPUS'),copy_from:zId.optional(),hostels:z.array(z.string().trim().min(1).max(40)).max(200).default([])}).refine(datesValid,'Check the contract dates'),req.body);
   const result = await outsideWorkspace(() => db.tx(async () => {
     const source = await db.get<{id:number}>('SELECT id FROM workspaces WHERE kind=? AND (?=0 OR id=?) ORDER BY id LIMIT 1',[b.kind,b.copy_from??0,b.copy_from??0]);
     if (!source) throw new HttpError(400,'Choose a source workspace of the same type.');
     if (b.kind==='RETAIL' && b.hostels.length) throw new HttpError(400,'Only campuses can have hostels.');
     if (await db.get('SELECT id FROM workspaces WHERE code=?',[b.code])) throw new HttpError(409,'This campus code is in use.');
+    await checkAddress(b.address);
     await assertOrderPrefix(0,b.code+'-','');
-    const id = await insertId(`INSERT INTO workspaces(kind,name,code,status,timezone,contact_name,contact_phone,contract_from,contract_until,monthly_value,notes)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`,[b.kind,b.name,b.code,b.status,b.timezone,b.contact_name,b.contact_phone,b.contract_from,b.contract_until,b.monthly_value,b.notes]);
+    const id = await insertId(`INSERT INTO workspaces(kind,name,code,status,timezone,address,contact_name,contact_phone,contract_from,contract_until,monthly_value,notes)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,[b.kind,b.name,b.code,b.status,b.timezone,b.address,b.contact_name,b.contact_phone,b.contract_from,b.contract_until,b.monthly_value,b.notes]);
     await db.run(`INSERT INTO workspace_settings(workspace_id,key,value,updated_at,updated_by)
       SELECT ?,key,value,updated_at,updated_by FROM workspace_settings WHERE workspace_id=? AND key NOT IN ('order_no_format','upi_qr_file','monthly_operating_cost')`, [id,source.id]);
     await db.run("INSERT INTO workspace_settings(workspace_id,key,value,updated_at) VALUES (?,'order_no_format',?,?)",
@@ -142,8 +150,9 @@ workspaceRouter.patch('/admin/workspaces/:id', handle(async (req,res) => {
   const b = parse(schema.refine(datesValid,'Check the contract dates'),{...Object.fromEntries(Object.entries(old).filter(([,v])=>v!==null)),...req.body});
   if (await db.get('SELECT id FROM workspaces WHERE code=? AND id!=?',[b.code,id])) throw new HttpError(409,'This workspace code is in use.');
   await db.tx(async () => {
-    await db.run(`UPDATE workspaces SET name=?,code=?,status=?,timezone=?,contact_name=?,contact_phone=?,contract_from=?,contract_until=?,monthly_value=?,notes=? WHERE id=?`,
-      [b.name,b.code,b.status,b.timezone,b.contact_name,b.contact_phone,b.contract_from,b.contract_until,b.monthly_value,b.notes,id]);
+    await checkAddress(b.address,id);
+    await db.run(`UPDATE workspaces SET name=?,code=?,status=?,timezone=?,address=?,contact_name=?,contact_phone=?,contract_from=?,contract_until=?,monthly_value=?,notes=? WHERE id=?`,
+      [b.name,b.code,b.status,b.timezone,b.address??null,b.contact_name,b.contact_phone,b.contract_from,b.contract_until,b.monthly_value,b.notes,id]);
     if (old.kind === 'CAMPUS' && b.monthly_operating_cost !== undefined) await setCampusCost(id,b.monthly_operating_cost,(req as AuthedRequest).user.id);
     await inWorkspace(old,()=>logActivity((req as AuthedRequest).user.id,'WORKSPACE_UPDATED','workspace',id,b.name));
   });

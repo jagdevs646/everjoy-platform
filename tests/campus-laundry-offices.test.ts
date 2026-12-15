@@ -100,7 +100,7 @@ it('limits configuration to campus admins and requires explicit hostel transfers
   await lookup('EJS:EJ2026006', south).expect(200);
   expect((await admin.get('/api/admin/backup?scope=selected').expect(200)).body.tables.laundry_offices).toHaveLength(2);
 
-  const campus = (await post(admin, '/admin/workspaces', { name: 'Other Campus', code: 'OTHER', hostels: ['Other dorm'] }).expect(201)).body.id;
+  const campus = (await post(admin, '/admin/workspaces', { address:'Other Campus Road', name: 'Other Campus', code: 'OTHER', hostels: ['Other dorm'] }).expect(201)).body.id;
   const dir = (await admin.get('/api/admin/laundry-offices').set('x-ej-workspace', String(campus)).expect(200)).body;
   expect(dir.rows).toEqual([]);
   await saveOffice(south, { ...body, hostelIds: [dir.hostels[0].id] }).expect(400);

@@ -1,3 +1,4 @@
+import {GetApps} from './app-downloads';
 import {ThemePicker} from './theme-picker';
 import { Landing } from "./showcase/Landing";
 import { PhotoSource } from './photo-source';
@@ -10,7 +11,7 @@ import { builtInServer, canChangeServer, isApp, probeServer, serverAddress, setS
 import { Brand, Button, ErrorNote, Field, Icon, Loading, Sheet } from './ui';
 import './styles/customer-login.css';
 
-type Location = { id:number; name:string; code:string };
+type Location = { address?:string; id:number; name:string; code:string };
 type Info = { campuses: Location[]; retail: Location[]; hostels: Hostel[]; max_kg_per_order: number; counter_hours: string; email_codes?: boolean; email_domain?: string };
 
 /**
@@ -99,6 +100,7 @@ export function PublicApp({ onSignedIn }: { onSignedIn: (u: User) => void }) {
         {campus || retail
           ? <AccountAccess key={serverRev + (campus ? 'campus' : 'retail')} campus={campus} page={accountSetup ? page : 'login'} onSignedIn={onSignedIn} onServerError={setServerError} />
           : <CategoryChooser />}
+        {page === 'login' && <GetApps/>}
         {isApp && canChangeServer && <ServerLine onChanged={() => setServerRev(r => r + 1)} highlight={serverError} />}
       </main>
     </div>
@@ -130,7 +132,7 @@ function LocationPicker({ campus, options, onChoose }: { campus: boolean; option
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const needle = query.trim().toLowerCase();
-  const matches = options.filter(w => [w.name, w.code].some(s => s?.toLowerCase().includes(needle)));
+  const matches = options.filter(w => [w.name, w.code, w.address].some(s => s?.toLowerCase().includes(needle)));
   const current = matches[index];
   const activeId = open && current ? listId + '-' + current.id : undefined;
   useEffect(() => {
@@ -141,7 +143,7 @@ function LocationPicker({ campus, options, onChoose }: { campus: boolean; option
     <Field label={label}>
       <input type="text" role="combobox" aria-controls={listId} aria-expanded={open}
         aria-autocomplete="list" aria-activedescendant={activeId} autoComplete="off" spellCheck={false}
-        value={query} placeholder={translate("Search by name or code")}
+        value={query} placeholder={translate("Search by name, address or code")}
         onChange={e => { setQuery(e.target.value); setIndex(0); setOpen(true); }}
         onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={() => setOpen(false)}
         onKeyDown={e => {
@@ -158,7 +160,7 @@ function LocationPicker({ campus, options, onChoose }: { campus: boolean; option
     <ul id={listId} role="listbox" aria-label={label} hidden={!open}>
       {matches.map(w => <li key={w.id} id={listId + '-' + w.id} role="option" aria-selected={w.id === current?.id}
         onMouseDown={e => e.preventDefault()} onClick={() => onChoose(w.id)}>
-        <span>{w.name}</span><small>{w.code}</small>
+        <span>{w.name}</span><small>{w.address ? w.address+' · ' : ''}{w.code}</small>
       </li>)}
       {!matches.length && <li role="option" aria-disabled>{translate("No matches found")}</li>}
     </ul>

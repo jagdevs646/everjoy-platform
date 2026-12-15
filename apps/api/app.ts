@@ -1,3 +1,4 @@
+import {master} from './routes/master.js';
 import { migrateAccess, ensureEmployeeAccess, authorizeEmployee } from './access.js';
 import { employeeLoginRouter, migrateEmployeeLogin } from './employee-login.js';
 import { pushRouter } from './push.js';
@@ -72,7 +73,7 @@ export async function createApp({ demo = false } = {}) {
   api.get('/me/stages', (_req,res)=>res.json(stages));
   api.get('/health', (_req, res) => res.json({ ok: true }));
   api.get('/files/:name', serveFile);
-  api.use(employeeLoginRouter, workspaceRouter, publicRoutes, studentRoutes, retailRoutes, deliveryRouter, pushRouter, opsRoutes, adminRoutes, shiftRouter, officeWorkflowRouter);
+  api.use(employeeLoginRouter, master, workspaceRouter, publicRoutes, studentRoutes, retailRoutes, deliveryRouter, pushRouter, opsRoutes, adminRoutes, shiftRouter, officeWorkflowRouter);
   api.use((_req, _res, next) => next(new HttpError(404, 'Not found.')));
   app.use('/api', api);
 

@@ -34,10 +34,16 @@ Each Android installation has its own package, secure token storage, launcher na
 | Staff | com.everjoy.laundry.staff | `npm run android -- staff --release` |
 | Admin | com.everjoy.laundry.admin | `npm run android -- admin --release` |
 
-Use Node 24, JDK 21, Android SDK 36, JAVA_HOME and ANDROID_HOME. Run npm ci. Set VITE_API_BASE=https://everjoy-platform-api.onrender.com for this demonstration. Supply EJ_KEYSTORE as an absolute path outside this repository, EJ_KEY_ALIAS, EJ_KEYSTORE_PASSWORD and EJ_KEY_PASSWORD through your private build environment. Keep each package on its signing key for subsequent updates. Increase versionCode from 11 for the next build. Use --bundle for Play bundles or --web for a Capacitor sync only. Build sequentially as all three use the same native source tree and temporary dist folder. The last synced app and EJ_PORTAL must match. Always use the wrapper commands above.
+Use Node 24, JDK 21, Android SDK 36, JAVA_HOME and ANDROID_HOME. Run npm ci. Set VITE_API_BASE=https://everjoy-platform-api.onrender.com for this demonstration. Supply EJ_KEYSTORE as an absolute path outside this repository, EJ_KEY_ALIAS, EJ_KEYSTORE_PASSWORD and EJ_KEY_PASSWORD through your private build environment. Keep each package on its signing key for subsequent updates. Increase versionCode from 12 for the next build. Use --bundle for Play bundles or --web for a Capacitor sync only. Build sequentially as all three use the same native source tree and temporary dist folder. The last synced app and EJ_PORTAL must match. Always use the wrapper commands above.
 
 The first demo APKs use the existing 2.0.9 Android shell with a new package identity, launcher resources and freshly built portal assets. The native DEX and Capacitor plugin list match the original. No separate Firebase app registrations have been configured. Register the relevant package IDs before enabling Android push. Use new dedicated private release keys before first production distribution of these new package names.
 
 ## Website downloads
 
-The signed Android installers in `installers/` are public downloads. The Vite build packages only the matching APK for Customer and Staff, and all three for Admin. These links appear before sign-in. Account access still requires authentication. Native builds omit the installers. For an update, verify the package and signer, replace the matching APK and regenerate Everjoy-Android-SHA256.txt with `sha256sum Everjoy-*.apk` from that directory. Rebuild the affected website and Admin.
+The signed Android installers in `installers/` are public downloads. The Vite build packages only the matching APK for Customer and Staff, and all three for Admin. The Get Apps link appears only at sign-in and leads to #/downloads. Account access still requires authentication. Native builds omit the installers. For an update, verify the package and signer, replace the matching APK and regenerate Everjoy-Android-SHA256.txt with `sha256sum Everjoy-*.apk` from that directory. Rebuild the affected website and Admin.
+
+## Workspace administration
+
+Enter the full street address when creating a campus or retail outlet. Existing workspaces can add it under Edit. Names may repeat. Address comparisons ignore capitalization and extra spaces.
+
+Under Administration, open Prices & services or Payments. Choose Edit & assign, select the locations, review the changes and save. Unchecked locations retain their rates unless you explicitly remove a service. Each location retains its own service IDs and order history. When changing a UPI ID, replace or remove any QR linked to the old recipient.

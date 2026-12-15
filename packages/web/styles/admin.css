@@ -677,3 +677,12 @@ html[data-theme='admin'] [hidden] { display: none !important; }
 .retail-directory .customer-ledger { min-width: 1480px; }
 .customer-ledger :is(td,th) { overflow-wrap:anywhere; }
 .customer-ledger :is(td,th):is(:nth-child(4),:nth-child(5)) { width:220px; }
+
+.master-entry { display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px 0;border-top:1px solid var(--line);overflow-wrap:anywhere }
+.master small,.master-targets small {display:block;color:var(--ink-2);margin-top:4px;line-height:1.45}
+.master-targets { display:grid;gap:10px;min-width:0;border:1px solid var(--line);border-radius:12px;padding:14px }
+.master-targets legend { font-weight:700;padding-inline:6px }
+.master-choices { max-height:210px;overflow:auto }
+.master-choices label { display:flex;gap:12px;align-items:center;padding:10px 2px;border-top:1px solid var(--line);cursor:pointer;overflow-wrap:anywhere }
+.master-choices input { flex:none }
+@media(max-width:680px){.master-entry{grid-template-columns:1fr;gap:10px}.master-entry button{justify-self:start}}
