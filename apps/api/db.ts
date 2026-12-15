@@ -300,6 +300,17 @@ export async function migrate() {
     await db.run('CREATE UNIQUE INDEX idx_workspace_address ON workspaces(lower(address)) WHERE address IS NOT NULL');
     await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
   });
+  await db.tx(async () => {
+    if (db.dialect==='postgres') await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
+    const name='workspace-map-and-archive-v1';
+    if (await db.get('SELECT name FROM schema_versions WHERE name=?',[name])) return;
+    await db.run('ALTER TABLE workspaces ADD COLUMN lat DOUBLE PRECISION CHECK(lat BETWEEN -90 AND 90)');
+    await db.run('ALTER TABLE workspaces ADD COLUMN lng DOUBLE PRECISION CHECK(lng BETWEEN -180 AND 180)');
+    await db.run('ALTER TABLE workspaces ADD COLUMN deleted_at TEXT');
+    await db.run('DROP INDEX idx_workspace_address');
+    await db.run('CREATE UNIQUE INDEX idx_workspace_address ON workspaces(lower(address)) WHERE address IS NOT NULL AND deleted_at IS NULL');
+    await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
+  });
   // The replacement must exist before relaxing the earlier global constraint.
   await db.driver.script(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_institution_email ON students (workspace_id, lower(email)) WHERE email IS NOT NULL;
@@ -689,16 +700,19 @@ export async function migrateLegacySchema() {
       await keep('extra_rate_per_kg', 0);
     }
     const oldRate = inUse && Number.isFinite(Number(old.regular_rate_per_kg)) ? Math.max(0, Number(old.regular_rate_per_kg)) : 0;
-    const defaults: [string, 'KG' | 'PIECE', number, number, number, number][] = [
-      ['Wash & fold', 'KG', Math.max(30, oldRate), oldRate, 1, 1],
-      ['Wash + iron', 'KG', 50, 20, 1, 2],
-      ['Ironing only', 'PIECE', 10, 10, 0, 3],
-      ['Dry cleaning', 'PIECE', 80, 80, 0, 4],
-    ];
-    for (const [name, unit, rate, hostelerRate, usesAllowance, sort] of defaults) {
+    for (const [name, unit, rate, hostelerRate, usesAllowance, sort] of defaultServices(oldRate)) {
       await db.run('INSERT INTO services (name, unit, rate, hosteler_rate, uses_allowance, sort, created_at) VALUES (?,?,?,?,?,?,?)', [name, unit, rate, hostelerRate, usesAllowance, sort, at]);
     }
   }
+}
+
+export function defaultServices(oldRate=0): [string, 'KG' | 'PIECE', number, number, number, number][] {
+  return [
+    ['Wash & fold', 'KG', Math.max(30, oldRate), oldRate, 1, 1],
+    ['Wash + iron', 'KG', 50, 20, 1, 2],
+    ['Ironing only', 'PIECE', 10, 10, 0, 3],
+    ['Dry cleaning', 'PIECE', 80, 80, 0, 4],
+  ];
 }
 
 /** Insert a row and return its new id (works on both engines via RETURNING). */

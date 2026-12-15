@@ -1,6 +1,6 @@
 import { openDay, hoursLabel } from '../../packages/shared/store-hours.js';
 import { dropoffOffice } from './campus-laundries.js';
-import { assertOrderPrefix } from './workspaces.js';
+import { assertOrderPrefix, checkIntakeLocation } from './workspaces.js';
 import { currentWorkspace, inWorkspace, outsideWorkspace, workspaceId, type Workspace } from './workspace-context.js';
 import crypto from 'node:crypto';
 import { z } from 'zod';
@@ -696,6 +696,7 @@ export type QuotedOrder = Pick<Awaited<ReturnType<typeof quote>>,QuoteFields> & 
 /** Caller owns the transaction, idempotency check and server-side pricing. */
 export async function persistQuotedOrder(actorId:number, q:QuotedOrder, note:string|null, requestId?:string) {
   const settings = await getSettings();
+  await checkIntakeLocation();
   const no = await nextOrderNo(settings.order_no_format);
   const at = nowIso();
   const token = crypto.randomBytes(16).toString('base64url');
@@ -912,7 +913,7 @@ export function maybeAutoAdvance() {
   lastAuto = Date.now();
   autoRunning = true;
   outsideWorkspace(async () => {
-    const workspaces = await db.all<Workspace>('SELECT * FROM workspaces ORDER BY id');
+    const workspaces = await db.all<Workspace>('SELECT * FROM workspaces WHERE deleted_at IS NULL ORDER BY id');
     for (const workspace of workspaces) await inWorkspace(workspace, () => runAutoAdvance());
   }).catch(e => console.error('Automatic status step failed:', (e as Error).message)).finally(() => { autoRunning = false; });
 }

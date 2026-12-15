@@ -102,7 +102,8 @@ function readCookie(req: Request, name: string) {
 export async function loadUser(id: number, version?: number): Promise<AuthUser | null> {
   const u = await db.get<{ account_type:string; workspace_id: number; id: number; role: Role; name: string; login_id: string; active: number; must_change_password: number; token_version: number; complete_profile: number; student_status: string | null }>(
     `SELECT u.account_type, u.workspace_id, u.id, u.role, u.name, u.login_id, u.active, u.must_change_password, u.token_version, s.complete_profile, s.status AS student_status
-    FROM users u LEFT JOIN students s ON s.user_id = u.id WHERE u.id = ?`, [id]);
+    FROM users u LEFT JOIN students s ON s.user_id = u.id WHERE u.id = ?
+      AND (u.role <> 'STUDENT' OR EXISTS(SELECT 1 FROM workspaces w WHERE w.id=u.workspace_id AND w.deleted_at IS NULL))`, [id]);
   if (!u || !u.active) return null;
   if (version !== undefined && version !== u.token_version) return null;  // password changed / reset → old sessions die
   const employee = u.role==='STUDENT' ? undefined : await readEmployee(u.id);

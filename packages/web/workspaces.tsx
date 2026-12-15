@@ -1,13 +1,18 @@
 import { businessLabel, useEmployee } from './employee';
 import { translate } from './i18n';
-import { useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, type FormEvent } from 'react';
 import { api } from './api';
-import { useFormAction, useLoad } from './lib';
-import { Button, ErrorNote, Field, Loading, Sheet } from './ui';
+import { useFormAction, useLoad, useRoute, useScrollTop } from './lib';
+import { Button, ErrorNote, Field, Loading } from './ui';
+import type { Pin } from './delivery-map';
+import './styles/delivery.css';
+import './styles/workspace-editor.css';
+
+const DeliveryMap = lazy(() => import('./delivery-map'));
 
 export type Place = {
   id: number; code: string; name: string; kind: 'CAMPUS' | 'RETAIL'; status: 'ACTIVE' | 'PAUSED'; timezone: string;
-  address?:string; contact_name?: string; contact_phone?: string; contract_from?: string; contract_until?: string; monthly_value?: number; monthly_operating_cost?: number | null; notes?: string;
+  lat?:number|null; lng?:number|null; address?:string; contact_name?: string; contact_phone?: string; contract_from?: string; contract_until?: string; monthly_value?: number; monthly_operating_cost?: number | null; notes?: string;
   students?: number; unclaimed?: number; staff_count?: number; today_orders?: number;
 };
 export const officeScopes: Place[] = [
@@ -35,15 +40,31 @@ export function ScopePicker({ places, selected, change, specific=false }: {place
   </div>;
 }
 
-export function Campuses({ onChanged }: {onChanged:()=>void}) {
+export function Campuses({ onChanged }: {onChanged:()=>Promise<void>}) {
   const list=useLoad(()=>api<{rows:Place[]}>('/admin/workspaces'),[]);
-  const [edit,setEdit]=useState<Place | Place['kind'] | null>(null);
+  const [,scope,,action,target]=useRoute();
+  useScrollTop([scope,action,target].join('/'));
+  const base='#/w/'+scope+'/campuses';
+  const navigate=(suffix:string)=>{window.location.hash=base+suffix;};
   if(!list.data) return list.error ? <ErrorNote error={list.error} retry={list.reload}/> : <Loading/>;
+  if(action){
+    const places=list.data.rows;
+    const place=action==='edit'?places.find(w=>w.id===Number(target)):undefined;
+    const kind=place?.kind??(action==='new' && (target==='retail'||target==='campus') ? (target==='retail'?'RETAIL':'CAMPUS') : undefined);
+    if(!kind) return <section className="ad-card"><h2>Workspace unavailable</h2><a href={base}>Back to workspaces</a></section>;
+    return <WorkspaceEditor key={action+target} kind={kind} place={place} places={places} close={()=>window.location.replace(base)}
+      done={async code=>{
+        // Use the business scope when deleting the current location.
+        const next=place?.code===scope ? '#/w/'+(code||'ALL')+'/campuses' : base;
+        await onChanged();
+        window.location.replace(next);
+      }}/>;
+  }
   return <div className="stack">
-    <div className="btn-pair"><Button tone="primary" icon="plus" onClick={()=>setEdit('CAMPUS')}>{translate("Add campus")}</Button>
-      <Button icon="plus" onClick={()=>setEdit('RETAIL')}>{translate("Add retail outlet")}</Button></div>
+    <div className="btn-pair"><Button tone="primary" icon="plus" onClick={()=>navigate('/new/campus')}>{translate("Add campus")}</Button>
+      <Button icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button></div>
     {list.data.rows.map(w=><section className="ad-card" key={w.id}>
-      <div className="row-between"><h2><a href={officeLink(w)}>{w.name}</a></h2><Button size="sm" onClick={()=>setEdit(w)}>{translate("Edit")}</Button></div>
+      <div className="row-between"><h2><a href={officeLink(w)}>{w.name}</a></h2><Button size="sm" onClick={()=>navigate('/edit/'+w.id)}>{translate("Edit")}</Button></div>
       <p>{w.address || "Address needed"}</p>
       <p>{businessLabel(w.kind)} · {w.code} · {w.status==='ACTIVE'?translate("Active"):translate("Paused")} · {w.timezone}</p>
       <div className="workspace-facts">
@@ -51,40 +72,142 @@ export function Campuses({ onChanged }: {onChanged:()=>void}) {
         <span>{w.today_orders}{" "}{translate("orders today")}</span><span>{w.staff_count}{" "}{translate("staff assigned")}</span>
       </div>
     </section>)}
-    {edit && <CampusForm kind={typeof edit==='string'?edit:edit.kind} place={typeof edit==='string'?undefined:edit} places={list.data.rows} close={()=>setEdit(null)} done={async w=>{
-      setEdit(null); await list.reload(); onChanged(); if(w) window.location.hash=officeLink(w);
-    }}/>}
   </div>;
 }
 
-function CampusForm({kind,place,places,close,done}:{kind:Place['kind']; place?:Place; places:Place[]; close:()=>void; done:(w?:Place)=>void}) {
+function WorkspaceEditor({kind,place,places,close,done}:{kind:Place['kind'];place?:Place;places:Place[];close:()=>void;done:(code?:string)=>Promise<void>}) {
+  const {all}=useEmployee();
   const retail=kind==='RETAIL';
   const sources=places.filter(w=>w.kind===kind);
-  const [step,setStep]=useState(0);
+  const [coords,setCoords]=useState({lat:place?.lat?.toString()??'',lng:place?.lng?.toString()??''});
+  const [mapVersion,recenter]=useState(0);
+  const changePin=useCallback((point:Pin|null)=>{
+    setCoords({lat:point?.lat.toFixed(6)??'',lng:point?.lng.toFixed(6)??''});
+  },[]);
+  const pin=useMemo(()=>coords.lat && coords.lng && Math.abs(Number(coords.lat))<=90 && Math.abs(Number(coords.lng))<=180
+    ? {lat:Number(coords.lat),lng:Number(coords.lng)} : null,[coords]);
   const [draft,setDraft]=useState({address:place?.address||'',name:place?.name||'',code:place?.code||'',timezone:place?.timezone||'Asia/Kolkata',status:place?.status||'ACTIVE',
     contact_name:place?.contact_name||'',contact_phone:place?.contact_phone||'',contract_from:place?.contract_from||'',contract_until:place?.contract_until||'',
     monthly_operating_cost:place?.monthly_operating_cost?.toString()||'',monthly_value:place?.monthly_value?.toString()||'',notes:place?.notes||'',copy_from:sources[0]?.id,hostels:''});
   const {busy,error,submit}=useFormAction();
-  const input=(key:'address'|'name'|'code'|'timezone'|'contact_name'|'contact_phone'|'contract_from'|'contract_until'|'monthly_value'|'monthly_operating_cost',label:string,type='text',required=false)=>
-    <Field label={label}><input type={type} value={draft[key]} required={required} onChange={e=>setDraft({...draft,[key]:e.target.value})}/></Field>;
-  const last=place?1:2;
+  const title=place?'Edit '+place.name:translate(retail?'Add retail outlet':'Add campus');
+  const money=(key:'monthly_value'|'monthly_operating_cost',label:string)=><Field label={label}>
+    <input type="number" min="0" max="1000000000000" step="0.01" value={draft[key]} onChange={e=>setDraft({...draft,[key]:e.target.value})}/>
+  </Field>;
   async function save(e:FormEvent) {
-    e.preventDefault(); if(step<last){setStep(step+1);return;}
-    const body={...draft,kind,monthly_operating_cost:draft.monthly_operating_cost===''?null:Number(draft.monthly_operating_cost),monthly_value:draft.monthly_value===''?null:Number(draft.monthly_value),hostels:Array.from(new Set(draft.hostels.split('\n').map(x=>x.trim()).filter(Boolean)))};
+    e.preventDefault();
+    if(busy) return;
+    const body={...draft,kind,lat:pin?.lat??null,lng:pin?.lng??null,
+      monthly_operating_cost:draft.monthly_operating_cost===''?null:Number(draft.monthly_operating_cost),
+      monthly_value:draft.monthly_value===''?null:Number(draft.monthly_value),
+      hostels:Array.from(new Set(draft.hostels.split('\n').map(x=>x.trim()).filter(Boolean)))};
     const result=await submit(()=>api<{id?:number}>(place?'/admin/workspaces/'+place.id:'/admin/workspaces',{method:place?'PATCH':'POST',body}),place?translate("Workspace saved"):translate(retail?"Retail outlet created":"Campus created"));
-    if(result) done(place?undefined:{...draft,id:result.id!,kind,code:draft.code.trim().toUpperCase(),monthly_value:body.monthly_value??undefined,monthly_operating_cost:body.monthly_operating_cost});
+    if(result) await done(draft.code.trim().toUpperCase());
   }
-  return <Sheet title={place?'Edit '+place.name:translate(retail?"Add retail outlet":"Add campus")} onClose={close}><form className="stack" onSubmit={save}>
-    <h2>{['Workspace details',retail?'Contact information':'Contact and contract',retail?'Copy store settings':'Copy settings and add hostels'][step]}</h2>
-    {step===0 && <>{input('name','Display name','text',true)}{input('address','Full address','text',true)}{input('code',retail?'Outlet ID':'Institution ID','text',true)}{input('timezone','Timezone','text',true)}
-      <Field label={translate("Status")}><select value={draft.status} onChange={e=>setDraft({...draft,status:e.target.value as Place['status']})}><option value="ACTIVE">{translate("Active")}</option><option value="PAUSED">{translate("Paused")}</option></select></Field></>}
-    {step===1 && <>{input('contact_name','Contact person')}{input('contact_phone','Contact phone','tel')}
-      {!retail && <>{input('contract_from','Contract starts','date')}{input('contract_until','Contract ends','date')}{input('monthly_value','Monthly contract value (₹)','number')}{input('monthly_operating_cost','Monthly operating cost (₹, optional)','number')}</>}
-      <Field label={translate("Notes")}><textarea value={draft.notes} onChange={e=>setDraft({...draft,notes:e.target.value})}/></Field></>}
-    {step===2 && <><Field label={translate("Copy rules and prices from")}><select value={draft.copy_from} onChange={e=>setDraft({...draft,copy_from:Number(e.target.value)})}>
-      {sources.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></Field>
-      {!retail && <Field label={translate("Hostels, one per line")}><textarea value={draft.hostels} onChange={e=>setDraft({...draft,hostels:e.target.value})}/></Field>}</>}
-    {error && <ErrorNote error={error}/>}
-    <div className="field-row">{step>0 && <Button type="button" onClick={()=>setStep(step-1)}>{translate("Back")}</Button>}<Button type="submit" tone="primary" busy={busy}>{step<last?translate("Next"):place?translate("Save"):translate(retail?"Create retail outlet":"Create campus")}</Button></div>
-  </form></Sheet>;
+  return <div className="workspace-editor">
+    <div className="row-between">
+      <h2>{title}</h2>
+      <Button icon="back" size="sm" onClick={close}>Back to workspaces</Button>
+    </div>
+    <form onSubmit={save}>
+      <div className="workspace-columns">
+        <div className="workspace-sections">
+          <section className="ad-card">
+            <h3>Workspace details</h3>
+            <Field label="Display name"><input required minLength={2} maxLength={80} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></Field>
+            <div className="workspace-pair">
+              <Field label={retail?'Outlet ID':'Institution ID'} hint="2–12 letters or digits, starting with a letter">
+                <input required maxLength={12} pattern="[A-Z][A-Z0-9]{1,11}" value={draft.code} onChange={e=>setDraft({...draft,code:e.target.value.toUpperCase()})}/>
+              </Field>
+              <Field label={translate("Status")}><select value={draft.status} onChange={e=>setDraft({...draft,status:e.target.value as Place['status']})}><option value="ACTIVE">{translate("Active")}</option><option value="PAUSED">{translate("Paused")}</option></select></Field>
+            </div>
+            <Field label="Timezone"><input required maxLength={80} value={draft.timezone} onChange={e=>setDraft({...draft,timezone:e.target.value})}/></Field>
+          </section>
+          <section className="ad-card">
+            <h3>Contact information</h3>
+            <div className="workspace-pair">
+              <Field label="Contact person"><input maxLength={100} value={draft.contact_name} onChange={e=>setDraft({...draft,contact_name:e.target.value})}/></Field>
+              <Field label="Contact phone"><input type="tel" maxLength={25} value={draft.contact_phone} onChange={e=>setDraft({...draft,contact_phone:e.target.value})}/></Field>
+            </div>
+            <Field label={translate("Notes")}><textarea maxLength={2000} value={draft.notes} onChange={e=>setDraft({...draft,notes:e.target.value})}/></Field>
+          </section>
+          {!retail && <section className="ad-card">
+            <h3>Campus contract</h3>
+            <div className="workspace-pair">
+              <Field label="Contract starts"><input type="date" value={draft.contract_from} onChange={e=>setDraft({...draft,contract_from:e.target.value})}/></Field>
+              <Field label="Contract ends"><input type="date" min={draft.contract_from} value={draft.contract_until} onChange={e=>setDraft({...draft,contract_until:e.target.value})}/></Field>
+              {money('monthly_value','Monthly contract value (₹)')}
+              {money('monthly_operating_cost','Monthly operating cost (₹)')}
+            </div>
+          </section>}
+        </div>
+        <div className="workspace-sections">
+          <section className="ad-card">
+            <h3>Location</h3>
+            <Field label="Full address" hint="Include the building or shop number, street, city and PIN code.">
+              <textarea required minLength={5} maxLength={300} value={draft.address} onChange={e=>setDraft({...draft,address:e.target.value})}/>
+            </Field>
+            <Suspense fallback={<Loading/>}>
+              <DeliveryMap label="Workspace location" key={mapVersion} pin={pin} change={changePin}/>
+            </Suspense>
+            <div className="workspace-pair">
+              {(['lat','lng'] as const).map(axis=>{
+                const bound=axis==='lat'?90:180;
+                return <Field key={axis} label={axis==='lat'?'Latitude':'Longitude'}>
+                  <input type="number" min={-bound} max={bound} step="any" required={!!(coords.lat||coords.lng)} value={coords[axis]}
+                    onChange={e=>setCoords({...coords,[axis]:e.target.value})} onBlur={()=>{if(pin) recenter(v=>v+1);}}/>
+                </Field>;
+              })}
+            </div>
+          </section>
+          {!place && <section className="ad-card">
+            <h3>Initial setup</h3>
+            {sources.length ? <Field label={translate("Copy rules and prices from")} hint="Review payment details and store rules before taking orders.">
+              <select required value={draft.copy_from} onChange={e=>setDraft({...draft,copy_from:Number(e.target.value)})}>
+                {sources.map(w=><option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}
+              </select>
+            </Field> : <p>Start with standard prices and rules. Review them and set up payments before taking orders.</p>}
+            {!retail && <Field label={translate("Hostels, one per line")}><textarea value={draft.hostels} onChange={e=>setDraft({...draft,hostels:e.target.value})}/></Field>}
+          </section>}
+        </div>
+      </div>
+      {error && <ErrorNote error={error}/>}
+      <div className="workspace-actions">
+        <Button type="button" disabled={busy} onClick={close}>{translate("Cancel")}</Button>
+        <Button type="submit" tone="primary" busy={busy}>{translate(place?'Save changes':retail?'Create retail outlet':'Create campus')}</Button>
+      </div>
+    </form>
+    {place && all && <WorkspaceDeletion place={place} done={done}/>}
+  </div>;
+}
+
+function WorkspaceDeletion({place,done}:{place:Place;done:()=>Promise<void>}) {
+  const [confirming,setConfirming]=useState(false);
+  const {busy,error,submit}=useFormAction();
+  async function remove(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();
+    if(busy) return;
+    const fields=new FormData(e.currentTarget);
+    const body={code:fields.get('code'),password:fields.get('password')};
+    if(await submit(()=>api('/admin/workspaces/'+place.id,{method:'DELETE',body}), 'Workspace deleted')) await done();
+  }
+  return <section className="ad-card workspace-delete">
+    <div className="row-between">
+      <div><h3>Delete workspace</h3><p>Disable access to {place.name} and remove it from workspace lists. Historical records are retained. Complete open orders and pickups first.</p></div>
+      {!confirming && <Button icon="trash" tone="danger" onClick={()=>setConfirming(true)}>Delete workspace</Button>}
+    </div>
+    {confirming && <form onSubmit={remove}>
+      <div className="workspace-pair">
+        <Field label={'Type '+place.code+' to confirm'}>
+          <input name="code" required autoComplete="off" pattern={place.code} autoFocus/>
+        </Field>
+        <Field label="Your admin password"><input name="password" type="password" autoComplete="current-password" required/></Field>
+      </div>
+      {error && <ErrorNote error={error}/>}
+      <div className="workspace-actions">
+        <Button type="button" disabled={busy} onClick={()=>setConfirming(false)}>Cancel</Button>
+        <Button type="submit" tone="danger" busy={busy}>Confirm deletion</Button>
+      </div>
+    </form>}
+  </section>;
 }

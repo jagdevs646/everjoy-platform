@@ -2,6 +2,7 @@ import {withinHours,hoursLabel,nextOpening} from '../../../packages/shared/store
 import { Router } from 'express';
 import { z } from 'zod';
 import { db, insertId, logActivity, notify } from '../db.js';
+import { checkIntakeLocation } from '../workspaces.js';
 import { currentWorkspace, workspaceId } from '../workspace-context.js';
 import { handle, HttpError, nowIso, parse, zId, zText, dayKey, addDays, localDateTimeIso } from '../util.js';
 import { type AuthedRequest, requireRole } from '../auth.js';
@@ -92,6 +93,7 @@ router.post('/me/delivery/bookings',handle(async(req,res)=>{
   const id=await db.tx(async()=>{
     await db.lockRow('users',user);
     await db.lockRow('workspaces',workspaceId());
+    await checkIntakeLocation();
     await allowed(req);
     const hours=await storeHours();
     if(hours && !hours.open) throw new HttpError(409,'Bookings are closed. Counter hours: '+hoursLabel(hours));

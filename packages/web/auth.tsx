@@ -1,3 +1,4 @@
+import {LoginScene} from './login-scene';
 import {GetApps} from './app-downloads';
 import {ThemePicker} from './theme-picker';
 import { Landing } from "./showcase/Landing";
@@ -75,27 +76,12 @@ export function PublicApp({ onSignedIn }: { onSignedIn: (u: User) => void }) {
   const [serverError, setServerError] = useState(false);
   if (!isApp && !page) return <Landing />;
   return (
-    <div className="public">
+    <div className="public login-layout">
       <header className="public-header">
         {isApp ? <Brand /> : <a href="#/" className="auth-home"><Brand /></a>}
-        <LanguagePicker /><ThemePicker/>
+        <div className="login-tools"><LanguagePicker /><ThemePicker/></div>
       </header>
-      <aside className={`public-art${campus || retail ? ' public-art-wide-only' : ''}`} aria-hidden="true">
-        <div className="demo-tag-mount">
-          <div className="demo-tag-hanger">
-            <div className="demo-tag">
-              <span className="demo-tag-hole" />
-              <span className="demo-tag-no">EJ-1042</span>
-              <span className="demo-tag-line">{translate("14 clothes · 4.2 kg")}</span>
-              <div className="demo-tag-stub">
-                <Icon name="qr" size={38} />
-                <span>{translate("Checked in")}<strong>{translate("Mon, 10:15 AM")}</strong></span>
-              </div>
-            </div>
-          </div>
-        </div>
-        <p className="public-pitch">{translate("Campus & counter services")}</p>
-      </aside>
+      <LoginScene key={segment||page} kind={campus?'campus':retail?'retail':'welcome'}/>
       <main className="public-main">
         {campus || retail
           ? <AccountAccess key={serverRev + (campus ? 'campus' : 'retail')} campus={campus} page={accountSetup ? page : 'login'} onSignedIn={onSignedIn} onServerError={setServerError} />
@@ -113,12 +99,12 @@ function CategoryChooser() {
     <p className="lede">{translate("Choose your account type.")}</p>
     <a href="#/login/retail">
       <i><Icon name="home" size={24} /></i>
-      <span><b>{translate("Retail customer")}</b><small>{translate("Store visits and home pickup")}</small></span>
+      <span><b>{translate("Retail")}</b><small>{translate("Store visits and home pickup")}</small></span>
       <Icon name="next" size={18} />
     </a>
     <a href="#/login/campus">
       <i><Icon name="building" size={24} /></i>
-      <span><b>{translate("Campus student")}</b><small>{translate("Your college or university laundry")}</small></span>
+      <span><b>{translate("Campus")}</b><small>{translate("College or university")}</small></span>
       <Icon name="next" size={18} />
     </a>
     <p className="auth-foot">{translate("New here? Choose an account type to register.")}</p>
@@ -238,7 +224,7 @@ function SignIn({ campus, workspace, location, onSignedIn }: AccessProps & { cam
   return <form className="auth-card customer-signin" onSubmit={submit}>
     {forgot ? <button type="button" className="auth-back" disabled={busy} onClick={() => switchMode('password')}><Icon name="back" size={18} />{translate("Sign in")}</button>
       : <a className="auth-back" href="#/login"><Icon name="back" size={18} />{translate("Account type")}</a>}
-    <h1>{forgot ? translate("Forgot password") : campus ? translate("Student sign-in") : translate("Customer sign-in")}</h1>
+    <h1>{forgot ? translate("Forgot password") : campus ? translate("Student sign-in") : translate("Retail sign-in")}</h1>
     {location}
     <Field label={campus ? translate("Login ID, student ID, email or mobile") : translate("Mobile number")}>
       <input type={campus ? 'text' : 'tel'} value={loginId} onChange={e => setLoginId(e.target.value)}

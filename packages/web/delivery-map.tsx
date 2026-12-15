@@ -5,7 +5,7 @@ import { Button } from './ui';
 import { translate as t } from './i18n';
 
 export type Pin={lat:number;lng:number};
-export default function DeliveryMap({pin,change}:{pin:Pin|null;change:(pin:Pin|null)=>void}) {
+export default function DeliveryMap({pin,change,label="Pickup location"}:{label?:string;pin:Pin|null;change:(pin:Pin|null)=>void}) {
   const container=useRef<HTMLDivElement>(null);
   const map=useRef<L.Map|null>(null);
   const [busy,setBusy]=useState(false);
@@ -32,14 +32,14 @@ export default function DeliveryMap({pin,change}:{pin:Pin|null;change:(pin:Pin|n
   },[change]);
   useEffect(()=>{
     if(!pin || !map.current) return;
-    const marker=L.marker(pin,{draggable:true,title:t('Pickup location'),icon:L.divIcon({
+    const marker=L.marker(pin,{draggable:true,title:t(label),icon:L.divIcon({
       className:'ej-map-pin',html:'<span></span>',iconSize:[30,30],iconAnchor:[15,30],
     })}).addTo(map.current);
     marker.on('dragend',()=>change(marker.getLatLng().wrap()));
     return ()=>{marker.remove();};
   },[pin,change]);
   function locate(){
-    const fail=()=>{setBusy(false);setError(t('Location unavailable. Tap the map or enter the address below.'));};
+    const fail=()=>{setBusy(false);setError(t('Location unavailable. Tap the map or enter the address.'));};
     if(!navigator.geolocation) return fail();
     setBusy(true);setError('');
     navigator.geolocation.getCurrentPosition(({coords})=>{
@@ -53,7 +53,7 @@ export default function DeliveryMap({pin,change}:{pin:Pin|null;change:(pin:Pin|n
       <Button size="sm" type="button" onClick={locate} busy={busy}>{t('Use my location')}</Button>
       {pin && <Button type="button" size="sm" tone="plain" onClick={()=>change(null)}>{t('Remove pin')}</Button>}
     </div>
-    <div ref={container} className="delivery-tiles" aria-label={t('Pickup location')}/>
+    <div ref={container} className="delivery-tiles" aria-label={t(label)}/>
     <small role="status">{error || (tilesFailed ? t('Map unavailable. You can still save a typed address.') :
       pin ? t('Pin added. Drag it to your entrance.') : t('Tap to place a pin, or just enter your address.'))}</small>
   </div>;

@@ -79,7 +79,7 @@ export async function cancelDataExport(owner: number, id: string) {
 async function build(job: Job) {
   const owner = await db.get("SELECT id FROM users WHERE id=? AND role='ADMIN' AND active=1", [job.owner_id]);
   const workspace = aggregateScopes.find(x => x.id === job.workspace_id) ??
-    await db.get<Workspace>('SELECT id,code,name,kind,status,timezone FROM workspaces WHERE id=?', [job.workspace_id]);
+    await db.get<Workspace>('SELECT id,code,name,kind,status,timezone FROM workspaces WHERE id=? AND deleted_at IS NULL', [job.workspace_id]);
   if (!owner || !workspace) throw new Error('Export scope is no longer available');
   const report = reports[job.dataset];
   const columnName = (column: string) => column.split('.').at(-1)!;

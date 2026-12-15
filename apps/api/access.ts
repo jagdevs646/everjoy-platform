@@ -73,7 +73,7 @@ export async function validateLocations(role:EmployeeRole, ids:number[]) {
   if (!ids.length) throw new HttpError(400,'Choose at least one workspace.');
   const kind = role==='CAMPUS_MANAGER'?'CAMPUS':role==='STORE_MANAGER'?'RETAIL':null;
   if (kind) {
-    const places = await db.all<{id:number}>('SELECT id FROM workspaces WHERE kind=?',[kind]);
+    const places = await db.all<{id:number}>('SELECT id FROM workspaces WHERE deleted_at IS NULL AND kind=?',[kind]);
     if(ids.some(id=>!places.some(w=>w.id===id))) throw new HttpError(400,kind==='CAMPUS'?'Choose campuses only.':'Choose retail stores only.');
   }
 }

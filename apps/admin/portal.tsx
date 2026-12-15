@@ -115,7 +115,7 @@ export function AdminApp(props: OfficeProps) {
     if (!place || !places.data) return;
     selectWorkspace(String(place.id));
     setReady(String(place.id));
-    if (!scoped) window.location.replace(officeLink(place,page + (query ? '?' + query : '')));
+    if (!scoped) window.location.replace(officeLink(place,parts.join('/') + (query ? '?' + query : '')));
   }, [place?.id, place?.code, scoped, page, !!places.data]);
   if (!places.data) return places.error ? <ErrorNote error={places.error} retry={places.reload}/> : <Loading/>;
   if (!place) return <section className="ad-card"><h1>{translate("Workspace unavailable")}</h1><a href={officeLink(rows[0] || officeScopes[0])}>{translate("Open office")}</a></section>;
@@ -128,7 +128,7 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
   const {all,can}=useEmployee();
   const grants:Record<string,string>={'':'view',register:'orders',students:'people',complaints:'people',exceptions:'orders',notices:'notices',stats:'reports',reports:'reports','shift-close':'billing',settings:'settings',services:'settings',payments:'settings'};
   const nav = NAV.filter(n=>all || (grants[n.key] && can(grants[n.key]))).filter(n => !aggregate || ['', 'stats','activity','reports','campuses','staff','data','shift-close','services','payments'].includes(n.key))
-    .map(n => n.key==='students' ? {...n,label:retail?'Retail B2C · Customers':'Campus B2B2C · Students'} : n);
+    .map(n => n.key==='students' ? {...n,label:retail?'Retail B2C · Customers':'Students'} : n);
   const current = nav.find(n => n.key === page) || NAV.find(n=>n.key===page) || nav[0];
   const dirtySettings = useRef(false);
   const permitNavigation = () => !dirtySettings.current || window.confirm(translate("Discard unsaved workspace settings?"));
@@ -146,9 +146,12 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
   const [bump, setBump] = useState(0);
   const [pw, setPw] = useState(false);
   useEffect(() => setDrawer(false), [page]);
-  useScrollTop(current.key);
+  const subpath = useRoute().slice(3).join('/');
+  const editorTitle = subpath && (current.key==='services' ? (subpath==='new'?'Add service':'Edit service')
+    : current.key==='payments' ? 'Payment settings' : '');
+  useScrollTop(current.key + '/' + subpath);
   const mainRef = useRef<HTMLElement>(null);
-  const mainKey = `${current.key}:${query}`;
+  const mainKey = `${current.key}/${subpath}:${query}`;
   useTableLabels(mainRef, mainKey);
   const changed = () => setBump(b => b + 1);
   const open = { order: setOrderId, student: setStudentId };
@@ -189,7 +192,8 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
             </div>
           </div>
           <div className="ad-page-title">
-            <h1>{translate(current.label)}</h1>
+            {editorTitle && <a className="master-back" href={officeLink(place,current.key)}><Icon name="back" size={16}/>{translate(current.label)}</a>}
+            <h1>{translate(editorTitle || current.label)}</h1>
             {current.key === '' && <p>{new Date().toLocaleDateString(uiLocale(), { timeZone: place.timezone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>}
           </div>
         </header>
@@ -208,10 +212,10 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
           {current.key === 'stats' && <Stats place={place} />}
           {current.key === 'reports' && <Reports retail={retail} place={place} />}
           {current.key === 'staff' && <Staff me={user} readOnly={aggregate} places={places} />}
-          {current.key === 'services' && <Master key="services" payments={false}/>}
-          {current.key === 'payments' && <Master key="payments" payments/>}
+          {current.key === 'services' && <Master subpath={subpath} base={officeLink(place,current.key)} payments={false}/>}
+          {current.key === 'payments' && <Master subpath={subpath} base={officeLink(place,current.key)} payments/>}
           {current.key === 'settings' && <Settings retail={retail} dirtyRef={dirtySettings} />}
-          {current.key === 'campuses' && <Campuses onChanged={()=>void refresh()}/>}
+          {current.key === 'campuses' && <Campuses onChanged={refresh}/>}
           {current.key === 'data' && <DataExports place={place} />}
           {current.key === 'shift-close' && <ShiftCloses place={place} />}
           {current.key === 'activity' && <Activity />}</>}
@@ -1539,18 +1543,39 @@ type ServiceGroup = {service:Service;ids:number[]};
 
 function WorkspaceTargets({places,ids,set}:{places:Place[];ids:number[];set:(ids:number[])=>void}){
   const [q,search]=useState('');
+  const input=useRef<HTMLInputElement>(null);
+  const panel=useRef<HTMLDetailsElement>(null);
   const options=places.filter(w=>[w.name,w.code,w.address,w.kind].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
-  return <fieldset className="master-targets">
-    <legend>Workspaces · {ids.length} selected</legend>
-    <input type="search" aria-label="Search workspaces" placeholder="Search by name, code or address" value={q} onChange={e=>search(e.target.value)}/>
-    <div className="row-between"><button className="link-btn" type="button" onClick={()=>set([...new Set([...ids,...options.map(w=>w.id)])])}>Select all shown</button>
-      <button type="button" className="link-btn" onClick={()=>set([])}>Clear</button></div>
-    <div className="master-choices">
-      {options.map(w=><label key={w.id}><input type="checkbox" checked={ids.includes(w.id)} onChange={e=>set(e.target.checked?[...ids,w.id]:ids.filter(id=>id!==w.id))}/>
-        <span><b>{w.name} · {w.code}</b><small>{w.kind==='RETAIL'?'Retail outlet':'Campus'}{w.address?' · '+w.address:''}</small></span></label>)}
-      {!options.length && <p>No matching workspaces</p>}
-    </div>
-  </fieldset>;
+  const selected=places.filter(w=>ids.includes(w.id));
+  const remove=(id:number)=>set(ids.filter(i=>i!==id));
+  return <div className="master-targets">
+    <details ref={panel} onToggle={e=>{if(e.currentTarget.open) input.current?.focus();else search('');}}
+      onKeyDown={e=>{
+        if(e.key==='Escape' && panel.current?.open){
+          e.stopPropagation();e.preventDefault();panel.current.open=false;panel.current.querySelector('summary')?.focus();
+        }
+      }}>
+      <summary><b>Workspaces</b><span aria-live="polite">{ids.length} selected</span><Icon name="next" size={17}/></summary>
+      <div className="master-options">
+        <label className="master-search"><Icon name="search" size={18}/>
+          <input ref={input} type="search" aria-label="Search workspaces" placeholder="Search by name, code or address" value={q}
+            onKeyDown={e=>{if(e.key==='Enter') e.preventDefault();}} onChange={e=>search(e.target.value)}/>
+        </label>
+        <div className="row-between">
+          <button className="link-btn" type="button" disabled={!options.length} onClick={()=>set([...new Set([...ids,...options.map(w=>w.id)])])}>Select all shown</button>
+          <button type="button" className="link-btn" disabled={!ids.length} onClick={()=>set([])}>Clear all</button>
+        </div>
+        <div className="master-choices">
+          {options.map(w=><label key={w.id}><input type="checkbox" checked={ids.includes(w.id)} onChange={e=>e.target.checked?set([...ids,w.id]):remove(w.id)}/>
+            <span><b>{w.name}</b><small>{w.code} · {w.kind==='RETAIL'?'Retail outlet':'Campus'}{w.address?' · '+w.address:''}</small></span></label>)}
+          {!options.length && <p role="status">No matching workspaces</p>}
+        </div>
+      </div>
+    </details>
+    {!!selected.length && <div className="master-chips">
+      {selected.map(w=><button key={w.id} title={w.name} type="button" aria-label={'Deselect '+w.name+' · '+w.code} onClick={()=>remove(w.id)}>{w.code}<Icon name="x" size={14}/></button>)}
+    </div>}
+  </div>;
 }
 
 function DeleteMaster({rows,service,done}:{rows:MasterRow[];service?:Service;done:()=>void}){
@@ -1586,15 +1611,14 @@ function DeleteMaster({rows,service,done}:{rows:MasterRow[];service?:Service;don
   </>;
 }
 
-function Master({payments}:{payments:boolean}){
+function Master({payments,base,subpath}:{payments:boolean;base:string;subpath:string}){
   const {can}=useEmployee();
   const data=useLoad(()=>api<{rows:MasterRow[]}>('/admin/master/'+(payments?'payments':'services')),[]);
   const rows=data.data?.rows||[];
   const places=rows.map(r=>r.place);
-  const [editing,edit]=useState<ServiceGroup|'new'|null>(null);
-  const [payment,pick]=useState<MasterRow|null>(null);
   const [search,setSearch]=useState('');
-  const done=()=>{edit(null);pick(null);invalidatePaymentInfo();void data.reload();};
+  const close=()=>window.location.replace(base);
+  const done=()=>{invalidatePaymentInfo();if(subpath) close();else void data.reload();};
   const groups=new Map<string,ServiceGroup>();
   if(!payments) for(const row of rows) for(const service of row.services){
     const {id,...fields}=service;
@@ -1607,17 +1631,25 @@ function Master({payments}:{payments:boolean}){
   const services=[...groups.values()].filter(g=>matches(g.service.name,...places.filter(p=>g.ids.includes(p.id)).flatMap(p=>[p.name,p.code,p.address])));
   if(data.error) return <ErrorNote error={data.error} retry={data.reload}/>;
   if(!data.data) return <Loading/>;
+  if(subpath){
+    if(!payments && subpath==='new' && can('create','edit')) return <ServiceForm group={null} rows={rows} close={close} onDone={done}/>;
+    const payment=payments && rows.find(r=>subpath==='edit/'+r.place.id);
+    if(payment && can('edit')) return <MasterPayment row={payment} places={places} done={done} close={close}/>;
+    const group=services.find(g=>subpath==='edit/'+g.service.id);
+    if(group && can('edit')) return <ServiceForm group={group} rows={rows} close={close} onDone={done}/>;
+    return <ErrorNote error="This entry is unavailable. Return to the list to choose another." retry={close}/>;
+  }
   return <section className="ad-card stack master">
     <div className="row-between"><p className="muted">{payments?'Apply GST, UPI and collection rules to one or more locations.':'Matching services and rates are grouped across your workspaces.'}</p>
-      {!payments && can('create','edit') && <Button icon="plus" tone="primary" onClick={()=>edit('new')}>Add service</Button>}
+      {!payments && can('create','edit') && <Button icon="plus" tone="primary" onClick={()=>{window.location.hash=base+'/new';}}>Add service</Button>}
     </div>
-    <input type="search" aria-label="Search master list" value={search} onChange={e=>setSearch(e.target.value)} placeholder={payments?'Search location or UPI ID':'Search service or location'}/>
+    <input className="filter-input" type="search" aria-label="Search master list" value={search} onChange={e=>setSearch(e.target.value)} placeholder={payments?'Search location or UPI ID':'Search service or location'}/>
     <div>
       {payments?filtered.map(r=><div key={r.place.id} className="master-entry">
         <div><b>{r.place.name} · {r.place.code}</b><small>{r.place.address || (r.place.kind==='CAMPUS'?'Campus':'Retail outlet')}</small></div>
         <div>{r.payment.upi_id||r.payment.upi_name||(r.payment.hasQr?'UPI':'No payment method')}{r.payment.hasQr?' · QR uploaded':''}<small>GST {r.payment.gst_rate}% · {r.payment.pay_before_pickup?'Pay before pickup':'Payment can follow pickup'}</small></div>
         <div className="master-actions">
-          {can('edit') && <Button size="sm" onClick={()=>pick(r)}>Edit & assign</Button>}
+          {can('edit') && <Button size="sm" onClick={()=>{window.location.hash=base+'/edit/'+r.place.id;}}>Edit & assign</Button>}
           {can('delete') && !!(r.payment.hasQr || r.payment.upi_id || r.payment.upi_name) && <DeleteMaster rows={[r]} done={done}/>}
         </div>
       </div>):services.map(({service:s,ids})=><div key={s.id} className="master-entry">
@@ -1626,14 +1658,12 @@ function Master({payments}:{payments:boolean}){
           {places.some(w=>ids.includes(w.id)&&w.kind==='CAMPUS')&&<small>Hostel plan · {rupees(s.hosteler_rate)}{s.uses_allowance?' · Free kg apply':''}</small>}
           {!!s.garment_rates?.length && <small>{s.garment_rates.map(g=>g.name+' '+rupees(g.rate)).join(' · ')}</small>}</div>
         <div className="master-actions">
-          {can('edit') && <Button size="sm" onClick={()=>edit({service:s,ids})}>Edit & assign</Button>}
+          {can('edit') && <Button size="sm" onClick={()=>{window.location.hash=base+'/edit/'+s.id;}}>Edit & assign</Button>}
           {can('delete') && <DeleteMaster rows={rows.filter(r=>ids.includes(r.place.id))} service={s} done={done}/>}
         </div>
       </div>)}
       {!(payments?filtered:services).length && <p>No matching entries.</p>}
     </div>
-    {editing && <ServiceForm group={editing==='new'?null:editing} rows={rows} close={()=>edit(null)} onDone={done}/>}
-    {payment && <MasterPayment row={payment} places={places} done={done} close={()=>pick(null)}/>}
   </section>;
 }
 
@@ -1652,7 +1682,7 @@ function MasterPayment({row,places,done,close}:{row:MasterRow;places:Place[];don
     }).catch(()=>{});
     return ()=>{live=false;if(url) URL.revokeObjectURL(url);};
   },[row]);
-  return <Sheet title="Payment settings" onClose={close}><form className="stack" onSubmit={async e=>{
+  return <form className="master-editor stack" onSubmit={async e=>{
     e.preventDefault();
     if(!window.confirm('Apply these payment settings to '+places.filter(p=>ids.includes(p.id)).map(p=>p.code).join(', ')+'?')) return;
     const form=new FormData();
@@ -1660,22 +1690,42 @@ function MasterPayment({row,places,done,close}:{row:MasterRow;places:Place[];don
     if(qr==='upload'&&file) form.append('qr',file);
     if(await submit(()=>api('/admin/master/payments',{method:'PUT',form}),'Payment settings saved')) done();
   }}>
-    <p>Using settings from <b>{row.place.name} · {row.place.code}</b></p>
-    <Field label="Invoice GST rate (%)"><input required type="number" min="0" max="100" step=".01" value={f.gst_rate} onChange={e=>set({...f,gst_rate:Number(e.target.value)})}/></Field>
-    <Switch label="Payment needed before pickup" checked={f.pay_before_pickup} onChange={v=>set({...f,pay_before_pickup:v})}/>
-    <Field label="UPI ID"><input value={f.upi_id} onChange={e=>set({...f,upi_id:e.target.value})}/></Field>
-    <Field label="Name shown in UPI apps"><input value={f.upi_name} onChange={e=>set({...f,upi_name:e.target.value})}/></Field>
-    {preview && <img src={preview} alt="Current payment QR" width={120}/>}
-    <Field label="UPI QR code"><select value={qr} onChange={e=>setQr(e.target.value)}>
-      <option value="keep">Keep each location’s QR</option>
-      {row.payment.hasQr && <option value="copy">Use this QR at selected locations</option>}
-      <option value="upload">Upload a new QR</option><option value="remove">Remove uploaded QR</option>
-    </select></Field>
-    {qr==='upload'&&<input required type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setFile(e.target.files?.[0])}/>}
-    <WorkspaceTargets places={places} ids={ids} set={setIds}/>
+    <section className="ad-card stack">
+      <h2>Billing & collection</h2>
+      <p className="small muted">Starting with the settings for <b>{row.place.name} · {row.place.code}</b>. Choose where to apply changes below.</p>
+      <div className="master-fields">
+        <Field label="Invoice GST rate (%)"><input required type="number" min="0" max="100" step=".01" value={f.gst_rate} onChange={e=>set({...f,gst_rate:Number(e.target.value)})}/></Field>
+        <Switch label="Payment needed before pickup" checked={f.pay_before_pickup} onChange={v=>set({...f,pay_before_pickup:v})}/>
+      </div>
+    </section>
+    <section className="ad-card stack">
+      <h2>UPI details</h2>
+      <div className="master-fields">
+        <Field label="UPI ID"><input maxLength={80} placeholder="name@bank" value={f.upi_id} onChange={e=>set({...f,upi_id:e.target.value})}/></Field>
+        <Field label="Name shown in UPI apps"><input maxLength={80} value={f.upi_name} onChange={e=>set({...f,upi_name:e.target.value})}/></Field>
+      </div>
+      <div className="master-qr">
+        {preview && <figure><img src={preview} alt="Current payment QR" width={112}/><figcaption>{row.place.code}</figcaption></figure>}
+        <div className="stack">
+          <Field label="UPI QR code"><select value={qr} onChange={e=>setQr(e.target.value)}>
+            <option value="keep">Keep each location’s QR</option>
+            {row.payment.hasQr && <option value="copy">Use this QR at selected locations</option>}
+            <option value="upload">Upload a new QR</option><option value="remove">Remove uploaded QR</option>
+          </select></Field>
+          {qr==='upload'&&<Field label="New QR image" hint="PNG, JPEG or WebP up to 5 MB"><input required type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setFile(e.target.files?.[0])}/></Field>}
+        </div>
+      </div>
+    </section>
+    <section className="ad-card stack">
+      <h2>Apply payment settings</h2>
+      <WorkspaceTargets places={places} ids={ids} set={setIds}/>
+    </section>
     {error&&<ErrorNote error={error}/>}
-    <Button type="submit" tone="primary" busy={busy} disabled={!ids.length}>Save payments</Button>
-  </form></Sheet>;
+    <div className="master-save">
+      <Button type="button" disabled={busy} onClick={close}>Cancel</Button>
+      <Button type="submit" tone="primary" busy={busy} disabled={!ids.length}>Save payments</Button>
+    </div>
+  </form>;
 }
 
 function ServiceForm({group,rows,close,onDone}:{group:ServiceGroup|null;rows:MasterRow[];close:()=>void;onDone:()=>void}){
@@ -1709,14 +1759,17 @@ function ServiceForm({group,rows,close,onDone}:{group:ServiceGroup|null;rows:Mas
   const editGarment = (id: number, field: 'name' | 'rate', value: string) =>
     setGarments(rows => rows.map(row => row.id === id ? { ...row, [field]: value } : row));
   return (
-    <Sheet title={s ? translate("Edit {value1}", { value1: s.name }) : translate("Add a service")} onClose={close} className="service-form-sheet"
-      footer={<><Button type="button" onClick={close}>{translate("Cancel")}</Button>
-        <Button type="submit" form={formId} tone="primary" busy={busy} disabled={(!ids.length && !unassign) || f.name.trim().length < 2}>{s ? translate("Save service") : translate("Add service")}</Button></>}>
-      <form id={formId} className="stack" onSubmit={save}>
-        <WorkspaceTargets places={places} ids={ids} set={setIds}/>
-        {group && group.ids.some(id=>!ids.includes(id)) && <div><p>Unchecked locations keep their current prices.</p>
-          {can('delete') && <Switch label="Remove service from unchecked previous locations" checked={unassign} onChange={setUnassign}/>}</div>}
-        <Field label={translate("Name")} hint={translate("Shown on the slip, e.g. Dry cleaning, Blanket wash")}><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} maxLength={40} /></Field>
+    <form id={formId} className="stack master-editor" onSubmit={save}>
+      <section className="ad-card stack">
+        <h2>Service details</h2>
+        <div className="master-fields">
+          <Field label={translate("Name")} hint={translate("Shown on the slip, e.g. Dry cleaning, Blanket wash")}><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} maxLength={40} /></Field>
+          <Field label={translate("Order in the list")} hint={translate("Smaller numbers come first")}><input type="number" min="0" max="999" value={f.sort} onChange={e => setF({ ...f, sort: e.target.value })} /></Field>
+        </div>
+        <Switch checked={f.active} onChange={v => setF({ ...f, active: v })} label={translate("Offered at the counter")} hint={translate("Switch off to hide the service from new orders.")} />
+      </section>
+      <section className="ad-card stack">
+        <h2>Pricing</h2>
         <Segmented label={translate("Charged")} value={f.unit} onChange={unit => setF({ ...f, unit })} options={[{ value: 'KG', label: 'Per kg' }, { value: 'PIECE', label: 'Per piece' }]} />
         <div className="field-row">
           {!retail && <Field label={translate("Hosteler price (₹)")}><input type="number" min="0" step="0.5" value={f.hosteler_rate} onChange={e => setF({ ...f, hosteler_rate: e.target.value })} /></Field>}
@@ -1749,11 +1802,21 @@ function ServiceForm({group,rows,close,onDone}:{group:ServiceGroup|null;rows:Mas
           </div>
         </section>}
         {!retail && f.unit==='KG' && <Switch checked={f.uses_allowance} onChange={v => setF({ ...f, uses_allowance: v })} label={translate("Uses the free kg")} hint={translate("Weight counts toward the per-order and monthly free kg for hostelers")} />}
-        <Switch checked={f.active} onChange={v => setF({ ...f, active: v })} label={translate("Offered at the counter")} hint={translate("Switch off to hide the service from new orders.")} />
-        <Field label={translate("Order in the list")} hint={translate("Smaller numbers come first")}><input type="number" min="0" max="999" value={f.sort} onChange={e => setF({ ...f, sort: e.target.value })} /></Field>
-        {error && <ErrorNote error={error} />}
-      </form>
-    </Sheet>
+      </section>
+      <section className="ad-card stack">
+        <h2>Service availability</h2>
+        <WorkspaceTargets places={places} ids={ids} set={setIds}/>
+        {group && group.ids.some(id=>!ids.includes(id)) && <div>
+          {!unassign && <p className="muted small">Unchecked locations keep their current prices.</p>}
+          {can('delete') && <Switch label="Remove service from unchecked previous locations" checked={unassign} onChange={setUnassign}/>}
+        </div>}
+      </section>
+      {error && <ErrorNote error={error} />}
+      <div className="master-save">
+        <Button type="button" disabled={busy} onClick={close}>{translate("Cancel")}</Button>
+        <Button type="submit" tone="primary" busy={busy} disabled={(!ids.length && !unassign) || f.name.trim().length < 2}>{s ? translate("Save service") : translate("Add service")}</Button>
+      </div>
+    </form>
   );
 }
 

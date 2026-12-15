@@ -1,0 +1,22 @@
+.workspace-editor, .workspace-editor form, .workspace-columns, .workspace-sections {
+  display: grid;
+  gap: 18px;
+  align-items: start;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.workspace-editor { max-width: 1250px; overflow-wrap: anywhere; }
+.workspace-editor .ad-card {display:grid;gap:15px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.workspace-editor h3 {font-size:1.07rem;color:var(--accent-text)}
+.workspace-editor .row-between {flex-wrap:wrap;gap:12px}
+.workspace-pair {display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));align-items:start}
+.workspace-editor .field input,.workspace-editor .field select {min-width:0;max-width:100%}
+.workspace-editor .delivery-map {min-width:0;grid-template-columns:minmax(0,1fr)}
+.workspace-editor .delivery-tiles {height:clamp(228px,33vh,360px)}
+.workspace-actions {display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px}
+.workspace-editor .workspace-delete {border-color:color-mix(in srgb,var(--bad) 35%,var(--line));margin-top:12px}
+.workspace-delete h3 {color:var(--bad);margin-bottom:4px}
+.workspace-delete p {font-size:.92rem;color:var(--ink-2);max-width:64ch}
+@media (min-width:1080px), (min-width:790px) and (max-width:900px) {
+  .workspace-columns {grid-template-columns:repeat(2,minmax(0,1fr))}
+}

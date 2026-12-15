@@ -1,3 +1,4 @@
+import {LoginScene} from './login-scene';
 import {GetApps} from './app-downloads';
 import { useState, type FormEvent } from 'react';
 import { api, type SignedIn, type User } from './api';
@@ -64,11 +65,12 @@ export function InternalLogin({ portal, onSignedIn }: Props) {
   const action = challenge ? (reset ? 'Save new password' : 'Verify and sign in') : mode === 'password' ? 'Sign in' : 'Send code';
 
   return (
-    <div className="employee-login">
+    <div className="employee-login login-layout">
       <header>
         <Brand />
         <div className="employee-tools"><LanguagePicker /><ThemePicker /></div>
       </header>
+      <LoginScene kind={portal}/>
       <main>
         <form onSubmit={signIn}>
           <div className="employee-label"><Icon name={admin ? 'lock' : 'washer'} size={18} />{t(admin ? 'Office' : 'Counter')}</div>
