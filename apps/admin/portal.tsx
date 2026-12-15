@@ -1,3 +1,4 @@
+import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
 import {roleLabels,roleDefaults,permissionLabels,type EmployeeRole} from '../../packages/shared/access';
 import {ThemePicker} from '../../packages/web/theme-picker';
 import {weekdays,type Hours} from '../../packages/shared/store-hours';
@@ -102,7 +103,7 @@ export function AdminApp(props: OfficeProps) {
   const parts = useRoute();
   const places = useLoad(() => api<{rows:Place[]}>('/access/workspaces'), []);
   const rows = places.data?.rows || [];
-  const choices = [...officeScopes, ...rows];
+  const choices = props.user.employee?.role_name==='SUPER_ADMIN' ? [...officeScopes, ...rows] : rows;
   const scoped = parts[0] === 'w';
   const page = (scoped ? parts[2] : parts[0]) || '';
   const query = officeQuery().toString();
@@ -117,13 +118,15 @@ export function AdminApp(props: OfficeProps) {
   if (!places.data) return places.error ? <ErrorNote error={places.error} retry={places.reload}/> : <Loading/>;
   if (!place) return <section className="ad-card"><h1>{translate("Workspace unavailable")}</h1><a href={officeLink(rows[0] || officeScopes[0])}>{translate("Open office")}</a></section>;
   if (ready !== String(place.id) || !scoped) return <Loading/>;
-  return <Office key={place.id} {...props} place={place} places={rows} page={page} query={query} refresh={places.reload}/>;
+  return <EmployeeProvider value={props.user.employee}><Office key={place.id} {...props} place={place} places={rows} page={page} query={query} refresh={places.reload}/></EmployeeProvider>;
 }
 function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh}: OfficeProps & {place:Place; places:Place[]; page:string; query:string; refresh:()=>Promise<void>}) {
   const aggregate = place.id < 0;
   const retail = place.kind === 'RETAIL';
-  const nav = NAV.filter(n => !aggregate || ['', 'stats','activity','reports','campuses','staff','data','shift-close'].includes(n.key))
-    .map(n => retail && n.key==='students' ? {...n,label:'Customers'} : n);
+  const {all,can}=useEmployee();
+  const grants:Record<string,string>={'':'view',register:'orders',students:'people',complaints:'people',exceptions:'orders',notices:'notices',stats:'reports',reports:'reports','shift-close':'billing',settings:'settings'};
+  const nav = NAV.filter(n=>all || (grants[n.key] && can(grants[n.key]))).filter(n => !aggregate || ['', 'stats','activity','reports','campuses','staff','data','shift-close'].includes(n.key))
+    .map(n => n.key==='students' ? {...n,label:retail?'Retail B2C · Customers':'Campus B2B2C · Students'} : n);
   const current = nav.find(n => n.key === page) || NAV.find(n=>n.key===page) || nav[0];
   const dirtySettings = useRef(false);
   const permitNavigation = () => !dirtySettings.current || window.confirm(translate("Discard unsaved workspace settings?"));
@@ -163,7 +166,7 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
           })}
         </nav>
         <div className="ad-side-foot">
-          {!aggregate && onCounter && <button onClick={() => { if (permitNavigation()) onCounter(); }}><Icon name="washer" size={18} />{translate("Open the counter")}</button>}
+          {!aggregate && can('counter') && onCounter && <button onClick={() => { if (permitNavigation()) onCounter(); }}><Icon name="washer" size={18} />{translate("Open the counter")}</button>}
           <a href="guide/staff.html"><Icon name="help" size={18} />{translate("Guide")}</a>
           <button onClick={() => setPw(true)}><Icon name="lock" size={18} />{translate("Change password")}</button>
           <button onClick={onSignOut}><Icon name="logout" size={18} />{translate("Sign out")}</button>
@@ -176,7 +179,7 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
           <div className="ad-context">
             <div className="ad-location"><span>{translate("Office")}</span>{picker}</div>
             <div className="ad-top-actions">
-              {!aggregate && onCounter && <Button icon="washer" onClick={() => { if (permitNavigation()) onCounter(); }} className="ad-counter-btn">{translate("Counter")}</Button>}
+              {!aggregate && can('counter') && onCounter && <Button icon="washer" onClick={() => { if (permitNavigation()) onCounter(); }} className="ad-counter-btn">{translate("Counter")}</Button>}
               <details className="ad-account">
                 <summary aria-label={translate("Account menu")}><Icon name="users" size={18} /><span>{user.name}</span></summary>
                 <div><LanguagePicker /><ThemePicker/><button onClick={() => setPw(true)}>{translate("Change password")}</button><a href="guide/staff.html">{translate("Guide")}</a><button onClick={onSignOut}>{translate("Sign out")}</button></div>
