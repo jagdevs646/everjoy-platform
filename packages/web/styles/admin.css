@@ -639,13 +639,6 @@ html[data-theme='admin'] [hidden] { display: none !important; }
 .laundry-hostel-tags > li { white-space: normal; overflow-wrap: anywhere; }
 .laundry-unassigned { display: flex; gap: 10px; padding: 12px; border-radius: var(--radius-sm); color: var(--warn); background: var(--warn-soft); }
 .laundry-unassigned > svg { flex: none; }
-.laundry-hostel-options { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
-.laundry-hostel-options legend { padding-inline: 6px; font-weight: 650; }
-.laundry-hostel-options label { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 5px 8px; border-radius: 8px; cursor: pointer; }
-.laundry-hostel-options label:hover { background: var(--surface-2); }
-.laundry-hostel-options input { flex: none; width: 18px; height: 18px; }
-.laundry-hostel-options span { overflow-wrap: anywhere; }
-.laundry-hostel-options small { display: block; color: var(--muted); }
 
 /* Selection stays in the first column. Card layouts retain just that header. */
 .table-selection {
@@ -726,3 +719,10 @@ html[data-mode=dark] .master-targets { --target:#54daca;--target-tint:#203f41 }
   .master-targets summary,.master-chips { padding-inline:12px }
   .master-chips button { min-height:36px }
 }
+.hostel-picker>.row-between {padding:14px 16px 0}
+.hostel-picker b {color:var(--target);font-size:.9rem}
+.hostel-picker p {color:var(--muted);margin:4px 0 12px;font-size:.9rem}
+.hostel-picker .master-choices {margin-top:10px;max-height:min(30vh,220px)}
+.hostel-picker small {display:block;color:var(--muted)}
+.hostel-picker .master-chips {max-height:125px;overflow:auto}
+.hostel-picker .master-chips button {overflow-wrap:anywhere;max-width:100%}

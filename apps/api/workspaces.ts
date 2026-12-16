@@ -108,23 +108,24 @@ const campusFields = {
   contract_from: zDate.or(z.literal('')).default(''), contract_until: zDate.or(z.literal('')).default(''),
   monthly_value: z.number().nonnegative().max(1e12).nullable().default(null), notes: z.string().trim().max(2000).default(''),
 };
-async function setCampusCost(id: number, cost: number | null, userId: number) {
+async function setCampusDetail(id: number, key:'monthly_operating_cost'|'university', value: number | string | null, userId: number) {
   await db.run(`INSERT INTO workspace_settings(workspace_id,key,value,updated_at,updated_by)
-    VALUES (?,'monthly_operating_cost',?,?,?) ON CONFLICT(workspace_id,key) DO UPDATE SET
-    value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, [id, JSON.stringify(cost), nowIso(),userId]);
+    VALUES (?,?,?,?,?) ON CONFLICT(workspace_id,key) DO UPDATE SET
+    value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, [id,key, JSON.stringify(value), nowIso(),userId]);
 }
 
 workspaceRouter.get('/admin/workspaces', handle(async (_req, res) => {
   const rows = await outsideWorkspace(() => db.all(`SELECT w.*,
+    (SELECT value FROM workspace_settings a WHERE a.workspace_id=w.id AND a.key='university') AS university,
     (SELECT value FROM workspace_settings a WHERE a.workspace_id=w.id AND a.key='monthly_operating_cost') AS monthly_operating_cost,
     (SELECT COUNT(*) FROM students s WHERE s.workspace_id=w.id AND s.kind!='WALKIN' AND s.left_at IS NULL) AS students,
     (SELECT COUNT(*) FROM students s WHERE s.workspace_id=w.id AND s.kind!='WALKIN' AND s.left_at IS NULL AND s.claimable=1) AS unclaimed,
     (SELECT COUNT(*) FROM orders o WHERE o.workspace_id=w.id AND o.day_key=? AND o.status!='CANCELLED') AS today_orders,
     (SELECT COUNT(*) FROM staff_workspaces a WHERE a.workspace_id=w.id) AS staff_count
     FROM workspaces w WHERE w.deleted_at IS NULL ORDER BY w.id`, [dayKey()]));
-  res.json({rows:rows.map(row=>({...row,monthly_operating_cost:JSON.parse(row.monthly_operating_cost || 'null')}))});
+  res.json({rows:rows.map(row=>({...row,university:JSON.parse(row.university ?? 'null'),monthly_operating_cost:JSON.parse(row.monthly_operating_cost || 'null')}))});
 }));
-const schema = z.object({...campusFields, monthly_operating_cost:z.number().nonnegative().max(1e12).nullable().optional()});
+const schema = z.object({...campusFields, university:z.string().trim().max(100).optional(), monthly_operating_cost:z.number().nonnegative().max(1e12).nullable().optional()});
 const pinValid = (b:{lat?:number|null;lng?:number|null}) => (b.lat == null) === (b.lng == null);
 const datesValid = (b:{contract_from:string;contract_until:string}) => !b.contract_until || !b.contract_from || b.contract_until >= b.contract_from;
 
@@ -141,7 +142,7 @@ workspaceRouter.post('/admin/workspaces', handle(async (req,res) => {
     const id = await insertId(`INSERT INTO workspaces(kind,name,code,status,timezone,address,lat,lng,contact_name,contact_phone,contract_from,contract_until,monthly_value,notes)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,[b.kind,b.name,b.code,b.status,b.timezone,b.address,b.lat??null,b.lng??null,b.contact_name,b.contact_phone,b.contract_from,b.contract_until,b.monthly_value,b.notes]);
     if (source) await db.run(`INSERT INTO workspace_settings(workspace_id,key,value,updated_at,updated_by)
-      SELECT ?,key,value,updated_at,updated_by FROM workspace_settings WHERE workspace_id=? AND key NOT IN ('order_no_format','upi_qr_file','monthly_operating_cost')`, [id,source.id]);
+      SELECT ?,key,value,updated_at,updated_by FROM workspace_settings WHERE workspace_id=? AND key NOT IN ('order_no_format','upi_qr_file','monthly_operating_cost','university')`, [id,source.id]);
     await db.run("INSERT INTO workspace_settings(workspace_id,key,value,updated_at) VALUES (?,'order_no_format',?,?)",
       [id,JSON.stringify({prefix:b.code+'-',suffix:'',start:1001,pad:0,reset:'NEVER'}),nowIso()]);
     if (source) await db.run(`INSERT INTO services(workspace_id,name,unit,rate,hosteler_rate,uses_allowance,active,sort,garment_rates,created_at)
@@ -154,7 +155,8 @@ workspaceRouter.post('/admin/workspaces', handle(async (req,res) => {
           VALUES (?,?,?,?,?,?,?,?)`,[id,name,unit,rate,campus?hostel:0,campus?allowance:0,sort,nowIso()]);
       }
     }
-    if (b.monthly_operating_cost != null) await setCampusCost(id,b.monthly_operating_cost,(req as AuthedRequest).user.id);
+    if (b.kind === 'CAMPUS' && b.university !== undefined) await setCampusDetail(id,'university',b.university,(req as AuthedRequest).user.id);
+    if (b.monthly_operating_cost != null) await setCampusDetail(id,'monthly_operating_cost',b.monthly_operating_cost,(req as AuthedRequest).user.id);
     for (const hostel of b.hostels) await db.run('INSERT INTO hostels(workspace_id,name) VALUES (?,?)',[id,hostel]);
     await inWorkspace({id,...b},()=>logActivity((req as AuthedRequest).user.id,b.kind==='CAMPUS'?'CAMPUS_CREATED':'RETAIL_CREATED','workspace',id,b.name));
     return { id };
@@ -172,7 +174,8 @@ workspaceRouter.patch('/admin/workspaces/:id', handle(async (req,res) => {
     await checkAddress(b.address,id);
     await db.run(`UPDATE workspaces SET name=?,code=?,status=?,timezone=?,address=?,lat=?,lng=?,contact_name=?,contact_phone=?,contract_from=?,contract_until=?,monthly_value=?,notes=? WHERE id=? AND deleted_at IS NULL`,
       [b.name,b.code,b.status,b.timezone,b.address??null,b.lat??null,b.lng??null,b.contact_name,b.contact_phone,b.contract_from,b.contract_until,b.monthly_value,b.notes,id]);
-    if (old.kind === 'CAMPUS' && b.monthly_operating_cost !== undefined) await setCampusCost(id,b.monthly_operating_cost,(req as AuthedRequest).user.id);
+    if (old.kind === 'CAMPUS' && b.university !== undefined) await setCampusDetail(id,'university',b.university,(req as AuthedRequest).user.id);
+    if (old.kind === 'CAMPUS' && b.monthly_operating_cost !== undefined) await setCampusDetail(id,'monthly_operating_cost',b.monthly_operating_cost,(req as AuthedRequest).user.id);
     await inWorkspace(old,()=>logActivity((req as AuthedRequest).user.id,'WORKSPACE_UPDATED','workspace',id,b.name));
   });
   res.json({ok:true});

@@ -53,6 +53,12 @@ function LaundryOfficeForm({ office, data, close, onSaved }: { office?: LaundryO
   const [name, setName] = useState(office?.name ?? '');
   const [location, setLocation] = useState(office?.location ?? '');
   const [selected, setSelected] = useState(() => data.hostels.filter(hostel => hostel.laundry_office_id === office?.id).map(hostel => hostel.id));
+  const [search,setSearch]=useState('');
+  const visible=data.hostels.filter(h=>h.name.toLowerCase().includes(search.trim().toLowerCase()));
+  function toggle(id:number){
+    setConfirmMoves(false);
+    setSelected(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]);
+  }
   const [confirmMoves, setConfirmMoves] = useState(false);
   const { busy, error, submit } = useFormAction();
   const moving = data.hostels.filter(hostel => selected.includes(hostel.id) && hostel.laundry_office_id && hostel.laundry_office_id !== office?.id);
@@ -72,19 +78,28 @@ function LaundryOfficeForm({ office, data, close, onSaved }: { office?: LaundryO
       <Field label={translate("Office location")} hint={translate("Give students a building, floor, or nearby landmark.")}>
         <textarea required rows={2} maxLength={240} value={location} onChange={event => setLocation(event.target.value)} />
       </Field>
-      <fieldset className="laundry-hostel-options">
-        <legend>{translate("Hostels served")}</legend>
-        {data.hostels.map(hostel => {
+      <div className="master-targets hostel-picker" role="group" aria-label={translate("Hostels served")}>
+        <div className="row-between"><strong>{translate("Hostels served")}</strong><b aria-live="polite">{selected.length} selected</b></div>
+        <div className="master-options">
+          <p>Choose the hostels this office serves.</p>
+          <label className="master-search"><Icon name="search" size={18}/>
+            <input type="search" aria-label="Search hostels" placeholder={`Search ${data.hostels.length} hostels`} value={search}
+              onKeyDown={e=>{if(e.key==='Enter') e.preventDefault()}} onChange={e=>setSearch(e.target.value)}/>
+          </label>
+          <div className="master-choices">
+          {!visible.length && <p role="status">No matching hostels</p>}
+          {visible.map(hostel => {
           const assigned = data.rows.find(row => row.id === hostel.laundry_office_id && row.id !== office?.id);
           return <label key={hostel.id}>
-            <input type="checkbox" checked={selected.includes(hostel.id)} onChange={event => {
-              setConfirmMoves(false);
-              setSelected(ids => event.target.checked ? [...ids, hostel.id] : ids.filter(id => id !== hostel.id));
-            }} />
+            <input type="checkbox" checked={selected.includes(hostel.id)} onChange={()=>toggle(hostel.id)} />
             <span>{hostel.name}{assigned && <small>{translate("Assigned to {value1}", { value1: assigned.name })}</small>}</span>
           </label>;
         })}
-      </fieldset>
+          </div>
+        </div>
+        {!!selected.length && <div className="master-chips">{data.hostels.filter(h=>selected.includes(h.id)).map(h=>
+          <button type="button" key={h.id} aria-label={'Remove '+h.name} onClick={()=>toggle(h.id)}>{h.name} ×</button>)}</div>}
+      </div>
       {!!moving.length && <label className="select-all"><input type="checkbox" checked={confirmMoves} onChange={event => setConfirmMoves(event.target.checked)} />{translate("Move the selected hostels to this office")}</label>}
       {error && <ErrorNote error={error} />}
       <div className="row-between">

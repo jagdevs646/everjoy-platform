@@ -13,7 +13,7 @@ const DeliveryMap = lazy(() => import('./delivery-map'));
 export type Place = {
   id: number; code: string; name: string; kind: 'CAMPUS' | 'RETAIL'; status: 'ACTIVE' | 'PAUSED'; timezone: string;
   lat?:number|null; lng?:number|null; address?:string; contact_name?: string; contact_phone?: string; contract_from?: string; contract_until?: string; monthly_value?: number; monthly_operating_cost?: number | null; notes?: string;
-  students?: number; unclaimed?: number; staff_count?: number; today_orders?: number;
+  university?:string|null; students?: number; unclaimed?: number; staff_count?: number; today_orders?: number;
 };
 export const officeScopes: Place[] = [
   { id:-1, code:'ALL', name:'All business', kind:'CAMPUS', status:'ACTIVE', timezone:'Asia/Kolkata' },
@@ -40,6 +40,12 @@ export function ScopePicker({ places, selected, change, specific=false }: {place
   </div>;
 }
 
+// Defaults for the existing Alliance campuses until an admin saves their affiliation.
+function universityOf(w:Place){
+  if(w.kind!=='CAMPUS') return '';
+  return w.university ?? (['AUCHANE123','AUCITY123'].includes(w.code) ? 'Alliance University' : '');
+}
+
 export function Campuses({ onChanged }: {onChanged:()=>Promise<void>}) {
   const list=useLoad(()=>api<{rows:Place[]}>('/admin/workspaces'),[]);
   const [,scope,,action,target]=useRoute();
@@ -60,10 +66,18 @@ export function Campuses({ onChanged }: {onChanged:()=>Promise<void>}) {
         window.location.replace(next);
       }}/>;
   }
+  const groups=new Map<string,Place[]>();
+  for(const w of list.data.rows){
+    const key=universityOf(w).toLowerCase() || '#'+w.id;
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key)!.push(w);
+  }
   return <div className="stack">
     <div className="btn-pair"><Button tone="primary" icon="plus" onClick={()=>navigate('/new/campus')}>{translate("Add campus")}</Button>
       <Button icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button></div>
-    {list.data.rows.map(w=><section className="ad-card" key={w.id}>
+    {Array.from(groups,([key,rows])=><div key={key} className="stack">
+      {universityOf(rows[0]) && <h2>{universityOf(rows[0])} · {rows.length} {rows.length===1?'campus':'campuses'}</h2>}
+      {rows.map(w=><section className="ad-card" key={w.id}>
       <div className="row-between"><h2><a href={officeLink(w)}>{w.name}</a></h2><Button size="sm" onClick={()=>navigate('/edit/'+w.id)}>{translate("Edit")}</Button></div>
       <p>{w.address || "Address needed"}</p>
       <p>{businessLabel(w.kind)} · {w.code} · {w.status==='ACTIVE'?translate("Active"):translate("Paused")} · {w.timezone}</p>
@@ -72,6 +86,7 @@ export function Campuses({ onChanged }: {onChanged:()=>Promise<void>}) {
         <span>{w.today_orders}{" "}{translate("orders today")}</span><span>{w.staff_count}{" "}{translate("staff assigned")}</span>
       </div>
     </section>)}
+    </div>)}
   </div>;
 }
 
@@ -86,7 +101,7 @@ function WorkspaceEditor({kind,place,places,close,done}:{kind:Place['kind'];plac
   },[]);
   const pin=useMemo(()=>coords.lat && coords.lng && Math.abs(Number(coords.lat))<=90 && Math.abs(Number(coords.lng))<=180
     ? {lat:Number(coords.lat),lng:Number(coords.lng)} : null,[coords]);
-  const [draft,setDraft]=useState({address:place?.address||'',name:place?.name||'',code:place?.code||'',timezone:place?.timezone||'Asia/Kolkata',status:place?.status||'ACTIVE',
+  const [draft,setDraft]=useState({university:place?universityOf(place):'',address:place?.address||'',name:place?.name||'',code:place?.code||'',timezone:place?.timezone||'Asia/Kolkata',status:place?.status||'ACTIVE',
     contact_name:place?.contact_name||'',contact_phone:place?.contact_phone||'',contract_from:place?.contract_from||'',contract_until:place?.contract_until||'',
     monthly_operating_cost:place?.monthly_operating_cost?.toString()||'',monthly_value:place?.monthly_value?.toString()||'',notes:place?.notes||'',copy_from:sources[0]?.id,hostels:''});
   const {busy,error,submit}=useFormAction();
@@ -114,6 +129,10 @@ function WorkspaceEditor({kind,place,places,close,done}:{kind:Place['kind'];plac
         <div className="workspace-sections">
           <section className="ad-card">
             <h3>Workspace details</h3>
+            {!retail && <Field label="Parent university" hint="Choose an existing university or type a new name. Only the workspace list is grouped.">
+              <input list="university-names" maxLength={100} value={draft.university} onChange={e=>setDraft({...draft,university:e.target.value})}/>
+              <datalist id="university-names">{Array.from(new Set(sources.map(universityOf).filter(Boolean)),name=><option key={name} value={name}/>)}</datalist>
+            </Field>}
             <Field label="Display name"><input required minLength={2} maxLength={80} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></Field>
             <div className="workspace-pair">
               <Field label={retail?'Outlet ID':'Institution ID'} hint="2–12 letters or digits, starting with a letter">

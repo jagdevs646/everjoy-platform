@@ -15,7 +15,7 @@ beforeAll(async()=>{await signInAdmin(admin);});
 afterAll(()=>db.close());
 
 it('stores valid campus map pins and preserves them across partial edits',async()=>{
-  const location={name:'City Campus',address:'24 Main Road',code:'ECITY',kind:'CAMPUS'};
+  const location={name:'City Campus',university:'Example University',address:'24 Main Road',code:'ECITY',kind:'CAMPUS'};
   const add=(pin:object)=>admin.post(url).set(h).send({...location,...pin});
   await add({lat:14}).expect(400);
   await add({lat:0,lng:-181}).expect(400);
@@ -23,7 +23,7 @@ it('stores valid campus map pins and preserves them across partial edits',async(
   const {id}=(await add(pin).expect(201)).body;
   const edit=(values:object)=>admin.patch(url+'/'+id).set(h).send(values);
   await edit({contact_name:'Shreya'}).expect(200);
-  expect((await list()).find(w=>w.id===id)).toMatchObject(pin);
+  expect((await list()).find(w=>w.id===id)).toMatchObject({...pin,university:'Example University'});
   await edit({lat:null}).expect(400);
   await edit({lat:0,lng:0}).expect(200);
   expect((await list()).find(w=>w.id===id)).toMatchObject({lat:0,lng:0});
