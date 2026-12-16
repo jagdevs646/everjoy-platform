@@ -52,23 +52,22 @@ export function LaundryOffices() {
 function LaundryOfficeForm({ office, data, close, onSaved }: { office?: LaundryOffice; data: Directory; close: () => void; onSaved: () => void }) {
   const [name, setName] = useState(office?.name ?? '');
   const [location, setLocation] = useState(office?.location ?? '');
-  const [selected, setSelected] = useState(() => data.hostels.filter(hostel => hostel.laundry_office_id === office?.id).map(hostel => hostel.id));
+  const eligible = data.hostels.filter(h => h.laundry_office_id == null || h.laundry_office_id === office?.id);
+  const [choices, setSelected] = useState(() => office ? eligible.filter(h => h.laundry_office_id === office.id).map(h => h.id) : []);
+  const selected = eligible.filter(h => choices.includes(h.id)).map(h => h.id);
   const [search,setSearch]=useState('');
-  const visible=data.hostels.filter(h=>h.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const visible=eligible.filter(h=>h.name.toLowerCase().includes(search.trim().toLowerCase()));
   function toggle(id:number){
-    setConfirmMoves(false);
     setSelected(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]);
   }
-  const [confirmMoves, setConfirmMoves] = useState(false);
   const { busy, error, submit } = useFormAction();
-  const moving = data.hostels.filter(hostel => selected.includes(hostel.id) && hostel.laundry_office_id && hostel.laundry_office_id !== office?.id);
-  const canSave = name.trim() && location.trim() && (office || selected.length) && (!moving.length || confirmMoves);
+  const canSave = name.trim() && location.trim() && (office || selected.length);
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!canSave) return;
     const path = `/admin/laundry-offices${office ? '/' + office.id : ''}`;
     const result = await submit(() => api(path, {
-      method: office ? 'PUT' : 'POST', body: { name, location, hostelIds: selected, moveHostelIds: moving.map(hostel => hostel.id) },
+      method: office ? 'PUT' : 'POST', body: { name, location, hostelIds: selected },
     }), translate("Laundry office saved"));
     if (result) onSaved();
   }
@@ -83,24 +82,20 @@ function LaundryOfficeForm({ office, data, close, onSaved }: { office?: LaundryO
         <div className="master-options">
           <p>Choose the hostels this office serves.</p>
           <label className="master-search"><Icon name="search" size={18}/>
-            <input type="search" aria-label="Search hostels" placeholder={`Search ${data.hostels.length} hostels`} value={search}
+            <input type="search" aria-label="Search hostels" placeholder={`Search ${eligible.length} ${eligible.length === 1 ? "hostel" : "hostels"}`} disabled={!eligible.length} value={search}
               onKeyDown={e=>{if(e.key==='Enter') e.preventDefault()}} onChange={e=>setSearch(e.target.value)}/>
           </label>
           <div className="master-choices">
-          {!visible.length && <p role="status">No matching hostels</p>}
-          {visible.map(hostel => {
-          const assigned = data.rows.find(row => row.id === hostel.laundry_office_id && row.id !== office?.id);
-          return <label key={hostel.id}>
+          {!visible.length && <p role="status">{eligible.length ? 'No matching hostels' : 'All hostels are assigned. Remove a hostel from its current office first.'}</p>}
+          {visible.map(hostel => <label key={hostel.id}>
             <input type="checkbox" checked={selected.includes(hostel.id)} onChange={()=>toggle(hostel.id)} />
-            <span>{hostel.name}{assigned && <small>{translate("Assigned to {value1}", { value1: assigned.name })}</small>}</span>
-          </label>;
-        })}
+            <span>{hostel.name}</span>
+          </label>)}
           </div>
         </div>
-        {!!selected.length && <div className="master-chips">{data.hostels.filter(h=>selected.includes(h.id)).map(h=>
+        {!!selected.length && <div className="master-chips">{eligible.filter(h=>selected.includes(h.id)).map(h=>
           <button type="button" key={h.id} aria-label={'Remove '+h.name} onClick={()=>toggle(h.id)}>{h.name} ×</button>)}</div>}
       </div>
-      {!!moving.length && <label className="select-all"><input type="checkbox" checked={confirmMoves} onChange={event => setConfirmMoves(event.target.checked)} />{translate("Move the selected hostels to this office")}</label>}
       {error && <ErrorNote error={error} />}
       <div className="row-between">
         <Button type="button" tone="plain" onClick={close}>{translate("Cancel")}</Button>

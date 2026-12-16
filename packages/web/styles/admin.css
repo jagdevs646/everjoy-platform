@@ -723,6 +723,6 @@ html[data-mode=dark] .master-targets { --target:#54daca;--target-tint:#203f41 }
 .hostel-picker b {color:var(--target);font-size:.9rem}
 .hostel-picker p {color:var(--muted);margin:4px 0 12px;font-size:.9rem}
 .hostel-picker .master-choices {margin-top:10px;max-height:min(30vh,220px)}
-.hostel-picker small {display:block;color:var(--muted)}
+html .master-targets.hostel-picker, html[data-mode=dark] .master-targets.hostel-picker {--target:var(--accent-text);--target-tint:var(--accent-soft)}
 .hostel-picker .master-chips {max-height:125px;overflow:auto}
 .hostel-picker .master-chips button {overflow-wrap:anywhere;max-width:100%}
