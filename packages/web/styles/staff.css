@@ -276,3 +276,14 @@ html[data-theme='staff'] h1 { font-stretch: 85%; font-weight: 800; letter-spacin
 .booking-alert{position:fixed;z-index:90;top:calc(env(safe-area-inset-top) + 76px);left:50%;transform:translateX(-50%);width:min(92vw,420px);background:var(--accent);color:var(--accent-ink);border-radius:14px;display:flex;align-items:center;padding:4px 10px;box-shadow:0 8px 32px #0004}
 .booking-alert button{background:none;border:0;font-weight:700;color:inherit}
 .booking-alert button:first-child{flex:1;min-height:44px}
+
+.first-dropoff { padding:clamp(14px,2vw,24px); border:1px solid var(--line); background:var(--surface); border-radius:var(--radius-sm); max-width:880px; overflow-wrap:anywhere }
+.first-dropoff h2 { margin:2px 0; font-size:1.35rem }
+.review-profile { display:grid; grid-template-columns:minmax(220px, .85fr) minmax(0,1.4fr); gap:24px; align-items:start }
+.review-profile img { width:100%; height:clamp(210px,32vh,320px); object-fit:contain; background:var(--line); border-radius:var(--radius-sm) }
+.review-profile p { font-size:.95rem; line-height:1.5 }
+.review-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; border-top:1px solid var(--line); padding-top:16px }
+@media(max-width:680px){
+  .review-profile { grid-template-columns:minmax(0,1fr); gap:12px }
+  .review-actions { display:grid; grid-template-columns:minmax(0,1fr) }
+}

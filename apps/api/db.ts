@@ -335,6 +335,20 @@ export async function migrate() {
     await db.run('ALTER TABLE orders ADD COLUMN payment_until TEXT');
     await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
   });
+  await db.tx(async()=>{
+    if(db.dialect==='postgres') await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
+    const name='campus-photo-review-v1';
+    if(await db.get('SELECT name FROM schema_versions WHERE name=?',[name]))return;
+    await db.run("ALTER TABLE students ADD COLUMN photo_review TEXT CHECK(photo_review IN ('PENDING','APPROVED','REJECTED'))");
+    await db.run('ALTER TABLE students ADD COLUMN photo_reason TEXT');
+    await db.run('ALTER TABLE students ADD COLUMN photo_reviewed_at TEXT');
+    await db.run('ALTER TABLE students ADD COLUMN photo_reviewed_by INTEGER REFERENCES users(id)');
+    await db.run(`UPDATE students SET photo_review='PENDING'
+      WHERE kind='HOSTELER' AND (claimable=1 OR claimed_at IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.student_id=students.user_id AND o.workspace_id=students.workspace_id
+          AND o.deleted_at IS NULL AND o.status!='CANCELLED')`);
+    await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
+  });
   // The replacement must exist before relaxing the earlier global constraint.
   await db.driver.script(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_institution_email ON students (workspace_id, lower(email)) WHERE email IS NOT NULL;

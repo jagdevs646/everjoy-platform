@@ -149,10 +149,10 @@ export async function importStudents(file: Buffer, csv: boolean, actorId: number
           const { code, hash, box, expires } = issueStudentCode(id);
           codes.push({ idCardNo: row.idCardNo, name: row.name, code, expires, hasEmail: !!row.email });
           return [wid, id, row.idCardNo, hostelIds.get(row.hostel.toLowerCase()), row.roomNo, 'ACTIVE', 'HOSTELER',
-            row.validFrom || null, row.validUntil || null, 1, hash, box, expires, row.email || null, actorId, at];
+            row.validFrom || null, row.validUntil || null, 1, hash, box, expires, row.email || null, actorId, at, 'PENDING'];
         });
         await db.run(`INSERT INTO students (workspace_id, user_id, id_card_no, hostel_id, room_no, status, kind, valid_from, valid_until,
-          claimable, claim_hash, claim_code_box, claim_expires_at, email, reviewed_by, reviewed_at) VALUES ${valueRows(records)}`, records.flat());
+          claimable, claim_hash, claim_code_box, claim_expires_at, email, reviewed_by, reviewed_at, photo_review) VALUES ${valueRows(records)}`, records.flat());
         created += records.length;
       }
       const changes: unknown[][] = [];

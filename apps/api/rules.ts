@@ -529,7 +529,7 @@ export const orderInput = z.object({
 });
 export type OrderInput = z.input<typeof orderInput>;
 
-type StudentRow = { id: number; name: string; mobile: string; active: number; status: string; room_no: string; hostel_name: string; hostel_id: number; id_card_no: string; kind: string; valid_until: string | null; valid_from: string | null };
+type StudentRow = { photo_review?:string|null; photo?:string|null; complete_profile?:number; claimable?:number; id: number; name: string; mobile: string; active: number; status: string; room_no: string; hostel_name: string; hostel_id: number; id_card_no: string; kind: string; valid_until: string | null; valid_from: string | null };
 
 export async function studentForOrder(studentId: number): Promise<StudentRow> {
   if (currentWorkspace().kind === 'RETAIL') {
@@ -540,7 +540,7 @@ export async function studentForOrder(studentId: number): Promise<StudentRow> {
     if (!customer) throw new HttpError(404, 'Customer not found.');
     return customer;
   }
-  const s = await db.get<StudentRow>(`SELECT u.id, u.name, u.mobile, u.active, st.status, st.room_no, st.hostel_id, st.id_card_no, st.kind, st.valid_until, st.valid_from, h.name AS hostel_name
+  const s = await db.get<StudentRow>(`SELECT u.id, u.name, u.mobile, u.active, u.photo, st.photo_review, st.complete_profile, st.claimable, st.status, st.room_no, st.hostel_id, st.id_card_no, st.kind, st.valid_until, st.valid_from, h.name AS hostel_name
     FROM users u JOIN students st ON st.user_id = u.id JOIN hostels h ON h.id = st.hostel_id WHERE u.id = ?`, [studentId]);
   if (!s) throw new HttpError(404, 'Student not found.');
   return s;
@@ -607,6 +607,12 @@ export async function quote(raw: OrderInput, excludeOrderId = 0, snapshot?: Pric
   if (student.status === 'PENDING') throw new HttpError(409, `${student.name}'s registration is not approved yet. Verify the ID card and approve first.`);
   if (!student.active) throw new HttpError(409, `${student.name}'s account is switched off (removed from the hostel list). The admin can restore it under Students → Left hostel.`);
   if (student.status !== 'ACTIVE') throw new HttpError(409, `${student.name}'s account is ${student.status.toLowerCase()}. Orders cannot be taken.`);
+  if(!excludeOrderId && student.photo_review){
+    if(student.claimable || student.complete_profile || !student.photo)
+      throw new HttpError(409,'Finish registration with a profile photo before taking laundry.',{code:'PHOTO_REQUIRED'});
+    if(student.photo_review!=='APPROVED')
+      throw new HttpError(409,'Check and approve the current student photo before taking laundry.',{code:'PHOTO_REVIEW_REQUIRED'});
+  }
   const laundryOfficeId = excludeOrderId ? null : invoice ? invoice.laundryOfficeId : await dropoffOffice(student.hostel_id, input.laundryOfficeId);
   const cooldownUntil = excludeOrderId ? null : invoice ? invoice.cooldownUntil : await checkStudentCooldown(input, s, student.kind);
   const current = invoice?.service ?? await getService(input.serviceId);

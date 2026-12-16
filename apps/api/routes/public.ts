@@ -265,8 +265,8 @@ async function claimAccount(userId: number, passwordHash: string, idCardNo: stri
     if (expectedCodeHash && st?.claim_hash !== expectedCodeHash) throw new HttpError(400, claimError);
     if (!st?.claimable) throw new HttpError(409, 'This account is already set up. Sign in instead, or ask the counter to reset your password.');
     await db.run(`UPDATE users SET password_hash = ?, password_expires_at = NULL, token_version = token_version + 1 WHERE id IN (SELECT id FROM users) AND (id = ?)`, [passwordHash, userId]);
-    const profile = ticketHash ? await studentProfile(userId) : null;
-    const incomplete = profile && (!profile.mobile || !profile.photo || (!profile.email && await studentOtpOn()));
+    const profile = await studentProfile(userId);
+    const incomplete = !profile.mobile || !profile.photo || (!profile.email && await studentOtpOn());
     await db.run(`UPDATE students SET claimed_at = ?, complete_profile = ?, claim_ticket_hash = NULL, claim_ticket_until = NULL, claimable = 0, claim_hash = NULL, claim_code_box = NULL, claim_expires_at = NULL${emailVerified ? ', email_verified_at = ?' : ''} WHERE workspace_id = ${workspaceId()} AND (user_id = ?)`, [nowIso(), incomplete ? 1 : 0, ...(emailVerified ? [nowIso()] : []), userId]);
     await logActivity(userId, 'STUDENT_CLAIMED', 'student', idCardNo, emailVerified ? 'Set up with a code from the university email' : 'Set up with the office claim code');
     return (await db.get<{ token_version: number }>('SELECT token_version FROM users WHERE id = ?', [userId]))!.token_version;

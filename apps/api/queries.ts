@@ -152,9 +152,10 @@ export async function findOrderByCode(code: string, garmentTags = false) {
 const STUDENT_COLS = `u.id, u.name, u.mobile, u.login_id, u.active, u.created_at, u.must_change_password,
   st.id_card_no, st.hostel_id, h.name AS hostel_name, st.room_no, st.status, st.review_note, st.reviewed_at, rv.name AS reviewed_by_name,
   st.kind, st.valid_until, st.valid_from, st.claimable, st.claimed_at, st.pending_hostel_id, ph.name AS pending_hostel_name, st.pending_room_no, st.change_requested_at,
-  u.photo, st.email, st.email_verified_at, st.left_at`;
+  u.photo, st.email, st.email_verified_at, st.left_at, st.complete_profile,
+  st.photo_review, st.photo_reason, st.photo_reviewed_at, pr.name AS photo_reviewer`;
 const STUDENT_FILTER_FROM = `FROM users u JOIN students st ON st.user_id = u.id AND st.kind!='WALKIN' JOIN hostels h ON h.id = st.hostel_id`;
-const STUDENT_FROM = `${STUDENT_FILTER_FROM} LEFT JOIN users rv ON rv.id = st.reviewed_by
+const STUDENT_FROM = `${STUDENT_FILTER_FROM} LEFT JOIN users rv ON rv.id = st.reviewed_by LEFT JOIN users pr ON pr.id=st.photo_reviewed_by
   LEFT JOIN hostels ph ON ph.id = st.pending_hostel_id`;
 
 export async function studentProfile(id: number) {

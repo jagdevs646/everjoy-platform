@@ -50,6 +50,8 @@ export type Student = {
   room_no: string; status: 'PENDING' | 'ACTIVE' | 'REJECTED' | 'SUSPENDED'; review_note?: string | null; reviewed_at?: string | null; reviewed_by_name?: string | null;
   month_orders?: number; month_kg?: number; open_orders?: number;
   kind?: 'HOSTELER' | 'WALKIN'; valid_until?: string | null; valid_from?: string | null; claimable?: number; claimed_at?: string | null;
+  complete_profile?:number; photo_review?:'PENDING'|'APPROVED'|'REJECTED'|null; photo_reason?:string|null;
+  photo_reviewed_at?:string|null; photo_reviewer?:string|null;
   photo?: string | null; email?: string | null; email_verified_at?: string | null; left_at?: string | null;
   pending_hostel_id?: number | null; pending_hostel_name?: string | null; pending_room_no?: string | null; change_requested_at?: string | null;
 };

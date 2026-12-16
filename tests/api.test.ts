@@ -1461,6 +1461,16 @@ describe('workspace isolation', () => {
     expect(crossQuote.status).toBe(404);
     const wrongHostel = await post(admin,'/api/admin/students',{...seed,idCardNo:'INVALIDHOSTEL',hostelId:north[0].id});
     expect(wrongHostel.status).toBe(400);
+    const headers={'x-ej':'1','x-ej-workspace':ws};
+    const member=request.agent(app);
+    const {body:{ticket}}=await member.post('/api/auth/claim').set(headers).send({identifier:seed.idCardNo,code:b.body.codes[0].code}).expect(200);
+    await admin.put('/api/admin/settings').set(headers).send({student_email_otp:false}).expect(200);
+    await member.post('/api/auth/claim/password').set(headers).send({ticket,password:'Test-pass-123'}).expect(200);
+    const {body:{photo}}=await member.post('/api/me/photo').set(headers).attach('photo',await QRCode.toBuffer('fixture'),'test.png').expect(200);
+    await member.post('/api/me/complete-profile').set(headers).send({mobile:'9898999898'}).expect(200);
+    const reviewPath='/api/ops/students/'+second.id+'/photo/review';
+    await post(staff,reviewPath,{photo,decision:'APPROVE'}).expect(404);
+    await admin.post(reviewPath).set(headers).send({photo,decision:'APPROVE'}).expect(200);
     const newOrder = await admin.post('/api/ops/orders').set('x-ej','1').set('x-ej-workspace',ws).send({studentId:second.id,weightKg:1,clothesCount:1});
     expect(newOrder.status,newOrder.body.error).toBe(201);
     expect(newOrder.body.order_no).toMatch(/^NORTH-/);

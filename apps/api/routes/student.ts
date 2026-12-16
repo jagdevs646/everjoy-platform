@@ -1,3 +1,4 @@
+import {resetPhotoReview} from '../photo-review.js';
 import {paymentEligible} from '../billing.js';
 import {hoursLabel} from '../../../packages/shared/store-hours.js';
 import { deliveryAllowed } from '../delivery.js';
@@ -55,9 +56,10 @@ router.use('/me', (req, _res, next) => {
 router.post('/me/complete-profile', handle(async (req, res) => {
   const user = me(req);
   if (user.complete_profile) {
-    const p = await studentProfile(user.id);
-    if (!p.photo || (!p.email && await studentOtpOn())) throw new HttpError(400, 'Complete your missing profile details.');
     await db.tx(async () => {
+      await db.lockRow('users',user.id);
+      const p = await studentProfile(user.id);
+      if (!p.photo || (!p.email && await studentOtpOn())) throw new HttpError(400, 'Complete your missing profile details.');
       if (!p.mobile) {
         const b = parse(z.object({ mobile: zMobile }), req.body);
         await db.run(`UPDATE users SET mobile = ? WHERE id IN (SELECT id FROM users) AND (id = ?)`, [b.mobile, user.id]);
@@ -271,8 +273,8 @@ router.post('/me/complaints', activeOnly, photoUpload.single('photo'), handle(as
 /* ------------------------------------------------------------------ photo */
 
 /**
- * The student's own photo. They can add it until staff approve the account (staff compare it with the
- * face at the counter); after that only staff can change it, so an approved account can't swap faces.
+ * Active students may add a missing photo or replace a rejected one.
+ * Pending and approved photos on active accounts can only be changed by staff.
  */
 router.post('/me/photo', photoUpload.single('photo'), handle(async (req, res) => {
   const user = me(req);
@@ -282,10 +284,11 @@ router.post('/me/photo', photoUpload.single('photo'), handle(async (req, res) =>
   await db.tx(async () => {
     await db.lockRow('users',user.id);
     const p=await profile();
-    if (!retail && p.status === 'ACTIVE' && p.photo) throw new HttpError(403, 'Your photo is locked after approval. Ask at the counter to change it.');
+    if (!retail && p.status === 'ACTIVE' && p.photo && (!('photo_review' in p) || p.photo_review!=='REJECTED')) throw new HttpError(403, 'Your submitted photo is locked. Ask at the counter to change it.');
     if (p.status === 'SUSPENDED') throw new HttpError(403, 'Your account is on hold.');
     const name = await savePhoto(req.file!);
     await db.run('UPDATE users SET photo=? WHERE workspace_id=? AND id=?',[name,workspaceId(),user.id]);
+    if (!retail) await resetPhotoReview(user.id);
     if (typeof p.photo === 'string' && p.photo) await removeFile(p.photo);
     await logActivity(user.id, 'PHOTO_ADDED',retail?'customer':'student','id_card_no' in p ? p.id_card_no : user.id);
   });

@@ -181,6 +181,13 @@ function HomePage({ home, pending, onOpenCodes }: { home: Home; pending?: Pendin
       {!customer && greeting}
       <div className="home-main">
         {customer && greeting}
+        {!customer && home.profile.photo_review==='PENDING' && (home.profile.photo?
+          <p className="ready-banner pending"><Icon name="card" size={20}/>Bring your university ID to your next drop-off. Staff will check your profile photo.</p>:
+          <button className="ready-banner" onClick={()=>go('me')}>Add a photo in Profile before your first drop-off</button>)}
+        {!customer && home.profile.photo_review==='REJECTED' && <section className="stack home-service" role="status">
+          <h2>New profile photo required</h2><p>{home.profile.photo_reason}</p>
+          <Button icon="camera" onClick={()=>go('me')}>Replace photo</Button>
+        </section>}
         {home.home_delivery && active && <HomeDelivery services={home.services??[]} profileAddress={customer?home.profile.address:undefined}/>}
         {!customer && home.profile.pending_hostel_id && <p className="ready-banner pending"><Icon name="clock" size={18} />{translate("Moving to")}{" "}{home.profile.pending_hostel_name}{translate(", room")}{" "}{home.profile.pending_room_no}{translate(": waiting for the counter to check.")}</p>}
         {!customer && !active ? <AccountState p={home.profile} /> : <>
@@ -853,7 +860,8 @@ function Inbox({ close }: { close: () => void }) {
 function ProfilePhoto({ p, onSaved }: { p: Student | CustomerProfile; onSaved: () => void }) {
   const { busy, run } = useAction();
   const customer = 'account_type' in p && p.account_type === 'CUSTOMER';
-  const locked = !customer && p.status === 'ACTIVE' && !!p.photo;
+  const review='photo_review' in p ? p.photo_review : null;
+  const locked = !customer && p.status === 'ACTIVE' && !!p.photo && review!=='REJECTED';
   const pick = async (file: File | undefined) => {
     if (!file) return;
     const small = await shrinkPhoto(file, 900);
@@ -865,8 +873,9 @@ function ProfilePhoto({ p, onSaved }: { p: Student | CustomerProfile; onSaved: (
     <div className="photo-row profile-photo">
       <Avatar name={p.name} photo={p.photo} size={88} />
       <div className="stack">
-        {locked ? <p className="muted small">{translate("Your photo is checked by the counter. To change it, ask at the counter.")}</p> : <>
-          <p className="muted small">{customer ? translate("Profile photo (optional)") : p.photo ? translate("Staff compare this with your face at the counter.") : translate("Add a clear photo of your face. Staff compare it with you at the counter.")}</p>
+        {review==='REJECTED' && 'photo_reason' in p && <p role="alert"><b>Photo rejected</b> · {p.photo_reason}</p>}
+        {locked ? <p className="muted small">{review==='PENDING'?'Photo submitted. Show your university ID at the counter for verification.':translate("Your photo is checked by the counter. To change it, ask at the counter.")}</p> : <>
+          <p className="muted small">{customer ? translate("Profile photo (optional)") : review==='REJECTED' ? "Upload a new, clear face photo and ask staff to review it." : p.photo ? translate("Staff compare this with your face at the counter.") : translate("Add a clear photo of your face. Staff compare it with you at the counter.")}</p>
           <PhotoSource disabled={busy} onPhoto={file => { void pick(file); }} />
         </>}
       </div>

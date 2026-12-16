@@ -371,7 +371,8 @@ export function CompleteProfile({ onDone, onSignOut }: { onDone: () => void; onS
     <h1>{translate("Complete your profile")}</h1>
     {p && !p.mobile && <Field label={translate("Mobile number")}><input required type="tel" pattern="[6-9][0-9]{9}" value={mobile} onChange={e => setMobile(e.target.value)} /></Field>}
     {p && !p.photo && <fieldset className="profile-photo-choice">
-      <legend>{translate("Profile photo")}</legend>
+      <legend>Profile photo (required)</legend>
+      <p className="muted small">Use a clear, well-lit photo of your face. Bring your university ID to your first drop-off so staff can check it.</p>
       {preview && <img className="profile-photo-preview" src={preview} alt={translate("Profile photo")} />}
       <PhotoSource disabled={busy} onPhoto={setPhoto} />
     </fieldset>}

@@ -1,3 +1,4 @@
+import {photoDecision,resetPhotoReview,reviewPhoto} from '../photo-review.js';
 import { removeFile } from '../file-records.js';
 import { dropoffOffice, laundryOffices } from '../campus-laundries.js';
 import { currentWorkspace, workspaceId } from '../workspace-context.js';
@@ -184,6 +185,12 @@ router.patch('/ops/students/:id', handle(async (req, res) => {
     }
     await logActivity(actor(req).id, 'STUDENT_EDITED', 'student', b.idCardNo, `${before.name}/${before.id_card_no} → ${b.name}/${b.idCardNo}, room ${b.roomNo}${b.validUntil !== undefined ? `, plan till ${b.validUntil || 'no end'}` : ''}`);
   });
+  res.json(await counterCard(id));
+}));
+
+router.post('/ops/students/:id/photo/review',handle(async(req,res)=>{
+  const id=parse(zId,req.params.id);
+  await reviewPhoto(id,actor(req).id,parse(photoDecision,req.body));
   res.json(await counterCard(id));
 }));
 
@@ -569,6 +576,7 @@ router.post('/ops/students/:id/photo', photoUpload.single('photo'), handle(async
     const name = await savePhoto(file);
     await db.run(`UPDATE users SET photo = ? WHERE id IN (SELECT id FROM users) AND (id = ?)`, [name, id]);
     if (typeof before.photo === 'string' && before.photo) await removeFile(before.photo);
+    await resetPhotoReview(id);
     await logActivity(actor(req).id, 'PHOTO_SET', 'student', before.id_card_no);
   });
   res.json(await counterCard(id));
@@ -580,6 +588,7 @@ router.delete('/ops/students/:id/photo', handle(async (req, res) => {
     const before = await studentProfile(id);
     await db.run(`UPDATE users SET photo = NULL WHERE id IN (SELECT id FROM users) AND (id = ?)`, [id]);
     if (typeof before.photo === 'string' && before.photo) await removeFile(before.photo);
+    await resetPhotoReview(id);
     await logActivity(actor(req).id, 'PHOTO_REMOVED', 'student', before.id_card_no);
   });
   res.json(await counterCard(id));

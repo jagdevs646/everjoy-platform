@@ -1,3 +1,4 @@
+import {FirstDropoff} from './photo-review';
 import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
 import { roleLabels, type EmployeeRole } from '../../packages/shared/access';
 import {ThemePicker} from '../../packages/web/theme-picker';
@@ -275,6 +276,9 @@ function Counter({ session,preferred,staffId, bookings, settings, services, offi
             </div>}
           </div>
       ) : (
+        student.status==='ACTIVE' && student.photo_review && student.photo_review!=='APPROVED' ?
+          <FirstDropoff key={[student.id,student.photo,student.photo_review].join('/')} student={student}
+            onStudent={setStudent} change={()=>{setBooking(undefined);setStudent(null)}} details={()=>openStudent(student.id)}/> :
         <OrderForm booking={booking} student={student} officeId={office?.id} settings={settings} services={services} onChangeStudent={() => {setBooking(undefined);setStudent(null);}} onStudent={setStudent}
           onCreated={o => { setCreated(o); onCreated(); }} openOrder={openOrder} openStudent={openStudent} />
       )}

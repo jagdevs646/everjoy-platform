@@ -550,8 +550,8 @@ async function addOfficeStudent(r: OfficeStudent, hostelId: number, actorId: num
   const userId = await insertId(`INSERT INTO users (workspace_id, role, login_id, name, mobile, password_hash, created_at) VALUES (${workspaceId()}, 'STUDENT',?,?,?,?,?)`,
     [r.idCardNo, r.name, r.mobile || null, '', nowIso()]);
   const { code, hash, box, expires } = issueStudentCode(userId);
-  await db.run(`INSERT INTO students (workspace_id, user_id, id_card_no, hostel_id, room_no, status, kind, valid_from, valid_until, claimable, claim_hash, claim_code_box, claim_expires_at, email, reviewed_by, reviewed_at)
-    VALUES (${workspaceId()}, ?,?,?,?,'ACTIVE','HOSTELER',?,?,1,?,?,?,?,?,?)`,
+  await db.run(`INSERT INTO students (workspace_id, user_id, id_card_no, hostel_id, room_no, status, kind, valid_from, valid_until, claimable, claim_hash, claim_code_box, claim_expires_at, email, reviewed_by, reviewed_at, photo_review)
+    VALUES (${workspaceId()}, ?,?,?,?,'ACTIVE','HOSTELER',?,?,1,?,?,?,?,?,?,'PENDING')`,
     [userId, r.idCardNo, hostelId, r.roomNo, r.validFrom || null, r.validUntil || null, hash, box, expires, r.email || null, actorId, nowIso()]);
   return { idCardNo: r.idCardNo, name: r.name, code, expires, hasEmail: Boolean(r.email) };
 }

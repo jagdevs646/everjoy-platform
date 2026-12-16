@@ -454,6 +454,11 @@ export function StudentFacts({ s }: { s: CounterStudent }) {
       <div><dt>{translate("Mobile")}</dt><dd><a href={`tel:${s.mobile}`}>{s.mobile}</a></dd></div>
       {s.kind !== 'WALKIN' && <div><dt>{translate("University email")}</dt><dd>{s.email ? <>{s.email}<small>{s.email_verified_at ? translate("Confirmed with a code") : translate("Not confirmed yet")}</small></> : <span className="muted">{translate("Not given")}</span>}</dd></div>}
       <div><dt>{translate("This month")}</dt><dd>{plural(s.usage.orders, 'order')}, {kg(s.usage.kg)}{s.usage.kg_limit ? <small>{kg(s.usage.kg_left)}{" "}{translate("left of")}{" "}{kg(s.usage.kg_limit)}</small> : null}</dd></div>
+      {s.photo_review && <div><dt>Photo verification</dt><dd>
+        {s.photo_review==='APPROVED'?'Approved':s.photo_review==='REJECTED'?'Rejected':s.photo?'Awaiting review':'Photo required'}
+        {s.photo_reason&&<small>{s.photo_reason}</small>}
+        {s.photo_reviewed_at&&<small>{s.photo_reviewer} · {when(s.photo_reviewed_at)}</small>}
+      </dd></div>}
       <div><dt>{translate("Registered")}</dt><dd>{when(s.created_at, 'date')}{s.reviewed_by_name ? <small>{translate("Checked by")}{" "}{s.reviewed_by_name}</small> : null}</dd></div>
     </dl>
   );
