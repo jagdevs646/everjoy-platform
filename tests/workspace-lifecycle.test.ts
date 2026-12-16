@@ -90,3 +90,15 @@ it('limits repeated password failures',async()=>{
   for(let n=0;n<5;n++) await remove().expect(403);
   await remove().expect(429);
 });
+
+it('keeps empty clients and assigns campuses by client ID',async()=>{
+  const add=(name:string)=>admin.post(url+'/clients').set(h).send({name});
+  const {id}= (await add('North University').expect(201)).body;
+  await add(' north  UNIVERSITY ').expect(409);
+  expect((await admin.get(url).set(h)).body.clients).toContainEqual({id,name:'North University'});
+  const create=(client_id:number,kind='CAMPUS')=>admin.post(url).set(h).send({name:'West',address:'West Road 44',code:'WEST44',kind,client_id});
+  await create(id,'RETAIL').expect(400);
+  await create(999999).expect(400);
+  const campus=(await create(id).expect(201)).body;
+  expect((await list()).find(w=>w.id===campus.id)).toMatchObject({client_id:id,university:'North University'});
+});

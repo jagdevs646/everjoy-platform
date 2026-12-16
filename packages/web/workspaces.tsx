@@ -13,7 +13,7 @@ const DeliveryMap = lazy(() => import('./delivery-map'));
 export type Place = {
   id: number; code: string; name: string; kind: 'CAMPUS' | 'RETAIL'; status: 'ACTIVE' | 'PAUSED'; timezone: string;
   lat?:number|null; lng?:number|null; address?:string; contact_name?: string; contact_phone?: string; contract_from?: string; contract_until?: string; monthly_value?: number; monthly_operating_cost?: number | null; notes?: string;
-  university?:string|null; students?: number; unclaimed?: number; staff_count?: number; today_orders?: number;
+  client_id?:number|null; university?:string|null; students?: number; unclaimed?: number; staff_count?: number; today_orders?: number;
 };
 export const officeScopes: Place[] = [
   { id:-1, code:'ALL', name:'All business', kind:'CAMPUS', status:'ACTIVE', timezone:'Asia/Kolkata' },
@@ -40,44 +40,65 @@ export function ScopePicker({ places, selected, change, specific=false }: {place
   </div>;
 }
 
-// Defaults for the existing Alliance campuses until an admin saves their affiliation.
-function universityOf(w:Place){
-  if(w.kind!=='CAMPUS') return '';
-  return w.university ?? (['AUCHANE123','AUCITY123'].includes(w.code) ? 'Alliance University' : '');
-}
+type Client={id:number;name:string};
 
 export function Campuses({ onChanged }: {onChanged:()=>Promise<void>}) {
-  const list=useLoad(()=>api<{rows:Place[]}>('/admin/workspaces'),[]);
-  const [,scope,,action,target]=useRoute();
-  useScrollTop([scope,action,target].join('/'));
+  const list=useLoad(()=>api<{rows:Place[];clients:Client[]}>('/admin/workspaces'),[]);
+  const [,scope,,action,target,child]=useRoute();
+  const [name,setName]=useState('');
+  const {busy,error,submit}=useFormAction();
+  useScrollTop([scope,action,target,child].join('/'));
   const base='#/w/'+scope+'/campuses';
   const navigate=(suffix:string)=>{window.location.hash=base+suffix;};
-  if(!list.data) return list.error ? <ErrorNote error={list.error} retry={list.reload}/> : <Loading/>;
-  if(action){
-    const places=list.data.rows;
-    const place=action==='edit'?places.find(w=>w.id===Number(target)):undefined;
-    const kind=place?.kind??(action==='new' && (target==='retail'||target==='campus') ? (target==='retail'?'RETAIL':'CAMPUS') : undefined);
-    if(!kind) return <section className="ad-card"><h2>Workspace unavailable</h2><a href={base}>Back to workspaces</a></section>;
-    return <WorkspaceEditor key={action+target} kind={kind} place={place} places={places} close={()=>window.location.replace(base)}
-      done={async code=>{
-        // Use the business scope when deleting the current location.
+  if(!list.data && !list.error) return <Loading/>;
+  if(!list.data || !list.data.clients) return <ErrorNote error={list.error||'Client directory unavailable'} retry={list.reload}/>;
+  const {rows:places,clients}=list.data;
+  const place=action==='edit'?places.find(w=>w.id===Number(target)):undefined;
+  const client=clients.find(c=>c.id===(action==='client'?Number(target):place?.client_id));
+  const back=<a href={base}>← All workspaces</a>;
+  if(action==='add-client') return <div className="stack">{back}
+    <form className="ad-card stack" onSubmit={async e=>{
+      e.preventDefault();
+      const created=await submit(()=>api<{id:number}>('/admin/workspaces/clients',{method:'POST',body:{name}}),'Client created');
+      if(created){setName('');await list.reload();window.location.replace(base+'/client/'+created.id);}
+    }}>
+      <h2>Add B2B2C-Campus client</h2>
+      <Field label="University name"><input required minLength={2} maxLength={100} value={name} onChange={e=>setName(e.target.value)}/></Field>
+      {error && <ErrorNote error={error}/>}
+      <Button type="submit" tone="primary" busy={busy}>Create client</Button>
+    </form></div>;
+  if(action==='client' && !client || action==='edit' && !place) return <div className="ad-card">Workspace unavailable · {back}</div>;
+  const kind=place?.kind ?? (action==='new' && target==='retail'?'RETAIL':client && child==='new'?'CAMPUS':undefined);
+  if(kind){
+    const suffix=client?'/client/'+client.id:'';
+    return <WorkspaceEditor key={action+target} kind={kind} place={place} clients={clients} client={client} places={places}
+      close={()=>window.location.replace(base+suffix)}
+      done={async (code,owner)=>{
         const next=place?.code===scope ? '#/w/'+(code||'ALL')+'/campuses' : base;
-        await onChanged();
-        window.location.replace(next);
+        await Promise.all([onChanged(),list.reload()]);
+        window.location.replace(next+(owner?'/client/'+owner:suffix));
       }}/>;
   }
-  const groups=new Map<string,Place[]>();
-  for(const w of list.data.rows){
-    const key=universityOf(w).toLowerCase() || '#'+w.id;
-    if(!groups.has(key)) groups.set(key,[]);
-    groups.get(key)!.push(w);
-  }
+  const rows=places.filter(w=>client?w.kind==='CAMPUS' && w.client_id===client.id:w.kind==='RETAIL');
   return <div className="stack">
-    <div className="btn-pair"><Button tone="primary" icon="plus" onClick={()=>navigate('/new/campus')}>{translate("Add campus")}</Button>
-      <Button icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button></div>
-    {Array.from(groups,([key,rows])=><div key={key} className="stack">
-      {universityOf(rows[0]) && <h2>{universityOf(rows[0])} · {rows.length} {rows.length===1?'campus':'campuses'}</h2>}
-      {rows.map(w=><section className="ad-card" key={w.id}>
+    {client?<>{back}
+      <div className="row-between"><h2>{client.name}</h2><Button icon="plus" tone="primary" onClick={()=>navigate('/client/'+client.id+'/new')}>Add campus workspace</Button></div>
+      {!rows.length && <p className="ad-card">No campus workspaces yet. Add the first campus for this university.</p>}
+    </>:<>
+      <section className="ad-card stack">
+        <div className="row-between"><h2>B2B2C-Campus clients</h2><Button tone="primary" icon="plus" onClick={()=>navigate('/add-client')}>Add client</Button></div>
+        {!clients.length && <p>Add a university to create its first campus workspace.</p>}
+        {clients.map(c=>{
+          const campuses=places.filter(w=>w.client_id===c.id && w.kind==='CAMPUS');
+          return <a className="client-link" key={c.id} href={base+'/client/'+c.id}>
+            <span><strong>{c.name}</strong><small>{campuses.length} {campuses.length===1?'campus':'campuses'} · {campuses.reduce((n,w)=>n+Number(w.students||0),0)} students</small></span>
+            <span aria-hidden="true">›</span>
+          </a>;
+        })}
+      </section>
+      <div className="row-between"><h2>Retail outlets</h2><Button icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button></div>
+    </>}
+    {rows.map(w=><section className="ad-card" key={w.id}>
       <div className="row-between"><h2><a href={officeLink(w)}>{w.name}</a></h2><Button size="sm" onClick={()=>navigate('/edit/'+w.id)}>{translate("Edit")}</Button></div>
       <p>{w.address || "Address needed"}</p>
       <p>{businessLabel(w.kind)} · {w.code} · {w.status==='ACTIVE'?translate("Active"):translate("Paused")} · {w.timezone}</p>
@@ -86,11 +107,10 @@ export function Campuses({ onChanged }: {onChanged:()=>Promise<void>}) {
         <span>{w.today_orders}{" "}{translate("orders today")}</span><span>{w.staff_count}{" "}{translate("staff assigned")}</span>
       </div>
     </section>)}
-    </div>)}
   </div>;
 }
 
-function WorkspaceEditor({kind,place,places,close,done}:{kind:Place['kind'];place?:Place;places:Place[];close:()=>void;done:(code?:string)=>Promise<void>}) {
+function WorkspaceEditor({kind,place,places,clients,client,close,done}:{clients:Client[];client?:Client;kind:Place['kind'];place?:Place;places:Place[];close:()=>void;done:(code?:string,owner?:number)=>Promise<void>}) {
   const {all}=useEmployee();
   const retail=kind==='RETAIL';
   const sources=places.filter(w=>w.kind===kind);
@@ -101,7 +121,7 @@ function WorkspaceEditor({kind,place,places,close,done}:{kind:Place['kind'];plac
   },[]);
   const pin=useMemo(()=>coords.lat && coords.lng && Math.abs(Number(coords.lat))<=90 && Math.abs(Number(coords.lng))<=180
     ? {lat:Number(coords.lat),lng:Number(coords.lng)} : null,[coords]);
-  const [draft,setDraft]=useState({university:place?universityOf(place):'',address:place?.address||'',name:place?.name||'',code:place?.code||'',timezone:place?.timezone||'Asia/Kolkata',status:place?.status||'ACTIVE',
+  const [draft,setDraft]=useState({client_id:client?.id,address:place?.address||'',name:place?.name||'',code:place?.code||'',timezone:place?.timezone||'Asia/Kolkata',status:place?.status||'ACTIVE',
     contact_name:place?.contact_name||'',contact_phone:place?.contact_phone||'',contract_from:place?.contract_from||'',contract_until:place?.contract_until||'',
     monthly_operating_cost:place?.monthly_operating_cost?.toString()||'',monthly_value:place?.monthly_value?.toString()||'',notes:place?.notes||'',copy_from:sources[0]?.id,hostels:''});
   const {busy,error,submit}=useFormAction();
@@ -117,7 +137,7 @@ function WorkspaceEditor({kind,place,places,close,done}:{kind:Place['kind'];plac
       monthly_value:draft.monthly_value===''?null:Number(draft.monthly_value),
       hostels:Array.from(new Set(draft.hostels.split('\n').map(x=>x.trim()).filter(Boolean)))};
     const result=await submit(()=>api<{id?:number}>(place?'/admin/workspaces/'+place.id:'/admin/workspaces',{method:place?'PATCH':'POST',body}),place?translate("Workspace saved"):translate(retail?"Retail outlet created":"Campus created"));
-    if(result) await done(draft.code.trim().toUpperCase());
+    if(result) await done(draft.code.trim().toUpperCase(),draft.client_id);
   }
   return <div className="workspace-editor">
     <div className="row-between">
@@ -129,9 +149,11 @@ function WorkspaceEditor({kind,place,places,close,done}:{kind:Place['kind'];plac
         <div className="workspace-sections">
           <section className="ad-card">
             <h3>Workspace details</h3>
-            {!retail && <Field label="Parent university" hint="Choose an existing university or type a new name. Only the workspace list is grouped.">
-              <input list="university-names" maxLength={100} value={draft.university} onChange={e=>setDraft({...draft,university:e.target.value})}/>
-              <datalist id="university-names">{Array.from(new Set(sources.map(universityOf).filter(Boolean)),name=><option key={name} value={name}/>)}</datalist>
+            {!retail && <Field label="Parent university">
+              <select required disabled={!place} value={draft.client_id??''} onChange={e=>setDraft({...draft,client_id:Number(e.target.value)})}>
+                <option value="" disabled>Choose a university</option>
+                {clients.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
             </Field>}
             <Field label="Display name"><input required minLength={2} maxLength={80} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></Field>
             <div className="workspace-pair">

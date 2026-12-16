@@ -20,3 +20,7 @@
 @media (min-width:1080px), (min-width:790px) and (max-width:900px) {
   .workspace-columns {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+.client-link {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border:1px solid var(--line);border-radius:12px;color:var(--ink);text-decoration:none;overflow-wrap:anywhere}
+.client-link:hover,.client-link:focus-visible {border-color:var(--accent-text);background:var(--surface-2)}
+.client-link small {display:block;margin-top:4px;color:var(--muted)}
+.client-link span:last-child {font-size:26px;color:var(--accent-text)}

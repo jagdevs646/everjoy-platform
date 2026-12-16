@@ -6,7 +6,7 @@ import bcrypt from 'bcryptjs';
 import { limited, requireRole, unhit } from './auth.js';
 import type { NextFunction, Request, Response } from 'express';
 import type { AuthedRequest } from './auth.js';
-import { db, defaultServices, insertId, logActivity } from './db.js';
+import { db, campusClientId, defaultServices, insertId, logActivity } from './db.js';
 import { HttpError, handle, codeKey, dayKey, nowIso, parse, zDate, zId } from './util.js';
 import { aggregateScopes, currentWorkspace, inWorkspace, outsideWorkspace, type Workspace } from './workspace-context.js';
 
@@ -114,18 +114,38 @@ async function setCampusDetail(id: number, key:'monthly_operating_cost'|'univers
     value=excluded.value,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, [id,key, JSON.stringify(value), nowIso(),userId]);
 }
 
+workspaceRouter.post('/admin/workspaces/clients',handle(async(req,res)=>{
+  if(!isSuper((req as AuthedRequest).user)) throw new HttpError(403,'No access here.');
+  const {name}=parse(z.object({name:z.string().trim().min(2).max(100)}),req.body);
+  const id=await outsideWorkspace(()=>campusClientId(name,true));
+  if(!id) throw new HttpError(409,'This university is already listed.');
+  res.status(201).json({id});
+}));
+
+async function assignClient(id:number,kind:string,b:{client_id?:number;university?:string;name:string},creating=false){
+  if(kind!=='CAMPUS'){
+    if(b.client_id) throw new HttpError(400,'Only campuses belong to universities.');
+    return;
+  }
+  if(!creating && !b.client_id && b.university===undefined) return;
+  // Older app builds submit the university name.
+  const client=b.client_id ?? await campusClientId(b.university || b.name);
+  if(!await db.get('SELECT id FROM campus_clients WHERE id=?',[client])) throw new HttpError(400,'Choose an existing university.');
+  await db.run('UPDATE workspaces SET client_id=? WHERE id=?',[client,id]);
+}
+
 workspaceRouter.get('/admin/workspaces', handle(async (_req, res) => {
   const rows = await outsideWorkspace(() => db.all(`SELECT w.*,
-    (SELECT value FROM workspace_settings a WHERE a.workspace_id=w.id AND a.key='university') AS university,
+    (SELECT name FROM campus_clients c WHERE c.id=w.client_id) AS university,
     (SELECT value FROM workspace_settings a WHERE a.workspace_id=w.id AND a.key='monthly_operating_cost') AS monthly_operating_cost,
     (SELECT COUNT(*) FROM students s WHERE s.workspace_id=w.id AND s.kind!='WALKIN' AND s.left_at IS NULL) AS students,
     (SELECT COUNT(*) FROM students s WHERE s.workspace_id=w.id AND s.kind!='WALKIN' AND s.left_at IS NULL AND s.claimable=1) AS unclaimed,
     (SELECT COUNT(*) FROM orders o WHERE o.workspace_id=w.id AND o.day_key=? AND o.status!='CANCELLED') AS today_orders,
     (SELECT COUNT(*) FROM staff_workspaces a WHERE a.workspace_id=w.id) AS staff_count
     FROM workspaces w WHERE w.deleted_at IS NULL ORDER BY w.id`, [dayKey()]));
-  res.json({rows:rows.map(row=>({...row,university:JSON.parse(row.university ?? 'null'),monthly_operating_cost:JSON.parse(row.monthly_operating_cost || 'null')}))});
+  res.json({clients:await db.all('SELECT id,name FROM campus_clients ORDER BY name_key'),rows:rows.map(row=>({...row,monthly_operating_cost:JSON.parse(row.monthly_operating_cost || 'null')}))});
 }));
-const schema = z.object({...campusFields, university:z.string().trim().max(100).optional(), monthly_operating_cost:z.number().nonnegative().max(1e12).nullable().optional()});
+const schema = z.object({...campusFields, client_id:zId.optional(), university:z.string().trim().max(100).optional(), monthly_operating_cost:z.number().nonnegative().max(1e12).nullable().optional()});
 const pinValid = (b:{lat?:number|null;lng?:number|null}) => (b.lat == null) === (b.lng == null);
 const datesValid = (b:{contract_from:string;contract_until:string}) => !b.contract_until || !b.contract_from || b.contract_until >= b.contract_from;
 
@@ -155,7 +175,7 @@ workspaceRouter.post('/admin/workspaces', handle(async (req,res) => {
           VALUES (?,?,?,?,?,?,?,?)`,[id,name,unit,rate,campus?hostel:0,campus?allowance:0,sort,nowIso()]);
       }
     }
-    if (b.kind === 'CAMPUS' && b.university !== undefined) await setCampusDetail(id,'university',b.university,(req as AuthedRequest).user.id);
+    await assignClient(id,b.kind,b,true);
     if (b.monthly_operating_cost != null) await setCampusDetail(id,'monthly_operating_cost',b.monthly_operating_cost,(req as AuthedRequest).user.id);
     for (const hostel of b.hostels) await db.run('INSERT INTO hostels(workspace_id,name) VALUES (?,?)',[id,hostel]);
     await inWorkspace({id,...b},()=>logActivity((req as AuthedRequest).user.id,b.kind==='CAMPUS'?'CAMPUS_CREATED':'RETAIL_CREATED','workspace',id,b.name));
@@ -174,7 +194,7 @@ workspaceRouter.patch('/admin/workspaces/:id', handle(async (req,res) => {
     await checkAddress(b.address,id);
     await db.run(`UPDATE workspaces SET name=?,code=?,status=?,timezone=?,address=?,lat=?,lng=?,contact_name=?,contact_phone=?,contract_from=?,contract_until=?,monthly_value=?,notes=? WHERE id=? AND deleted_at IS NULL`,
       [b.name,b.code,b.status,b.timezone,b.address??null,b.lat??null,b.lng??null,b.contact_name,b.contact_phone,b.contract_from,b.contract_until,b.monthly_value,b.notes,id]);
-    if (old.kind === 'CAMPUS' && b.university !== undefined) await setCampusDetail(id,'university',b.university,(req as AuthedRequest).user.id);
+    await assignClient(id,old.kind,{...b,client_id:req.body.client_id===undefined && b.university!==undefined?undefined:b.client_id});
     if (old.kind === 'CAMPUS' && b.monthly_operating_cost !== undefined) await setCampusDetail(id,'monthly_operating_cost',b.monthly_operating_cost,(req as AuthedRequest).user.id);
     await inWorkspace(old,()=>logActivity((req as AuthedRequest).user.id,'WORKSPACE_UPDATED','workspace',id,b.name));
   });

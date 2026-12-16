@@ -52,7 +52,7 @@ export async function downloadLegacyBackup(req: Request, res: Response, actor: n
         for (const table of TABLES) {
           if (!full && (table === 'settings' || table === 'counters')) continue;
           const columns = keys[table] ?? ['id'];
-          const scope = !full && ['workspaces','staff_workspaces'].includes(table)
+          const scope = !full && table === 'campus_clients' ? 'id IN (SELECT client_id FROM workspaces WHERE '+scopeFilter(workspaceId(),'id')+')' : !full && ['workspaces','staff_workspaces'].includes(table)
             ? scopeFilter(workspaceId(), table === 'workspaces' ? 'id' : 'workspace_id') : '1=1';
           await append(separator + JSON.stringify(table) + ':[');
           separator = ',';

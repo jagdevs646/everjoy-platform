@@ -287,7 +287,7 @@ class Db {
 export const db = new Db();
 
 /** Every table, in an order that respects foreign keys (used for JSON backups). */
-export const TABLES = ['users', 'hostels', 'students', 'settings', 'services', 'counters', 'orders', 'order_events', 'order_signoffs', 'notifications', 'announcements', 'complaints', 'complaint_updates', 'files', 'activity', 'workspaces', 'staff_workspaces', 'customers', 'workspace_settings', 'workspace_counters', 'invoice_items', 'shift_closes', 'laundry_offices', 'office_exceptions', 'delivery_access', 'delivery_addresses', 'home_bookings', 'customer_stats', 'service_ratings'] as const;
+export const TABLES = ['users', 'hostels', 'students', 'settings', 'services', 'counters', 'orders', 'order_events', 'order_signoffs', 'notifications', 'announcements', 'complaints', 'complaint_updates', 'files', 'activity', 'campus_clients', 'workspaces', 'staff_workspaces', 'customers', 'workspace_settings', 'workspace_counters', 'invoice_items', 'shift_closes', 'laundry_offices', 'office_exceptions', 'delivery_access', 'delivery_addresses', 'home_bookings', 'customer_stats', 'service_ratings'] as const;
 
 export async function migrate() {
   await migrateLegacySchema();
@@ -309,6 +309,21 @@ export async function migrate() {
     await db.run('ALTER TABLE workspaces ADD COLUMN deleted_at TEXT');
     await db.run('DROP INDEX idx_workspace_address');
     await db.run('CREATE UNIQUE INDEX idx_workspace_address ON workspaces(lower(address)) WHERE address IS NOT NULL AND deleted_at IS NULL');
+    await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
+  });
+  await db.tx(async()=>{
+    if(db.dialect==='postgres') await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
+    const name='campus-clients-v1';
+    if(await db.get('SELECT name FROM schema_versions WHERE name=?',[name])) return;
+    await db.run(`CREATE TABLE campus_clients(id ${db.types.id}, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE)`);
+    await db.run('ALTER TABLE workspaces ADD COLUMN client_id INTEGER REFERENCES campus_clients(id)');
+    const campuses=await db.all(`SELECT w.id,w.code,w.name,s.value FROM workspaces w LEFT JOIN workspace_settings s
+      ON s.workspace_id=w.id AND s.key='university' WHERE w.kind='CAMPUS' AND w.deleted_at IS NULL ORDER BY w.id`);
+    for(const w of campuses){
+      const legacy=['AUCHANE123','AUCITY123'].includes(w.code)?'Alliance University':w.name;
+      const university=((w.value ? JSON.parse(w.value) : '') || legacy);
+      await db.run('UPDATE workspaces SET client_id=? WHERE id=?',[await campusClientId(university),w.id]);
+    }
     await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
   });
   // The replacement must exist before relaxing the earlier global constraint.
@@ -716,6 +731,15 @@ export function defaultServices(oldRate=0): [string, 'KG' | 'PIECE', number, num
 }
 
 /** Insert a row and return its new id (works on both engines via RETURNING). */
+export async function campusClientId(input:string, requireNew=false){
+  const name=input.trim().replace(/\s+/g,' ');
+  const key=name.toLowerCase();
+  const created=await db.get('INSERT INTO campus_clients(name,name_key) VALUES (?,?) ON CONFLICT(name_key) DO NOTHING RETURNING id',[name,key]);
+  if(created) return Number(created.id);
+  if(requireNew) return null;
+  return Number((await db.get('SELECT id FROM campus_clients WHERE name_key=?',[key]))!.id);
+}
+
 export async function insertId(sql: string, params: unknown[]): Promise<number> {
   const row = await db.get<{ id: number }>(`${sql} RETURNING id`, params);
   return Number(row!.id);
