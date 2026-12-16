@@ -1,3 +1,5 @@
+import {billingSchema} from './billing.js';
+import {blankBilling} from '../../packages/shared/billing.js';
 import { openDay, hoursLabel } from '../../packages/shared/store-hours.js';
 import { dropoffOffice } from './campus-laundries.js';
 import { assertOrderPrefix, checkIntakeLocation } from './workspaces.js';
@@ -23,6 +25,7 @@ export const settingsSchema = z.object({
   monthly_kg_limit: z.coerce.number().min(0).max(500),              // 0 = no limit (free washing kg)
   allow_paid_extra: z.boolean(),                                    // over a free limit: let staff charge instead of refusing
   extra_rate_per_kg: z.coerce.number().min(0).max(10000),           // price of each kg over a free limit
+  billing: billingSchema,
   gst_rate: z.coerce.number().min(0).max(100),
   express_enabled: z.boolean(),
   express_fee: z.coerce.number().min(0).max(10000),
@@ -112,6 +115,7 @@ export const defaultSettings: Settings = {
   monthly_kg_limit: 0,
   allow_paid_extra: true,
   extra_rate_per_kg: 20,
+  billing: blankBilling,
   gst_rate: 0,
   express_enabled: false,
   express_fee: 0,
@@ -180,6 +184,8 @@ export async function saveSettings(actorId: number, input: unknown): Promise<Set
     await db.lockRow('workspaces', workspaceId());
     const before = await getSettings();
     const next = parse(settingsSchema, { ...before, ...(input as object) });
+    if(currentWorkspace().kind==='RETAIL' && next.gst_rate && ['exempt','unregistered','composition'].includes(next.billing.kind))
+      throw new HttpError(400,'Set GST to 0% in Payments for this billing type.');
     if (next.semester_start && next.semester_end && next.semester_start > next.semester_end) throw new HttpError(400, 'The semester start must be before its end.');
     if (JSON.stringify(before.order_no_format) !== JSON.stringify(next.order_no_format))
       await assertOrderPrefix(workspaceId(), next.order_no_format.prefix, next.order_no_format.suffix);

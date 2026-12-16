@@ -1,3 +1,4 @@
+import {checkWindow} from '../billing.js';
 import {insertEmployee,checkIdentity,employeeEmail,validateLocations,updateEmployee} from '../access.js';
 import { canEnrolStudents } from '../staff-permissions.js';
 import { cancelDataExport, exportDatasets, listDataExports, queueDataExport, sendDataExport } from '../data-exports.js';
@@ -509,6 +510,7 @@ router.delete('/admin/services/:id', handle(async (req, res) => {
 /** The UPI QR image (e.g. from GPay/PhonePe Business) shown to students and at the counter. */
 router.get('/upi-qr', handle(async (req, res) => {
   if (!(req as AuthedRequest).user) throw new HttpError(401, 'Please sign in.');
+  await checkWindow((req as AuthedRequest).user,req.query.order);
   const { upi_qr_file: name } = await getSettings();
   const row = name ? await readFileRecord(name) : undefined;
   if (!row) throw new HttpError(404, 'No UPI QR has been uploaded.');
@@ -518,6 +520,7 @@ router.get('/upi-qr', handle(async (req, res) => {
 router.get('/payment-info', handle(async (req, res) => {
   if (!(req as AuthedRequest).user) throw new HttpError(401, 'Please sign in.');
   const s = await getSettings();
+  await checkWindow((req as AuthedRequest).user,req.query.order);
   const recipient = s.upi_id || (s.upi_qr_file ? await upiRecipientFromPng(workspaceId(), s.upi_qr_file) : '');
   res.json({ upi_id: recipient, upi_name: s.upi_name, has_upi_qr: !!s.upi_qr_file });
 }));

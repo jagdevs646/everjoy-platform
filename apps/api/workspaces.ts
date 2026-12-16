@@ -162,7 +162,7 @@ workspaceRouter.post('/admin/workspaces', handle(async (req,res) => {
     const id = await insertId(`INSERT INTO workspaces(kind,name,code,status,timezone,address,lat,lng,contact_name,contact_phone,contract_from,contract_until,monthly_value,notes)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,[b.kind,b.name,b.code,b.status,b.timezone,b.address,b.lat??null,b.lng??null,b.contact_name,b.contact_phone,b.contract_from,b.contract_until,b.monthly_value,b.notes]);
     if (source) await db.run(`INSERT INTO workspace_settings(workspace_id,key,value,updated_at,updated_by)
-      SELECT ?,key,value,updated_at,updated_by FROM workspace_settings WHERE workspace_id=? AND key NOT IN ('order_no_format','upi_qr_file','monthly_operating_cost','university')`, [id,source.id]);
+      SELECT ?,key,value,updated_at,updated_by FROM workspace_settings WHERE workspace_id=? AND key NOT IN ('order_no_format','upi_qr_file','monthly_operating_cost','university','billing')`, [id,source.id]);
     await db.run("INSERT INTO workspace_settings(workspace_id,key,value,updated_at) VALUES (?,'order_no_format',?,?)",
       [id,JSON.stringify({prefix:b.code+'-',suffix:'',start:1001,pad:0,reset:'NEVER'}),nowIso()]);
     if (source) await db.run(`INSERT INTO services(workspace_id,name,unit,rate,hosteler_rate,uses_allowance,active,sort,garment_rates,created_at)

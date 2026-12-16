@@ -1,3 +1,4 @@
+import {gstNumber,stateCode,saveRetailBill,windowEnd} from '../billing.js';
 import { removeFile } from '../file-records.js';
 import { tempPassword, tempPasswordExpiry } from './ops.js';
 import bcrypt from 'bcryptjs';
@@ -20,11 +21,19 @@ const profileInput = z.object({ name:zText(2,80), mobile:zMobile, address:zText(
 const itemFields = invoiceItemInput.shape;
 const intake = profileInput.extend({
   bookingId:zId.optional(),
+  paymentAt:z.enum(['BOOKING','PICKUP']).optional(),
+  place:stateCode.default(''), buyerGstin:gstNumber.default(''),
+  billingName:z.string().trim().max(120).default(''),billingAddress:z.string().trim().max(300).default(''),
   items:z.array(invoiceItemInput).min(1).max(50).optional(), serviceId:zId.optional(),
   weightKg:itemFields.weightKg, clothesCount:itemFields.clothesCount.optional(), garment:itemFields.garment,
   express:z.boolean().default(false), note:z.string().trim().max(200).default(''), tagNo:z.string().max(60).default(''),
-  paymentMode:z.enum(['CASH','UPI']), paidNow:z.boolean().default(true), quotedAmount:z.number().finite().nonnegative().optional(), requestId:z.string().min(8).max(64).optional(),
-});
+  paymentMode:z.enum(['CASH','UPI']), paidNow:z.boolean().optional(), quotedAmount:z.number().finite().nonnegative().optional(), requestId:z.string().min(8).max(64).optional(),
+}).transform(input=>({
+  ...input,
+  // Legacy counter clients omitted both fields when collecting at intake.
+  paymentAt:input.paymentAt??(input.paidNow===false?'PICKUP' as const:'BOOKING' as const),
+  paidNow:input.paymentAt ? input.paymentAt==='BOOKING' && input.paidNow===true : input.paidNow??true
+}));
 type Profile = z.output<typeof profileInput>;
 type Customer = Profile & { user_id:number; account_type:'CUSTOMER'|'GUEST'; active:number; orders:number };
 const customerSql = `SELECT c.user_id,c.mobile,c.address,u.name,u.account_type,CASE WHEN u.account_type='CUSTOMER' THEN 'retail' ELSE 'walk_in' END AS account_tag,u.active,c.email,u.created_at,COALESCE(cs.logins,0) AS logins,cs.last_login,cs.support,
@@ -125,6 +134,24 @@ async function retailQuote(input:z.output<typeof intake>, customer?:Customer) {
     breakdown:{service:totals.subtotal,extra:0,express:totals.express_fee} };
 }
 
+router.post('/ops/retail/orders/:id/payment-window',handle(async(req,res)=>{
+  const id=parse(zId,req.params.id);
+  const {open}=parse(z.object({open:z.boolean()}),req.body);
+  const until=open?windowEnd():null;
+  await db.tx(async()=>{
+    await db.lockRow('orders',id);
+    if(open){
+      const settings=await getSettings();
+      if(!settings.upi_id&&!settings.upi_qr_file)throw new HttpError(409,'Set up UPI in Payments first.');
+    }
+    const row=await db.get("SELECT payment_at,status FROM orders WHERE id=? AND workspace_id=? AND payment_status='DUE' AND account_tag='retail' AND deleted_at IS NULL",[id,workspaceId()]);
+    if(!row||!['RECEIVED','READY'].includes(row.status)||(open && row.status==='RECEIVED' && row.payment_at!=='BOOKING'))
+      throw new HttpError(409,'Payment is unavailable at this stage.');
+    await db.run('UPDATE orders SET payment_at=?,payment_until=?,intake_mode=? WHERE id=? AND workspace_id=?',[row.status==='READY'?'PICKUP':'BOOKING',until,'UPI',id,workspaceId()]);
+    await logActivity(actor(req),open?'UPI_OPENED':'UPI_CLOSED','order',id);
+  });
+  res.json({until});
+}));
 router.post('/ops/retail/quote',handle(async (req,res)=>{
   const input=parse(intake,req.body);
   res.json(await retailQuote(input,await findCustomer(input.mobile)));
@@ -147,6 +174,7 @@ router.post('/ops/retail/orders',handle(async (req,res)=>{
     const created=await persistQuotedOrder(operator,quote,input.note||null,input.requestId);
     if(input.bookingId) await linkBooking(input.bookingId,customer.user_id,created.id,operator);
     await saveInvoice(created.id,quote.items,quote);
+    await saveRetailBill(created.id,(await getSettings()).billing,customer,input,quote.amount);
     await db.run('UPDATE orders SET intake_mode=? WHERE workspace_id=? AND id=?',[input.paymentMode,workspaceId(),created.id]);
     if(input.paidNow && quote.amount > 0) await recordPayment(operator,created.id,input.paymentMode,'');
     const o=await orderForSign(created.id);
@@ -179,8 +207,9 @@ router.post('/ops/retail/scan',handle(async(req,res)=>{
   res.json(c);
 }));
 router.get('/me/retail/unrated',handle(async(req,res)=>{
+  const order=req.query.order===undefined?undefined:parse(zId,req.query.order);
   const rows=await db.all(`SELECT o.id,o.order_no,o.service_name FROM orders o LEFT JOIN service_ratings r ON r.order_id=o.id
-    WHERE o.student_id=? AND o.status='DELIVERED' AND o.deleted_at IS NULL AND r.id IS NULL ORDER BY o.id DESC LIMIT 1`,[actor(req)]);
+    WHERE o.student_id=? AND o.status='DELIVERED' AND o.deleted_at IS NULL AND r.id IS NULL AND (?=0 OR o.id=?) ORDER BY o.id DESC LIMIT 1`,[actor(req),order??0,order??0]);
   res.json({rows});
 }));
 router.post('/me/retail/rate',handle(async(req,res)=>{

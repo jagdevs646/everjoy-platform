@@ -1,75 +1,68 @@
-import {api, Order, saveDownload} from './api';
-import {Button,ErrorNote,Loading,Sheet} from './ui';
+import {api, Order} from './api';
+import {Button,ErrorNote,Loading,Sheet,Icon} from './ui';
 import {useLoad,useFormAction,when,rupees} from './lib';
 import type {InvoiceQuote} from './invoice';
+import {states,taxes,type BillSnapshot} from '../shared/billing';
+import {ServiceRating} from './customer-service';
+import './styles/customer-bill.css';
 
-type Line=[string,string,string?];
-function invoiceLines(o:Order & InvoiceQuote):Line[]{
-  const lines:Line[]=o.items.map(i=>[
-    [i.service_name,i.garment].filter(Boolean).join(' · '),rupees(i.amount),
-    (i.unit==='KG'?i.weight_kg+' kg':i.clothes_count+' pcs')+' × '+rupees(i.rate)
-  ]);
-  if(!lines.length) lines.push([o.service_name||'Laundry',rupees(o.subtotal??o.amount)]);
-  if(o.express_fee) lines.push(['Express',rupees(o.express_fee)]);
-  if(o.gst_rate) lines.push(['GST ('+o.gst_rate+'%)',rupees(o.gst_amount)]);
-  lines.push(['Total',rupees(o.amount)]);
-  return lines;
+type Detail=Order & InvoiceQuote & {bill?:BillSnapshot};
+function model(o:Detail,store:string,name:string){
+  const b=o.bill, p=b?.profile;
+  const kind=p?.kind??'summary';
+  const title={summary:'Bill summary',regular:'Tax invoice',unregistered:'Invoice',composition:'Bill of supply',exempt:'Bill of supply'}[kind];
+  const status=o.status==='CANCELLED'?'Cancelled':o.payment_status==='PAID'?'Paid'+(o.paid_method?' via '+o.paid_method:''):o.payment_status==='DUE'?'Payment due':o.payment_status==='WAIVED'?'Waived':'No payment due';
+  const lines=o.items.map(i=>({
+    label:[i.service_name,i.garment].filter(Boolean).join(' · '),
+    qty:i.unit==='KG'?i.weight_kg+' kg':i.clothes_count+' pc',
+    rate:rupees(i.rate),value:i.amount,sac:p?.codes[i.service_id??0]||p?.sac||''
+  }));
+  const subtotal=o.subtotal??o.amount;
+  if(!lines.length)lines.push({label:o.service_name||'Laundry',qty:o.weight_kg?o.weight_kg+' kg':o.clothes_count+' pc',rate:'—',value:subtotal,sac:''});
+  const place=b?.place?states[b.place]+' ('+b.place+')':'';
+  const tax=taxes(o.gst_amount??0,o.gst_rate??0,b??undefined);
+  const totals:[string,number][]=[['Service total',subtotal]];
+  if(o.express_fee)totals.push(['Express service',o.express_fee]);
+  if(tax.length)totals.push(['Taxable value',Math.round((subtotal+(o.express_fee||0))*100)/100],...tax);
+  const seller=[p?.legal||b?.store||store,p?.address,[states[p?.state||''],p?.pin].filter(Boolean).join(' · '),
+    p?.gstin&&'GSTIN  '+p.gstin,p?.pan&&'PAN  '+p.pan,p?.cin&&'CIN  '+p.cin,p?.contact].filter(Boolean) as string[];
+  const buyer=[b?.buyer||name,b?.address,b?.buyerGstin&&'GSTIN  '+b.buyerGstin,place&&'Place of supply — '+place,
+    b?.delivery&&'Delivery — '+b.delivery].filter(Boolean) as string[];
+  return {title,status,lines,totals,seller,buyer,place,number:b?.number||o.order_no,date:b?.date||when(o.received_at,'date'),store:b?.store||store,
+    order:o.order_no,amount:o.amount,kind,terms:p?.terms,signatory:p?.signatory,cancelled:o.status==='CANCELLED'};
 }
+export type BillModel=ReturnType<typeof model>;
 
 export function CustomerInvoice({id,close,store,name}:{id:number;close:()=>void;store:string;name:string}){
-  const d=useLoad(()=>api<Order & InvoiceQuote>('/me/orders/'+id),[id]);
+  const d=useLoad(()=>api<Detail>('/me/orders/'+id),[id],{every:20000});
   const {busy,error,submit}=useFormAction();
   const o=d.data;
-  const header=o?[store,'Invoice · '+o.order_no,when(o.received_at,'date')+' · '+name,
-    o.status==='CANCELLED'?'Cancelled':o.payment_status==='PAID'?'Paid · '+o.paid_method:o.payment_status==='DUE'?'Payment due':'No payment due']:[];
-  const rows=o?invoiceLines(o):[];
-  return <Sheet title="Invoice" onClose={close}>
-    {!o?d.error?<ErrorNote error={d.error} retry={d.reload}/>:<Loading/>:
-      <div className="stack">
-        <section className="rate-card">
-          <h2>{header[0]}</h2>
-          {header.slice(1).map((line,i)=><p key={i}>{line}</p>)}
-          {rows.map(([label,value,detail],i)=><div className="rate-row" key={i}>
-            <span>{label}{detail && <small>{detail}</small>}</span><b>{value}</b>
-          </div>)}
-        </section>
-        {error && <p role="alert">{error}</p>}
-        <Button block tone="primary" busy={busy} onClick={()=>submit(()=>pdf(header,rows,id))}>Download PDF</Button>
-      </div>}
+  if(!o)return <Sheet title="Order summary" onClose={close}>{d.error?<ErrorNote error={d.error} retry={d.reload}/>:<Loading/>}</Sheet>;
+  const m=model(o,store,name);
+  return <Sheet title="Order summary" onClose={close} size="md">
+    <div className="ej-bill">
+      <header><div><strong>{m.order}</strong><small>{when(o.received_at,'full')}</small></div>
+        <div><strong>{rupees(o.amount)}</strong><small>{m.status}</small></div></header>
+      <Button tone="primary" block icon="download" busy={busy} onClick={()=>submit(async()=>{const {downloadBill}=await import('./invoice-pdf');await downloadBill(m,id);return true;})}>
+        {m.kind==='summary'?'Download bill PDF':'Download invoice PDF'}
+      </Button>
+      {error && <ErrorNote error={error}/>}
+      <section><h3>Services</h3>
+        {m.lines.map((r,i)=><div className="ej-item" key={i}>
+          <i><Icon name="shirt" size={22}/></i>
+          <span><b>{r.label}</b><small>{r.qty} × {r.rate}{r.sac?' · SAC '+r.sac:''}</small></span>
+          <strong>{rupees(r.value)}</strong>
+        </div>)}
+      </section>
+      <section><h3>Bill details</h3>
+        {m.totals.map(([k,v])=><div className="ej-charge" key={k}><span>{k}</span><span>{rupees(v)}</span></div>)}
+        <div className="ej-charge ej-total"><b>Bill total</b><b>{rupees(o.amount)}</b></div>
+      </section>
+      <section><h3>Order details</h3>
+        <dl>{[['Order ID',m.order],['Payment',m.status],['Outlet',m.store],['Billed to',m.buyer[0]],['Place of supply',m.place],['Delivery address',o.bill?.delivery],
+          ['Collected',o.delivered_at?when(o.delivered_at,'full'):''],[m.title+' no.',o.bill?.number]].map(([k,v])=>v?<div key={k}><dt>{k}</dt><dd>{v}</dd></div>:null)}</dl>
+      </section>
+      {o.status==='DELIVERED' && <ServiceRating orderId={id}/>}
+    </div>
   </Sheet>;
-}
-
-// Draw with the device fonts so Indian names and the rupee symbol survive PDF export.
-async function pdf(header:string[],rows:Line[],id:number){
-  const {jsPDF}=await import('jspdf');
-  const doc=new jsPDF({unit:'pt',format:'a4'});
-  const canvas=document.createElement('canvas');
-  canvas.width=1190;canvas.height=1684;
-  const ctx=canvas.getContext('2d')!;
-  let y=0;
-  function flush(){doc.addImage(canvas.toDataURL('image/jpeg',.94),'JPEG',0,0,595,842);}
-  function start(){
-    ctx.fillStyle='white';ctx.fillRect(0,0,1190,1684);
-    ctx.fillStyle='#544196';ctx.fillRect(0,0,1190,18);
-    ctx.font='bold 42px sans-serif';ctx.fillText('Everjoy Laundry',78,110);
-    y=174;
-  }
-  function line(label:string,value='',bold=false){
-    if(y>1570){flush();doc.addPage();start();}
-    ctx.font=(bold?'bold ':'')+'30px sans-serif';
-    ctx.fillStyle=bold?'#544196':'#252135';
-    ctx.fillText(label,78,y,800);
-    ctx.textAlign='right';ctx.fillText(value,1112,y,220);ctx.textAlign='left';y+=48;
-  }
-  start();
-  header.forEach(s=>line(s));
-  y+=40;
-  for(const [i,[label,value,detail]] of rows.entries()){
-    if(y>1510){flush();doc.addPage();start();line(header[1]);}
-    line(label,value,i===rows.length-1);
-    if(detail) line(detail);
-    y+=18;
-  }
-  flush();
-  await saveDownload(doc.output('blob'),'Everjoy-invoice-'+id+'.pdf');
 }

@@ -1,0 +1,22 @@
+.ej-bill {display:grid;gap:18px;overflow-wrap:anywhere}
+.ej-bill header,.ej-item,.ej-charge {display:flex;align-items:center;gap:12px;justify-content:space-between}
+.ej-bill header {border-radius:16px;background:var(--accent-soft);padding:16px;color:var(--accent-text)}
+.ej-bill header div:last-child {text-align:right}
+.ej-bill header strong {font-size:1.2rem}
+.ej-bill small,.ej-bill dt {display:block;color:var(--muted);font-size:.86rem;margin-top:4px}
+.ej-bill section {border-top:1px solid var(--line);padding-top:16px}
+.ej-bill h3 {font-size:1.05rem;margin:0 0 8px}
+.ej-item {padding:10px 0}
+.ej-item i {flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;color:var(--accent-text);background:var(--accent-soft)}
+.ej-item span {flex:1}
+.ej-charge {padding:6px 0;font-variant-numeric:tabular-nums}
+.ej-total {border-top:1px dashed var(--line);margin-top:8px;padding-top:14px;font-size:1.12rem}
+.ej-bill dl {margin:0;display:grid;gap:10px}
+.ej-bill dd {margin:2px 0 0;font-weight:600}
+.ej-bill-search {width:100%;min-height:48px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);padding:10px 16px}
+.history.retail-history {background:transparent;gap:14px}
+.retail-history li {overflow:hidden;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
+.retail-history .ej-order-links {display:flex;border-top:1px solid var(--line)}
+.retail-history .ej-order-links button {display:flex;justify-content:center;align-items:center;min-height:46px;font-weight:650;color:var(--accent-text);padding:10px 4px;font-size:.91rem}
+.retail-history .ej-order-links button+button {border-left:1px solid var(--line)}
+.retail-history .ej-order-links button:hover {background:var(--accent-soft)}

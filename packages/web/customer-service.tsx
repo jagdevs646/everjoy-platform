@@ -15,11 +15,11 @@ function LiveId(){
     <p>Show this code to staff to start a new order. It refreshes automatically.</p>
   </div>;
 }
-export function ServiceRating(){
-  const d=useLoad(()=>api<{rows:Order[]}>('/me/retail/unrated'),[],{every:30000});
+export function ServiceRating({orderId}:{orderId?:number}={}){
+  const d=useLoad(()=>api<{rows:Order[]}>('/me/retail/unrated'+(orderId?'?order='+orderId:'')),[orderId],{every:30000});
   const [choice,setChoice]=useState<{id:number;stars:number}>();
   const {submit,error,busy}=useFormAction();
-  const o=d.data?.rows[0];
+  const o=orderId?d.data?.rows.find(r=>r.id===orderId):d.data?.rows[0];
   if(!o) return null;
   const stars=choice?.id===o.id?choice.stars:0;
   return <section className="home-service">

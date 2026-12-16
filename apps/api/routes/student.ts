@@ -1,3 +1,4 @@
+import {paymentEligible} from '../billing.js';
 import {hoursLabel} from '../../../packages/shared/store-hours.js';
 import { deliveryAllowed } from '../delivery.js';
 import { removeFile } from '../file-records.js';
@@ -14,7 +15,7 @@ import { slipKey } from '../auth.js';
 import { getSettings, listServices, monthUsage, planStatus } from '../rules.js';
 import { CODE_STEP_SECONDS, disputeComplaint, getRequest, orderForSign, recordSignoff, requestKey, statementFor, type ConfirmRequest, type Origin } from '../signoff.js';
 import { announcementsFor, complaintDetail, listComplaints, orderDetail, studentProfile } from '../queries.js';
-import { HttpError, handle, nowIso, parse, zId, zText } from '../util.js';
+import { HttpError, likeContains, handle, nowIso, parse, zId, zText } from '../util.js';
 import { zIdCard, zMobile, zRoom } from './public.js';
 
 export const router = Router();
@@ -67,6 +68,16 @@ router.post('/me/complete-profile', handle(async (req, res) => {
   res.json({ ok: true });
 }));
 
+router.get('/me/payment-windows',handle(async(req,res)=>{
+  const user=me(req);
+  if(user.account_type!=='CUSTOMER') throw new HttpError(403,'Retail customers only.');
+  const rows=await db.all('SELECT id,order_no,amount,payment_until FROM orders WHERE student_id=? AND workspace_id=? AND '+paymentEligible,[user.id,workspaceId(),nowIso()]);
+  if(rows.length){
+    const settings=await getSettings();
+    if(!settings.upi_id&&!settings.upi_qr_file)return res.json({rows:[],server_time:Date.now()});
+  }
+  res.json({rows,server_time:Date.now()});
+}));
 router.get('/me/home', handle(async (req, res) => {
   const user = me(req);
   const retail = user.account_type === 'CUSTOMER';
@@ -90,7 +101,7 @@ router.get('/me/home', handle(async (req, res) => {
   if (retail) {
     type PublicPrice = { id:number; name:string; unit:'KG'|'PIECE'; rate:number; garment_rates?:{name:string;rate:number}[] };
     const prices = services.map(({ id, name, unit, rate, garment_rates }: PublicPrice) => ({ id, name, unit, rate, garment_rates }));
-    return res.json({ ...shared, workspace_name:currentWorkspace().name, info, services:prices });
+    return res.json({ ...shared, workspace_name:currentWorkspace().name, info:{...info,upi_id:'',upi_name:'',has_upi_qr:false}, services:prices });
   }
   const student = profile as Awaited<ReturnType<typeof studentProfile>>;
   const [office, offices] = await Promise.all([laundryForHostel(student.hostel_id), laundryOffices()]);
@@ -148,9 +159,12 @@ router.post('/me/orders/:id/dispute', handle(async (req, res) => {
 
 router.get('/me/orders', handle(async (req, res) => {
   const user = me(req);
-  const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(100).default(30), offset: z.coerce.number().int().min(0).default(0) }), req.query);
-  const rows = await db.all(`SELECT ${MY_ORDER_COLS} FROM orders WHERE student_id = ? ORDER BY id DESC LIMIT ? OFFSET ?`, [user.id, q.limit, q.offset]);
-  const total = (await db.get<{ c: number }>('SELECT COUNT(*) AS c FROM orders WHERE student_id = ?', [user.id]))!.c;
+  const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(100).default(30), offset: z.coerce.number().int().min(0).default(0), search:z.string().trim().max(80).default('') }),req.query);
+  const pattern=likeContains(q.search.toLowerCase());
+  const filter=q.search ? ` AND (lower(order_no) LIKE ? ESCAPE '\\' OR lower(service_name) LIKE ? ESCAPE '\\' OR lower(charge_note) LIKE ? ESCAPE '\\')` : '';
+  const params=q.search?[user.id,pattern,pattern,pattern]:[user.id];
+  const rows = await db.all(`SELECT ${MY_ORDER_COLS} FROM orders WHERE student_id = ?${filter} ORDER BY id DESC LIMIT ? OFFSET ?`, [...params,q.limit,q.offset]);
+  const total = (await db.get<{ c: number }>('SELECT COUNT(*) AS c FROM orders WHERE student_id = ?'+filter, params))!.c;
   const orders = (rows as Record<string, unknown>[]).map(withSlipKey);
   res.json({rows:user.account_type==='CUSTOMER' ? orders.map(customerOrder) : orders,total});
 }));
@@ -160,6 +174,10 @@ router.get('/me/orders/:id', handle(async (req, res) => {
   const id = parse(zId, req.params.id);
   const d = await orderDetail(id, { includeQr: true });
   if (d.student_id !== user.id) throw new HttpError(404, 'Order not found.');   // 404, not 403: don't confirm other students' orders exist
+  if(user.account_type==='CUSTOMER'){
+    const row=await db.get('SELECT bill_snapshot FROM orders WHERE id=? AND student_id=?',[id,user.id]);
+    d.bill=row?.bill_snapshot ? JSON.parse(row.bill_snapshot) : null;
+  }
   res.json({ ...(user.account_type==='CUSTOMER' ? customerOrder(withSlipKey(d)) : withSlipKey(d)), server_time: Date.now() });
 }));
 

@@ -1,3 +1,4 @@
+import {states} from '../shared/billing';
 import { retailLabel, useEmployee } from './employee';
 import { CustomerAccess, DeliveryQueue } from './delivery-queue';
 import type { Booking } from './delivery';
@@ -212,7 +213,9 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
   const [items,setItems]=useState<InvoiceLine[]>(()=>[blankLine(booking?.service_id??services[0]?.id)]);
   const [express,setExpress]=useState(false);
   const [paymentMode,setPaymentMode]=useState<'CASH'|'UPI'>('CASH');
-  const [paidNow,setPaidNow]=useState(!booking);
+  const [paymentAt,setPaymentAt]=useState<'BOOKING'|'PICKUP'>(booking?'PICKUP':'BOOKING');
+  const [paidNow,setPaidNow]=useState(false);
+  const [buyer,setBuyer]=useState({place:'',billingName:'',billingAddress:'',buyerGstin:''});
   const [tag,setTag]=useState('');
   const [note,setNote]=useState('');
   const rid=useRef(requestId());
@@ -224,7 +227,8 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
     const svc=services.find(s=>s.id===line.serviceId);
     return svc && line.clothesCount>0 && (svc.unit!=='KG' || line.weightKg>0) && (!svc.garment_rates?.length || !!line.garment);
   });
-  const payload=JSON.stringify({...contact,bookingId:booking?.id,items,express,paymentMode,paidNow,note,tagNo:tag});
+  useEffect(()=>setPaidNow(false),[items,express,contact.mobile,refreshQuote]);
+  const payload=JSON.stringify({...contact,bookingId:booking?.id,items,express,paymentMode,paymentAt,...buyer,paidNow:paymentAt==="BOOKING" && paidNow,note,tagNo:tag});
   const params=canQuote?payload:'';
   const validPrice=price?.params===params ? price : undefined;
   useEffect(()=>{
@@ -272,9 +276,23 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
     <aside className="retail-bill stack" aria-label={translate("Invoice and payment")}>
       <InvoiceSummary quote={validPrice?.quote ?? null}/>
       {(validPrice?.error || error) && <ErrorNote error={validPrice?.error || error}/>}
-      <Segmented label={translate("Payment mode")} value={paymentMode} onChange={setPaymentMode} options={[{value:'CASH',label:'Cash'},{value:'UPI',label:'UPI'}]}/>
+      <details className="stack"><summary>Billing address &amp; place of supply</summary>
+        <Field label="Place of supply"><select value={buyer.place} onChange={e=>setBuyer({...buyer,place:e.target.value})}>
+          <option value="">Buyer GSTIN state or outlet state</option>
+          {Object.entries(states).sort().map(([k,v])=><option key={k} value={k}>{k} · {v}</option>)}
+        </select></Field>
+        <Field label="Bill to"><input maxLength={120} placeholder={contact.name} value={buyer.billingName} onChange={e=>setBuyer({...buyer,billingName:e.target.value})}/></Field>
+        <Field label="Billing address with PIN"><textarea maxLength={300} placeholder={contact.address} value={buyer.billingAddress} onChange={e=>setBuyer({...buyer,billingAddress:e.target.value})}/></Field>
+        <Field label="Buyer GSTIN (if registered)"><input maxLength={15} value={buyer.buyerGstin} onChange={e=>setBuyer({...buyer,buyerGstin:e.target.value.toUpperCase()})}/></Field>
+      </details>
+      <strong>Collect payment at</strong>
+      <Segmented label="Collect payment at" value={paymentAt} onChange={v=>{setPaymentAt(v);setPaidNow(false)}} options={[{value:'BOOKING',label:'Booking'},{value:'PICKUP',label:'Pickup'}]}/>
+      {paymentAt==='PICKUP'?<p>Open payment when the customer collects clean laundry.</p>:<>
+      <Segmented label={translate("Payment mode")} value={paymentMode} onChange={v=>{setPaymentMode(v);setPaidNow(false)}} options={[{value:'CASH',label:'Cash'},{value:'UPI',label:'UPI'}]}/>
       {paymentMode==='UPI' && validPrice?.quote && <UpiQr amount={validPrice.quote.amount} note="Laundry invoice" size={156}/>}
-      <Switch label={translate("Payment received now")} checked={paidNow} onChange={setPaidNow}/>
+      {registered && paymentMode==='UPI' && !paidNow && <p>Taking the order opens UPI on the customer’s Home screen for 10 minutes. Verify the credit in your merchant account before recording payment.</p>}
+      <Switch label={paymentMode==='UPI'?'Credit verified in merchant account':'Cash received'} checked={paidNow} onChange={setPaidNow}/>
+      </>}
       <Button type="submit" tone="primary" busy={busy} disabled={!validPrice?.quote}>{translate("Take order")}</Button>
     </aside>
   </form>;

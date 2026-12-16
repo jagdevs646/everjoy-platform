@@ -10,6 +10,7 @@ export type User = {
 export type OrderStatus = 'RECEIVED' | 'WASHING' | 'READY' | 'DELIVERED' | 'CANCELLED';
 export type LaundryOffice = { id: number; name: string; location: string };
 export type Order = {
+  payment_at?:'BOOKING'|'PICKUP';payment_until?:string|null;
   account_tag?: AccountTag;
   delivery_state?: 'LINKED'|'DISPATCHED'|null;
   id: number; order_no: string; student_id?: number; student_name?: string; id_card_no?: string; hostel_name: string; room_no: string; mobile?: string;

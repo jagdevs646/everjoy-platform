@@ -409,11 +409,15 @@ let payInfo: { scope:string; p: Promise<PaymentInfo>; at: number } | null = null
 /** Forget the cached UPI details (after the admin uploads or removes the QR). */
 export const invalidatePaymentInfo = () => { payInfo = null; };
 /** UPI details change rarely: share one copy between components for up to a minute. */
-export function usePaymentInfo() {
+export function usePaymentInfo(order?:number) {
   const [info, setInfo] = useState<PaymentInfo | null>(null);
   useEffect(() => {
     let live = true;
     const scope = sessionGeneration() + '/' + selectedWorkspace();
+    if(order){
+      api<PaymentInfo>('/payment-info?order='+order).then(i=>live && setInfo(i)).catch(()=>setInfo(null));
+      return ()=>{ live=false; };
+    }
     if (!payInfo || payInfo.scope !== scope || Date.now() - payInfo.at > 60_000) {
       const p = api<PaymentInfo>('/payment-info');
       payInfo = { scope, p, at: Date.now() };
@@ -421,7 +425,7 @@ export function usePaymentInfo() {
     }
     payInfo.p.then(i => live && setInfo(i)).catch(() => {});
     return () => { live = false; };
-  }, []);
+  }, [order]);
   return info;
 }
 
@@ -444,15 +448,15 @@ async function upiIdFromQr(imageUrl: string) {
 }
 
 /** Show the workspace payment QR, recipient ID and payment action. */
-export function UpiQr({ amount, note, size = 200, showButton, hint }: { amount: number; note?: string; size?: number; showButton?: boolean; hint?: string }) {
-  const info = usePaymentInfo();
+export function UpiQr({ order, amount, note, size = 200, showButton, hint }: { order?:number; amount: number; note?: string; size?: number; showButton?: boolean; hint?: string }) {
+  const info = usePaymentInfo(order);
   const [img, setImg] = useState('');
   const [qrId, setQrId] = useState('');
   useEffect(() => {
     if (!info?.has_upi_qr) return;
     let url = '';
     let live = true;
-    api<Blob>('/upi-qr', { as: 'blob' }).then(async photo => {
+    api<Blob>('/upi-qr'+(order?'?order='+order:''), { as: 'blob' }).then(async photo => {
       if (!live) return;
       url = URL.createObjectURL(photo);
       setImg(url);
@@ -462,7 +466,7 @@ export function UpiQr({ amount, note, size = 200, showButton, hint }: { amount: 
       }
     }).catch(() => {});
     return () => { live = false; if (url) URL.revokeObjectURL(url); };
-  }, [info?.has_upi_qr, info?.upi_id]);
+  }, [order,info?.has_upi_qr, info?.upi_id]);
   if (!info) return null;
   const recipient = info.upi_id || qrId;
   if (!info.has_upi_qr && !recipient) return <p className="muted small">{translate("UPI is not set up yet. Take cash, or ask the admin to add the UPI QR.")}</p>;

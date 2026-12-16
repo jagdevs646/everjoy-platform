@@ -1,3 +1,5 @@
+import {BillingSettings} from '../../packages/web/billing-settings';
+import {blankBilling,type BillingProfile} from '../../packages/shared/billing';
 import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
 import {roleLabels,roleDefaults,permissionLabels,type EmployeeRole} from '../../packages/shared/access';
 import {ThemePicker} from '../../packages/web/theme-picker';
@@ -1227,6 +1229,7 @@ const Row = ({ k, v, warn }: { k: string; v: ReactNode; warn?: boolean }) => <di
 /* --------------------------------------------------------------- settings */
 
 type Settings = Hours & {
+  billing:BillingProfile;
   retail_support:boolean; home_delivery:boolean; delivery_selected_only:boolean;
   gst_rate:number;
   student_cooldown: { duration: number; unit: 'HOURS' | 'DAYS' };
@@ -1245,6 +1248,7 @@ const SETTING_TABS = [
   { key: 'laundry', label: 'Laundry offices' },
   { key: 'orderno', label: 'Order numbers' },
   { key: 'cards', label: 'Basket cards' },
+  { key: 'billing', label:'Invoice details' },
 ] as const;
 type SettingTab = typeof SETTING_TABS[number]['key'];
 
@@ -1254,7 +1258,7 @@ const time12 = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); r
 function Settings({ retail, dirtyRef }: { retail:boolean; dirtyRef: React.RefObject<boolean> }) {
   const s = useLoad(() => api<Settings>('/admin/settings'), []);
   const [draft, setDraft] = useState<Settings | null>(null);
-  const availableTabs = SETTING_TABS.filter(t => !retail || (t.key !== 'students' && t.key !== 'laundry'));
+  const availableTabs = SETTING_TABS.filter(t => t.key==='billing' ? retail : !retail || (t.key !== 'students' && t.key !== 'laundry'));
   const [tab, setTab] = useState<SettingTab>(() => { try { const stored=sessionStorage.getItem('ej-settings-tab') as SettingTab; const requested = officeQuery().get('section') || stored; return availableTabs.find(t => t.key === requested)?.key || 'orders'; } catch { return 'orders'; } });
   const { busy, error, setError, submit } = useFormAction();
   useEffect(() => {
@@ -1294,6 +1298,7 @@ function Settings({ retail, dirtyRef }: { retail:boolean; dirtyRef: React.RefObj
       </nav>
 
       <form onSubmit={save} className="settings-form">
+        {tab==='billing' && retail && <BillingSettings p={draft.billing??blankBilling} set={billing=>setDraft({...draft,billing})} rate={draft.gst_rate}/>}
         {tab === 'orders' && (
           <div className="settings-cards">
             <section className="ad-card settings-group">

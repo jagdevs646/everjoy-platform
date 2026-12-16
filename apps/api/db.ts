@@ -326,6 +326,15 @@ export async function migrate() {
     }
     await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
   });
+  await db.tx(async()=>{
+    if(db.dialect==='postgres') await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
+    const name='retail-billing-v1';
+    if(await db.get('SELECT name FROM schema_versions WHERE name=?',[name])) return;
+    await db.run('ALTER TABLE orders ADD COLUMN bill_snapshot TEXT');
+    await db.run("ALTER TABLE orders ADD COLUMN payment_at TEXT NOT NULL DEFAULT 'PICKUP' CHECK(payment_at IN ('BOOKING','PICKUP'))");
+    await db.run('ALTER TABLE orders ADD COLUMN payment_until TEXT');
+    await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
+  });
   // The replacement must exist before relaxing the earlier global constraint.
   await db.driver.script(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_institution_email ON students (workspace_id, lower(email)) WHERE email IS NOT NULL;

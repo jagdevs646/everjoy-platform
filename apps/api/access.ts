@@ -187,7 +187,7 @@ export async function authorizeEmployee(req:Request, _res:Response, next:NextFun
   const path = req.path.toLowerCase().replace(/\/+$/,'');
   if(!/^\/(admin|ops|files)(?:\/|$)/.test(path)) return next();
   if(!has(user,'view') || (path.startsWith('/admin/') && user.role!=='ADMIN')) return next(denied());
-  const needsBilling = req.body?.payMethod || /\/(pay|waive)$/.test(path) || (path==='/ops/retail/orders' && req.body?.paidNow!==false);
+  const needsBilling = req.body?.payMethod || /\/(pay|waive|payment-window)$/.test(path) || (path==='/ops/retail/orders' && (req.body?.paidNow!==false || req.body?.paymentAt==='BOOKING'));
   if(needsBilling && !has(user,'billing')) return next(denied());
   if(user.employee?.role_name==='DELIVERY_STAFF') return await assignedTrip(user,req,path) ? next() : next(denied());
   if(user.employee?.role_name==='LAUNDRY_STAFF' && !(read(req)?/^\/ops\/(summary|orders(?:\/\d+)?|sign-rules)$/.test(path):path==='/ops/orders/status'))

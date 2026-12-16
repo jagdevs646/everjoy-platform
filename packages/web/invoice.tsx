@@ -8,7 +8,7 @@ import './styles/invoice.css';
 export type InvoiceLine = { serviceId: number; weightKg: number; clothesCount: number; garment?: string; tagNo?: string; conditionNote?: string; careNote?: string };
 export const blankLine = (serviceId = 0): InvoiceLine => ({ serviceId, weightKg: 0, clothesCount: 0 });
 export type InvoiceItem = {
-  line_no?: number; service_name: string; garment?: string | null; unit: 'KG' | 'PIECE'; rate: number;
+  line_no?: number; service_id?:number; service_name: string; garment?: string | null; unit: 'KG' | 'PIECE'; rate: number;
   weight_kg: number; clothes_count: number; amount: number; tag_no?: string | null;
   condition_note?: string; care_note?: string;
 };

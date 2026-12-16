@@ -10,7 +10,7 @@ const ORDER_COLS = `(SELECT b.state FROM home_bookings b WHERE b.order_id=o.id) 
   o.status, o.within_kg, o.extra_kg, o.amount, o.payment_status, o.paid_method, o.paid_ref, o.paid_at, o.received_at, o.day_key,
   o.expected_at, o.ready_at, o.delivered_at, o.returned_count, o.cancel_reason, o.deleted_at, o.cooldown_override_until, o.basket_cards, o.laundry_office_id,
   lo.name AS laundry_office_name, lo.location AS laundry_office_location,
-  o.service_id, o.service_name, o.unit, o.rate, o.charge_note, o.account_tag, o.customer_type, o.intake_mode, o.subtotal, o.express_fee, o.gst_rate, o.gst_amount,
+  o.service_id, o.service_name, o.unit, o.rate, o.charge_note, o.account_tag, o.customer_type, o.intake_mode, o.payment_at, o.payment_until, o.subtotal, o.express_fee, o.gst_rate, o.gst_amount,
   CASE WHEN u.account_type='GUEST' THEN 'WALKIN' WHEN u.account_type='CUSTOMER' THEN 'CUSTOMER' ELSE st.kind END AS customer_kind, o.tag_no, u.photo AS student_photo,
   o.dropoff_ack, o.dropoff_ack_at, o.pickup_ack, o.pickup_ack_at, o.dropoff_needed,
   u.name AS student_name, CASE WHEN o.customer_type='STUDENT' THEN st.id_card_no END AS id_card_no, rb.name AS received_by_name, dl.name AS delivered_by_name,

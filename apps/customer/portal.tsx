@@ -207,7 +207,7 @@ function HomePage({ home, pending, onOpenCodes }: { home: Home; pending?: Pendin
 
       <div className="home-side">
         {customer && !home.home_delivery && <p className="timings-line"><Icon name="clock" size={16}/><span>Counter hours · {info.counter_hours}</span></p>}
-        {customer && home.due > 0 && <PayDue amount={home.due} info={info} orders={open.filter(o => o.payment_status === 'DUE')} />}
+        {customer && <RetailPayments/>}
         {customer && <ServiceRating/>}
         {customer ? null : (
           (home.laundry_offices_enabled || hours || active) && <div className="student-home-facts">
@@ -316,6 +316,29 @@ function OrderTag({ o }: { o: Order }) {
       </span>
     </button>
   );
+}
+
+function RetailPayments(){
+  const windows=useLoad(async()=>{
+    const result=await api<{rows:{id:number;amount:number;order_no:string;payment_until:string}[];server_time:number}>('/me/payment-windows');
+    return {...result,loaded:Date.now()};
+  },[],{every:5000});
+  const [,tick]=useState(0);
+  useEffect(()=>{
+    if(!windows.data?.rows.length)return;
+    const ms=Math.min(...windows.data.rows.map(r=>Date.parse(r.payment_until)))-windows.data.server_time;
+    const timer=setTimeout(()=>tick(n=>n+1),Math.max(0,ms));
+    return ()=>clearTimeout(timer);
+  },[windows.data]);
+  if(!windows.data || windows.error)return null;
+  const now=windows.data.server_time+Date.now()-windows.data.loaded;
+  return <>{windows.data.rows.filter(r=>Date.parse(r.payment_until)>now).map(r=>
+    <section className="pay-card" key={r.id}>
+      <b>{r.order_no} · {rupees(r.amount)}</b>
+      <p>Pay with staff present. Available until {when(r.payment_until,'time')}.</p>
+      <UpiQr amount={r.amount} order={r.id} note={r.order_no} size={190} showButton/>
+      <small>Staff will confirm receipt. If already debited, don’t pay again.</small>
+    </section>)}</>;
 }
 
 function PayDue({ amount, info, orders }: { amount: number; info: Home['info']; orders: Order[] }) {
@@ -541,28 +564,35 @@ function SlipConfirmations({ order }: { order: Order }) {
 /* ---------------------------------------------------------------- orders */
 
 function MyOrders({retail}:{retail:boolean}) {
-  const [limit, setLimit] = useState(30);
-  const list = useLoad(() => api<{ rows: Order[]; total: number }>(`/me/orders?limit=${limit}`), [limit]);
-  if (!list.data) return list.error ? <ErrorNote error={list.error} retry={list.reload} /> : <Loading />;
-  const { rows, total } = list.data;
+  const [search,setSearch]=useState('');
+  const [query,setQuery]=useState('');
+  const [offset,setOffset]=useState(0);
+  useEffect(()=>{
+    const timer=setTimeout(()=>{setOffset(0);setQuery(search.trim())},250);
+    return ()=>clearTimeout(timer);
+  },[search]);
+  const list = useLoad(() => api<{ rows: Order[]; total: number }>(`/me/orders?limit=30&offset=${offset}&search=${encodeURIComponent(query)}`), [offset,query]);
+  const {rows,total}=list.data??{rows:[],total:0};
   return (
     <div className="st-page">
       <h1>{translate("My orders")}</h1>
-      {!rows.length ? <Empty title={translate("No orders yet")}>{translate("Your laundry history will show up here after your first drop-off.")}</Empty> : (
-        <ul className="history">
+      {retail && <input type="search" className="ej-bill-search" maxLength={80} placeholder="Search by order, service or garment" aria-label="Search your laundry orders" value={search} onChange={e=>setSearch(e.target.value)}/>}
+      {list.error?<ErrorNote error={list.error} retry={list.reload}/>:list.loading?<Loading/>:!rows.length ? <Empty title={query?'No matching orders':translate("No orders yet")}>{query?'Try a different service or order number.':translate("Your laundry history will show up here after your first drop-off.")}</Empty> : (
+        <ul className={retail?'history retail-history':'history'}>
           {rows.map(o => (
             <li key={o.id}>
-              <button onClick={() => go(`orders/slip/${o.id}`)}>
-                <span className="h-no">{o.order_no}</span>
+              <button onClick={() => go(`orders/${retail?'invoice':'slip'}/${o.id}`)}>
+                <span className="h-no">{o.order_no}{retail && <> · {rupees(o.amount)}</>}</span>
                 <span className="h-meta">{when(o.received_at, 'date')}, {o.service_name ? `${o.service_name}, ` : ''}{plural(o.clothes_count, 'piece')}{Number(o.weight_kg) > 0 ? `, ${kg(o.weight_kg)}` : ''}</span>
                 <span className="h-right"><StatusPill status={o.status} delivery={o.delivery_state} awaiting={isAwaiting(o)} /><PayPill o={o} /></span>
               </button>
-              {retail && <button className="invoice-link" onClick={()=>go('orders/invoice/'+o.id)}>View invoice <Icon name="next" size={16}/></button>}
+              {retail && <div className="ej-order-links"><button onClick={()=>go('orders/slip/'+o.id)}>Laundry slip</button><button onClick={()=>go('orders/invoice/'+o.id)}>Bill &amp; invoice <Icon name="next" size={16}/></button></div>}
             </li>
           ))}
         </ul>
       )}
-      {rows.length < total && <Button block onClick={() => setLimit(limit + 30)}>{translate("Show older orders")}</Button>}
+      {offset>0 && <Button block onClick={()=>setOffset(offset-30)}>Newer orders</Button>}
+      {offset+rows.length<total && <Button block onClick={()=>setOffset(offset+30)}>{translate("Show older orders")}</Button>}
     </div>
   );
 }
@@ -613,7 +643,7 @@ function Help({ home }: { home: Home }) {
       <h2 className="sub">{translate("Good to know")}</h2>
       <dl className="faq">
         {!customer && <><dt>{translate("How much can I give at once?")}</dt><dd>{kg(home.info.max_kg_per_order)}{" "}{translate("per order is free with the hostel plan.")}{home.info.allow_paid_extra !== false && home.info.extra_rate_per_kg ? translate(" If your clothes weigh more, you can pay {value1} per extra kg or take some back.", { value1: rupees(home.info.extra_rate_per_kg) }) : translate(" Heavier loads need a second order.")}{" "}{translate("Staff weigh and count your clothes, and the slip appears on your phone.")}</dd></>}
-        <dt>{translate("Can I pay by UPI?")}</dt><dd>{home.info.upi_id || home.info.has_upi_qr ? translate("Yes. Tap “Pay by UPI” on Home to see the QR, pay, and show the payment screen at the counter. Cash also works.") : translate("Pay in cash at the counter.")}</dd>
+        <dt>{translate("Can I pay by UPI?")}</dt><dd>{customer ? "Staff can open UPI on Home at booking or pickup. Ask them to confirm receipt." : home.info.upi_id || home.info.has_upi_qr ? translate("Yes. Tap “Pay by UPI” on Home to see the QR, pay, and show the payment screen at the counter. Cash also works.") : translate("Pay in cash at the counter.")}</dd>
         <dt>{translate("My phone is dead at pickup")}</dt><dd>{customer ? translate("Give staff the mobile number on your account and your order number.") : translate("Tell staff your order number and show your ID card. They can find the order without the QR.")}</dd>
         <dt>{translate("I forgot my password")}</dt><dd>{translate("Tap “Forgot your password?” on the sign-in page to get a code at your registered email address.")}</dd>
         <dt>{translate("Counter timings")}</dt><dd>{home.info.dropoff_from ? <>{translate("Give laundry:")}{" "}{t12(home.info.dropoff_from)}–{t12(home.info.dropoff_to!)}{translate(". Collect:")}{" "}{t12(home.info.pickup_from!)}–{t12(home.info.pickup_to!)}. </> : null}{home.info.counter_hours}</dd>

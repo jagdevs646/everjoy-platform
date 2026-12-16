@@ -7,7 +7,7 @@ import { GarmentTags } from './garment-tags';
 import { eventLabel } from './order-events';
 import { CodeEntry, isConfirmed, SignoffRecord, useSignRules } from './signoff';
 import { ago, kg, planPeriod, plural, rupees, semesterOptions, shrinkPhoto, toast, useAction, useFormAction, useLoad, when } from './lib';
-import { Avatar, Button, Empty, ErrorNote, Field, Icon, Loading, PayPill, Photo, Segmented, Sheet, isAwaiting, StatusPill, Stepper, UpiQr } from './ui';
+import { Avatar, Button, Empty, ErrorNote, Field, Icon, Loading, PayPill, Photo, Segmented, Sheet, isAwaiting, StatusPill, Stepper, Switch, UpiQr } from './ui';
 
 export type OpsSettings = { max_kg_per_order: number; express_enabled: boolean; express_fee: number; pay_before_pickup: boolean; monthly_kg_limit: number; monthly_order_limit: number; max_active_orders: number;
   allow_paid_extra: boolean; extra_rate_per_kg: number; upi_id: string; upi_name: string; has_upi_qr: boolean;
@@ -23,6 +23,31 @@ const isOpen = (o: Order) => ['RECEIVED', 'WASHING', 'READY'].includes(o.status)
 
 /* ------------------------------------------------------------ order sheet */
 
+function RequestPayment({o,refresh}:{o:Order;refresh?:()=>void}){
+  const [until,setUntil]=useState(o.payment_until);
+  const {busy,error,submit}=useFormAction();
+  useEffect(()=>{
+    setUntil(o.payment_until);
+  },[o.payment_until,o.id]);
+  useEffect(()=>{
+    if(!until)return;
+    const timer=setTimeout(()=>setUntil(null),Math.max(0,Date.parse(until)-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[until]);
+  if(o.account_tag!=='retail'||o.payment_status!=='DUE'||!isOpen(o))return null;
+  const booking=o.status==='RECEIVED' && o.payment_at==='BOOKING';
+  if(!booking && o.status!=='READY')return <small>Collect payment at pickup when ready.</small>;
+  const active=until && Date.parse(until)>Date.now() && (booking||o.payment_at==='PICKUP');
+  return <div className="stack">
+    <small>{active?'UPI available on customer Home until '+when(until,'time'):'Collect at '+(booking?'booking':'pickup')+'. Open UPI when the customer is present.'}</small>
+    <Button type="button" busy={busy} onClick={async()=>{
+      const r=await submit(()=>api<{until:string|null}>('/ops/retail/orders/'+o.id+'/payment-window',{body:{open:!active}}));
+      if(r){setUntil(r.until);refresh?.();}
+    }}>{active?'Hide customer UPI':'Show customer UPI for 10 minutes'}</Button>
+    {error && <ErrorNote error={error}/>}
+  </div>;
+}
+
 export function OrderSheet({ id, close, onChanged, isAdmin, payFirst }: { id: number; close: () => void; onChanged?: () => void; isAdmin: boolean; payFirst: boolean }) {
   const d = useLoad(() => api<Order & Partial<InvoiceQuote>>(`/ops/orders/${id}`), [id]);
   const [mode, setMode] = useState<'view' | 'handover' | 'fix' | 'cancel' | 'delete' | 'pay' | 'waive' | 'card' | 'sign' | 'dropoff-override'>('view');
@@ -36,7 +61,7 @@ export function OrderSheet({ id, close, onChanged, isAdmin, payFirst }: { id: nu
   return (
     <Sheet title={o ? o.order_no : translate("Order")} onClose={close} size="md" className="order-sheet">
       {!o ? (d.error ? <ErrorNote error={d.error} retry={d.reload} /> : <Loading />) : mode === 'handover' ? (
-        <HandOver o={o} payFirst={payFirst} isAdmin={isAdmin} onDone={changed} onCancel={() => setMode('view')} />
+        <HandOver o={o} refresh={d.reload} payFirst={payFirst} isAdmin={isAdmin} onDone={changed} onCancel={() => setMode('view')} />
       ) : mode === 'sign' ? (
         <div className="stack">
           <CodeEntry o={o} kind="DROPOFF" autoStart onDone={r => { d.set(r); setMode('view'); onChanged?.(); }} onBack={() => { setMode('view'); void d.reload(); }} />
@@ -50,7 +75,7 @@ export function OrderSheet({ id, close, onChanged, isAdmin, payFirst }: { id: nu
       ) : mode === 'cancel' || mode === 'waive' || mode === 'dropoff-override' ? (
         <ReasonForm o={o} kind={mode} onDone={changed} onCancel={() => setMode('view')} />
       ) : mode === 'pay' ? (
-        <PayForm o={o} onDone={changed} onCancel={() => setMode('view')} />
+        <PayForm refresh={d.reload} o={o} onDone={changed} onCancel={() => setMode('view')} />
       ) : (
         <div className="stack">
           <div className="os-head">
@@ -60,6 +85,7 @@ export function OrderSheet({ id, close, onChanged, isAdmin, payFirst }: { id: nu
             {o.cooldown_override_until && <span className="pill acc-suspended">{translate("Taken during cooldown")}</span>}
           </div>
           <StudentLine o={o} />
+          <RequestPayment key={o.id} refresh={d.reload} o={o}/>
           {o.payment_status === 'DUE' && <p className="order-balance">{translate("Balance due")}{" "}<b>{rupees(o.amount)}</b></p>}
           {!!o.items?.length && <InvoiceSummary quote={{items:o.items, amount:o.amount, subtotal:o.subtotal ?? o.amount,
             express_fee:o.express_fee ?? 0, gst_rate:o.gst_rate ?? 0, gst_amount:o.gst_amount ?? 0}}/>}
@@ -74,7 +100,7 @@ export function OrderSheet({ id, close, onChanged, isAdmin, payFirst }: { id: nu
             {o.delivered_at && <div><dt>{translate("Handed over")}</dt><dd>{when(o.delivered_at, 'short')}<small>{o.delivered_by_name}</small></dd></div>}
             <div><dt>{translate("Service")}</dt><dd>{serviceLine(o)}{o.customer_kind === 'WALKIN' ? <small>{translate("Walk-in customer")}</small> : null}</dd></div>
             {o.amount > 0 && !o.items?.length && <div><dt>{translate("Amount")}</dt><dd>{rupees(o.amount)}<small>{o.charge_note || (o.extra_kg ? translate("{value1} over limit", { value1: kg(o.extra_kg) }) : '')}{o.paid_ref ? translate(" Ref {value1}", { value1: o.paid_ref }) : ''}</small></dd></div>}
-            {o.intake_mode && <div><dt>{translate("Payment at intake")}</dt><dd>{o.intake_mode === 'CASH' ? translate("Cash") : 'UPI'}</dd></div>}
+            {o.payment_at && o.account_tag==='retail' && o.payment_status==='DUE' ? <div><dt>Collect payment at</dt><dd>{o.payment_at==='BOOKING'?'Booking':'Pickup'}</dd></div> : o.intake_mode && <div><dt>{translate("Payment method")}</dt><dd>{(o.paid_method || o.intake_mode) === 'CASH' ? translate("Cash") : 'UPI'}</dd></div>}
           </dl>
           {o.confirm_requests?.some(r => r.kind === 'PICKUP') && isOpen(o) && (
             <button type="button" className="sf-callout" onClick={() => setMode('handover')}><Icon name="lock" />{translate("A hand-over code is waiting on the")}{" "}{person}{translate("’s phone")}<Icon name="next" size={18} /></button>
@@ -157,10 +183,11 @@ export function StudentLine({ o, photoSize = 44 }: { o: Pick<Order, 'student_nam
  * on their phone (staff type it in). Walk-in customers have no app: staff hand over directly. The admin
  * alone may hand over without the code, with a reason.
  */
-export function HandOver({ o, payFirst, onDone, onCancel, isAdmin }: { o: Order & Partial<InvoiceQuote>; payFirst: boolean; onDone: (o: Order) => void; onCancel?: () => void; isAdmin?: boolean }) {
+export function HandOver({ o, payFirst, onDone, onCancel, isAdmin, refresh }: { refresh?:()=>void; o: Order & Partial<InvoiceQuote>; payFirst: boolean; onDone: (o: Order) => void; onCancel?: () => void; isAdmin?: boolean }) {
   const rules = useSignRules();
   const [count, setCount] = useState(String(o.clothes_count));
   const [note, setNote] = useState('');
+  const [verified,setVerified]=useState(false);
   const [method, setMethod] = useState<'CASH' | 'UPI'>(o.intake_mode || 'CASH');
   const [ref, setRef] = useState('');
   const [override, setOverride] = useState(false);
@@ -209,9 +236,11 @@ export function HandOver({ o, payFirst, onDone, onCancel, isAdmin }: { o: Order 
       {needsPay && (
         <div className="pay-box">
           <b>{translate("Collect")}{" "}{rupees(o.amount)}{payFirst ? translate(" before handing over") : ''}</b>
-          <Segmented label={translate("Payment method")} value={method} onChange={setMethod} options={[{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }]} />
+          <Segmented label={translate("Payment method")} value={method} onChange={m=>{setMethod(m);setVerified(false)}} options={[{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }]} />
           {method === 'UPI' && <>
-            <UpiQr amount={o.amount} note={o.order_no} size={180} hint={translate("Mark paid after you see the payment on the {value1}’s phone or in your UPI app.", { value1: person })} />
+            <RequestPayment refresh={refresh} o={o}/>
+            {o.account_tag==='retail' && <Switch label="Credit verified in merchant account" checked={verified} onChange={setVerified}/>}
+            <UpiQr amount={o.amount} note={o.order_no} size={180} hint={translate("Verify the credit in the merchant account before confirming payment from the {value1}.", { value1: person })} />
             <input value={ref} onChange={e => setRef(e.target.value)} placeholder={translate("UPI ref / last 4 digits (optional)")} aria-label={translate("UPI reference")} />
           </>}
         </div>
@@ -227,7 +256,7 @@ export function HandOver({ o, payFirst, onDone, onCancel, isAdmin }: { o: Order 
         </Field>
       )}
       {error && <ErrorNote error={error} />}
-      <Button tone="primary" size="lg" block busy={busy} icon="check" disabled={(mismatch && !note.trim()) || (override && why.trim().length < 5)}>
+      <Button tone="primary" size="lg" block busy={busy} icon="check" disabled={(needsPay && method==='UPI' && o.account_tag==='retail' && !verified) || (mismatch && !note.trim()) || (override && why.trim().length < 5)}>
         {codeNeeded ? <>{translate("Hand over")}{" "}{plural(Number(count) || 0, 'piece')}{translate(": ask for the code")}</> : <>{translate("Hand over")}{" "}{plural(Number(count) || 0, 'piece')}{needsPay ? translate(", {value1} received", { value1: rupees(o.amount) }) : ''}</>}
       </Button>
       {onCancel && <Button tone="plain" block type="button" onClick={onCancel}>{translate("Back")}</Button>}
@@ -310,7 +339,8 @@ function ReasonForm({ o, kind, onDone, onCancel }: { o: Order; kind: 'cancel' | 
   );
 }
 
-function PayForm({ o, onDone, onCancel }: { o: Order; onDone: (o: Order) => void; onCancel: () => void }) {
+function PayForm({ o, onDone, onCancel, refresh }: { refresh:()=>void; o: Order; onDone: (o: Order) => void; onCancel: () => void }) {
+  const [verified,setVerified]=useState(false);
   const [method, setMethod] = useState<'CASH' | 'UPI'>(o.intake_mode || 'CASH');
   const [ref, setRef] = useState('');
   const { busy, error, submit } = useFormAction();
@@ -322,13 +352,15 @@ function PayForm({ o, onDone, onCancel }: { o: Order; onDone: (o: Order) => void
   return (
     <form className="stack" onSubmit={save}>
       <p className="big-amount">{rupees(o.amount)}</p>
-      <Segmented label={translate("Payment method")} value={method} onChange={setMethod} options={[{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }]} />
+      <Segmented label={translate("Payment method")} value={method} onChange={m=>{setMethod(m);setVerified(false)}} options={[{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }]} />
       {method === 'UPI' && <>
-        <UpiQr amount={o.amount} note={o.order_no} size={200} hint={translate("Ask the student to scan this. Mark paid only after you see the payment.")} />
+        <RequestPayment refresh={refresh} o={o}/>
+            {o.account_tag==='retail' && <Switch label="Credit verified in merchant account" checked={verified} onChange={setVerified}/>}
+        <UpiQr amount={o.amount} note={o.order_no} size={200} hint={translate("Confirm the credit in your merchant account before marking paid.")} />
         <Field label={translate("UPI reference (optional)")}><input value={ref} onChange={e => setRef(e.target.value)} /></Field>
       </>}
       {error && <ErrorNote error={error} />}
-      <Button tone="primary" block busy={busy}>{translate("Mark as paid")}</Button>
+      <Button tone="primary" block busy={busy} disabled={method==='UPI' && o.account_tag==='retail' && !verified}>{translate("Mark as paid")}</Button>
       <Button tone="plain" block type="button" onClick={onCancel}>{translate("Back")}</Button>
     </form>
   );
