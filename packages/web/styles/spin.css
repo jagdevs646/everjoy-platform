@@ -1,0 +1,14 @@
+.spin-art {display:block;width:100%;height:auto;overflow:visible}
+.spin-eyes,.spin-drum,.spin-hand,.spin-stars {transform-box:fill-box;transform-origin:center}
+.spin-hand {transform-origin:50% 100%}
+@media(prefers-reduced-motion:no-preference){
+ .spin-eyes {animation:spin-blink 5s infinite}
+ .spin-drum {animation:spin-wash 3s ease-in-out infinite alternate}
+ .spin-hand {animation:spin-wave 4s ease-in-out infinite}
+ .spin-stars {animation:spin-spark 3s ease-in-out infinite alternate}
+ [data-paused=true] .spin-art * {animation-play-state:paused}
+}
+@keyframes spin-blink {0%,47%,51%,100%{transform:scaleY(1)}49%{transform:scaleY(.09)}}
+@keyframes spin-wash {from{transform:translate(-12px,4px) rotate(-6deg)}to{transform:translate(12px,-2px) rotate(6deg)}}
+@keyframes spin-wave {0%,45%,100%{transform:rotate(0)}10%,30%{transform:rotate(8deg)}20%,40%{transform:rotate(-8deg)}}
+@keyframes spin-spark {to{transform:scale(1.04)}}

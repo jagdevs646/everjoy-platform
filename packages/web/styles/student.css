@@ -426,3 +426,9 @@ html[data-theme='customer'] :is(.order-tag, .slip).s-delivered { --slip-paper:va
 .history .invoice-link {display:flex;align-items:center;justify-content:space-between;border-top:1px dashed var(--line);min-height:44px;padding:8px 16px;color:var(--accent-text);font-weight:700}
 .slip-stage {width:100%;display:grid;gap:12px}
 .stage-art:not([hidden]) {display:block;align-self:center;justify-self:center;margin-inline:auto;width:auto;height:clamp(105px,18vh,152px);max-width:100%;object-fit:contain;border-radius:14px}
+.usage-baskets .unlimited::after {
+  content:"∞";position:absolute;right:-5px;bottom:-4px;display:grid;place-items:center;
+  width:23px;height:23px;border-radius:50%;background:var(--accent);color:var(--accent-ink);
+  border:2px solid var(--surface);font:700 17px/1 system-ui;
+}
+.usage-baskets .unlimited+small {flex:1 1 105px;margin-inline-start:4px}

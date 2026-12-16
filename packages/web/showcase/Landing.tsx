@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'rea
 import { translate as t } from '../i18n';
 import { LanguagePicker } from '../language-picker';
 import { Brand, Icon } from '../ui';
-import fresh from './fresh.webp';
+import {Spin} from '../spin';
 import home from './home.webp';
 import slip from './slip.webp';
 import orders from './orders.webp';
@@ -72,25 +72,22 @@ export function Landing() {
   },[]);
   return <div className="ej-site">
     <header><Brand/>
+      <nav aria-label="Explore"><button onClick={()=>explore(campus)}>{studentLabel}</button><button onClick={()=>explore(customers)}>{customerLabel}</button></nav>
       <LanguagePicker/><a className="ej-action" href="#/login">{t('Sign in')}</a>
     </header>
 
     <main>
       <section className="ej-hero">
         <div className="ej-intro">
-          <div className="ej-kicker"><Icon name="washer" size={18}/> {t('Wash, fold & dry clean')}</div>
-          <h1>{t('Laundry,')} <em>{t('made simple.')}</em></h1>
-          <p>{t('Drop off at your campus counter or book a pickup from home. Track your laundry from the first wash to the final fold.')}</p>
+          <div className="ej-kicker"><span aria-hidden="true">✳</span> {t('Wash, fold & dry clean')}</div>
+          <h1>{t('Laundry day,')} <em>{t('sorted.')}<svg viewBox="0 0 320 23" aria-hidden="true"><path d="M5 18Q146 -6 310 12Q179 9 58 21" fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round"/></svg></em></h1>
+          <p>{t('At your campus counter or right at your door. Follow every wash from drop-off to pickup.')}</p>
           <div className="ej-links">
             <button className="ej-action" onClick={() => explore(campus)}>{studentLabel} <span aria-hidden="true">↓</span></button>
             <button className="ej-action ej-local" onClick={() => explore(customers)}>{customerLabel} <span aria-hidden="true">↓</span></button>
           </div>
         </div>
-        <div className="ej-photo">
-          <img src={fresh} alt=""/>
-          <div className="ej-suds" aria-hidden="true"><i/><i/><i/><i/></div>
-          <div className="ej-ready"><i><Icon name="check" size={21}/></i>{t('Ready for pickup')}</div>
-        </div>
+        <HeroArt/>
       </section>
       <OrderTrail/>
       <Gallery section={campus} label={studentLabel} slides={[
@@ -131,4 +128,14 @@ function OrderTrail(){
     </div>
     <div aria-live="polite"><span key={selected}>{t(steps[selected][2])}</span></div>
   </section>;
+}
+
+function HeroArt(){
+  const [paused,setPaused]=useState(false);
+  return <div className="ej-art" data-paused={paused}>
+    <Spin kind="hero"/>
+    <button className="ej-motion" aria-label={paused?'Play animation':'Pause animation'} onClick={()=>setPaused(!paused)}>
+      <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d={paused?'M3 1L15 8L3 15Z':'M3 2H6V14H3Z M10 2H13V14H10Z'}/></svg>
+    </button>
+  </div>
 }

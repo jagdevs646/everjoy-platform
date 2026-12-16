@@ -1,3 +1,4 @@
+import {Spin} from './spin';
 import {useEffect, useState} from 'react';
 import {Icon, type IconName} from './ui';
 import {translate as t} from './i18n';
@@ -43,9 +44,9 @@ export function LoginScene({kind}:{kind:keyof typeof stories}) {
     return ()=>clearInterval(id);
   },[paused,slides]);
   return <aside className={'login-scene scene-'+kind} data-paused={paused} aria-label={t("Features")}>
-    <div className="scene-visual" aria-hidden="true"><div className="scene-object"/><i key={index}><Icon name={icon} size={26}/></i></div>
+    <div className="scene-visual"><Spin kind={kind}/></div>
     <div className="scene-caption">
-      <div key={title}><strong>{t(title)}</strong><p>{t(detail)}</p></div>
+      <div key={title}><strong><Icon name={icon} size={24}/>{t(title)}</strong><p>{t(detail)}</p></div>
       <div className="scene-controls">
         {slides.map(([,name],i)=><button key={name} type="button" aria-label={t(name)} aria-pressed={i===index} onClick={()=>{pause(true);select(i)}}/>)}
         <button type="button" aria-label={paused?'Play features':'Pause features'} onClick={()=>pause(!paused)}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={paused?'M3 1L15 8L3 15Z':'M3 2H6V14H3Z M10 2H13V14H10Z'}/></svg></button>

@@ -362,22 +362,26 @@ function MonthUsage({ usage, info }: { usage: Usage; info: StudentHome['info'] }
   const period = new Date(`${usage.month}-01T00:00:00Z`);
   const month = Number.isNaN(period.getTime()) ? translate("This month")
     : new Intl.DateTimeFormat(uiLocale(), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(period);
+  // Zero means uncapped. Keep a picture of each recent use plus one open
+  // basket, marked with infinity so it cannot be mistaken for a final slot.
   const slots = usage.order_limit;
+  const uncapped = slots === 0;
   const used = Math.min(slots, usage.orders);
   const summarizeBaskets = slots > 8;
-  const shown = summarizeBaskets ? 1 : slots;
-  const shownUsed = summarizeBaskets ? Number(used === slots) : used;
+  const shown = uncapped ? Math.min(usage.orders, 3) + 1 : summarizeBaskets ? 1 : slots;
+  const shownUsed = uncapped ? shown - 1 : summarizeBaskets ? Number(used === slots) : used;
   const extraWeightPaid = info.allow_paid_extra !== false && !!info.extra_rate_per_kg;
   return (
     <section className="usage" aria-labelledby="student-usage-month">
       <h2 id="student-usage-month">{month}</h2>
       <p className="usage-line"><b>{plural(usage.orders, 'order')}</b>, {kg(usage.kg)}{" "}{translate("washed")}{usage.order_limit ? translate(" (limit {value1} orders)", { value1: usage.order_limit }) : ''}</p>
-      {slots > 0 && <div className="usage-baskets" role="img" aria-label={translate("{value1} of {value2} monthly orders used", { value1: used, value2: slots })}>
-        {Array.from({ length: shown }, (_, i) => <span key={i} className={i < shownUsed ? 'used' : ''} aria-hidden="true">
+      <div className="usage-baskets" role="img" aria-label={uncapped ? translate("No monthly order limit") : translate("{value1} of {value2} monthly orders used", { value1: used, value2: slots })}>
+        {Array.from({ length: shown }, (_, i) => <span key={i} className={i < shownUsed ? 'used' : uncapped ? 'unlimited' : ''} aria-hidden="true">
           <LaundryBasket />
         </span>)}
+        {uncapped && <small aria-hidden="true">{translate("No monthly order limit")}</small>}
         {summarizeBaskets && <small aria-hidden="true">{translate("{value1} left", { value1: slots - used })}</small>}
-      </div>}
+      </div>
       {usage.kg_limit > 0 && <p className="usage-note">{usage.kg_left ? translate("{value1} left of your {value2} monthly limit.", { value1: kg(usage.kg_left), value2: kg(usage.kg_limit) }) : translate("Monthly limit of {value1} reached.", { value1: kg(usage.kg_limit) })}
         {!extraWeightPaid && usage.kg_left === 0 ? translate(" New orders open next month.") : ''}</p>}
       <details className="usage-details">

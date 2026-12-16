@@ -28,12 +28,10 @@ html[data-mode=light][data-theme=staff] .toast-ok {color:white;background:#17664
  html[data-mode=dark][data-theme] :is(.order-tag,.slip).s-washing{--slip-paper:#163540;--slip-accent:#84deef}
  html[data-mode=dark][data-theme] :is(.order-tag,.slip).s-delivered{--slip-paper:var(--good-soft);--slip-accent:var(--good)}
  html[data-mode=dark] .ej-site{background:var(--bg);color:#f1f5ff;--ink:#f1f5ff;--brand:#9dbdff}
- html[data-mode=dark] .ej-site .ej-hero{background:linear-gradient(120deg,#142344,#234b76)}
  html[data-mode=dark] .ej-site .ej-retail{background:#211e33;color:var(--ink);--brand:#c8b2ff}
  html[data-mode=dark] .ej-site .ej-action:not(.ej-local){background:#315bc0}
  html[data-mode=dark] .ej-site main p{color:var(--ink-2)}
  html[data-mode=dark] .ej-site .language-picker select{background:var(--surface)}
- html[data-mode=dark] .ej-ready{color:#16233c}
  html[data-mode=dark] :is(.btn-good,.toast-bad){color:#141823}
  html[data-mode=dark] .qr-img{background:white}
 }

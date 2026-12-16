@@ -11,19 +11,20 @@
 .login-layout:is(.public,.employee-login)>main {align-content:center;min-width:0;padding:32px clamp(18px,4vw,64px);grid-template-columns:minmax(0,440px);justify-content:center}
 .login-layout .auth-card,.login-layout.employee-login form {border:1px solid var(--line);border-radius:24px;padding:clamp(20px,2.5vw,34px);box-shadow:0 20px 55px -28px #10183f38}
 .login-scene {
-  --sky:#a7dbff;--tone:#133c81;--scene-pos:0% 0%;
-  background:linear-gradient(155deg,color-mix(in srgb,var(--sky),white 32%),var(--sky) 62%,color-mix(in srgb,var(--sky),white 45%));
+  --sky:#c7dcff;--tone:#112f80;
   color:var(--tone);display:flex;flex-direction:column;align-items:center;justify-content:center;
-  padding:26px;overflow:hidden;isolation:isolate;position:relative;
+  background:color-mix(in srgb,var(--sky) 48%,#fffdf4);position:relative;
+  padding:20px 24px 42px;isolation:isolate;overflow:hidden;
 }
-.scene-retail {--sky:#dbbffb;--tone:#4d217d;--scene-pos:100% 0%}
-.scene-admin {--sky:#ffc8d9;--tone:#701f40;--scene-pos:0% 100%}
-.scene-staff {--sky:#ffea9d;--tone:#5b3710;--scene-pos:100% 100%}
-.login-scene:before,.login-scene:after {content:'';position:absolute;width:110%;aspect-ratio:1;border:1px solid #ffffff70;border-radius:50%;z-index:-1;top:-37%;left:-42%}
-.login-scene:after {width:88%;left:55%;top:62%}
-.scene-visual {position:relative;width:min(95%,52vh,520px);aspect-ratio:1}
-.scene-object {position:absolute;inset:0;background:url('../showcase/scenes.webp') var(--scene-pos) / 201% 201%;mask-image:linear-gradient(transparent,black 8%,black 92%,transparent),linear-gradient(to right,transparent,black 8%,black 92%,transparent);mask-composite:intersect}
-.scene-visual i {position:absolute;right:2%;top:14%;background:#fffffff2;border-radius:24px;box-shadow:0 12px 22px #23225322;display:grid;place-items:center;width:58px;height:58px;transform:rotate(9deg)}
+.scene-retail {--sky:#d8cafa;--tone:#4b2985}
+.scene-admin {--sky:#fac1cb;--tone:#772134}
+.scene-staff {--sky:#ffda80;--tone:#653309}
+.scene-campus {--sky:#a5e7ef;--tone:#11496d}
+.login-scene:before {content:'';position:absolute;inset:0;background:radial-gradient(currentColor .85px,transparent 1px) 0 0/13px 13px;opacity:.14;z-index:-1;mask-image:linear-gradient(130deg,black,transparent 65%)}
+.login-scene:after {content:'';position:absolute;inset:auto 0 0;height:22px;background:repeating-conic-gradient(currentColor 0 25%,transparent 0 50%) 50%/22px 22px;opacity:.85}
+.scene-visual {width:min(100%,62vh,570px)}
+.scene-caption {position:relative}
+.scene-caption strong svg {margin-inline-end:10px;vertical-align:baseline}
 .scene-caption {text-align:center;max-width:490px;padding-top:12px}
 .scene-caption strong {display:block;font:800 clamp(26px,2.7vw,42px)/1.08 var(--font-display);letter-spacing:-.035em}
 .scene-caption p {font-size:1.05rem;margin:12px auto 0;line-height:1.45;max-width:37ch;min-height:2.9em}
@@ -42,12 +43,15 @@
   .login-layout:is(.public,.employee-login) {grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto 1fr}
   .login-layout:is(.public,.employee-login)>main {align-content:start;padding:16px 14px max(24px,env(safe-area-inset-bottom))}
   .login-scene {flex-direction:row;gap:14px;padding:12px 4%;min-height:148px}
-  .scene-visual {width:min(35vw,166px);flex:none}
+  .scene-visual {width:min(40vw,190px);flex:none}
   .scene-caption {padding:0;text-align:left;width:min(52vw,260px)}
   .scene-caption strong {font-size:clamp(18px,4.6vw,26px)}
   .scene-caption p {font-size:.85rem;margin-top:6px;min-height:0}
   .scene-controls {justify-content:start;margin:0 0 -6px -8px}
-  .scene-visual i {display:none}
+  .scene-caption strong svg{display:none}
+  .login-scene:after{height:8px;background-size:16px 16px}
+  .login-scene{padding-bottom:20px;gap:8px}
+  .scene-caption{flex:1;min-width:0;max-width:265px}
   .login-layout:is(.public,.employee-login)>header {gap:6px;padding: max(12px,env(safe-area-inset-top)) 4% 12px}
   .login-layout .login-tools,.login-layout .employee-tools {gap:8px}
 }
@@ -61,13 +65,11 @@
   .category-chooser a small {font-size:.78rem}
 }
 @media(prefers-reduced-motion:no-preference){
- .login-scene[data-paused=false] .scene-visual i {animation:scene-bob 3s ease-in-out infinite alternate}
  .scene-caption>div:first-child {animation:scene-in .5s ease-out}
  .category-chooser>a {transition:transform .2s,border-color .2s}
 }
-@keyframes scene-bob {to{transform:translateY(-12px) rotate(-5deg)}}
 @keyframes scene-in {from{opacity:0;transform:translateY(8px)}}
-.login-layout .login-scene .scene-caption p {color:var(--tone)}
+.login-layout .login-scene .scene-caption p {color:inherit}
 html[data-mode=light] .login-layout>header .brand {--brand:var(--accent-text)}
 html[data-mode=light][data-theme=public] .login-layout>header .brand {--brand:#225cd2}
 .scene-controls button:last-child svg {fill:currentColor;width:13px;height:13px}
@@ -88,3 +90,27 @@ html[data-mode=light][data-theme=public] .login-layout>header .brand {--brand:#2
  .category-chooser a i {height:36px;width:36px;border-radius:12px}
  .category-chooser a small {font-size:.74rem}
 }
+
+.login-layout:is(.public,.employee-login)>main {background:var(--surface)}
+.login-layout:is(.public,.employee-login) :is(.auth-card,main>form) {border:0;box-shadow:none;padding:12px 0}
+.login-layout:is(.public,.employee-login) main h1 {letter-spacing:-.045em;font-size:clamp(30px,3vw,44px)}
+.login-layout .auth-card input,.employee-login.login-layout input {border-radius:12px}
+.login-layout .btn-primary {border-radius:12px}
+.login-layout .category-chooser a i {border-radius:50%;width:50px;height:50px;background:#fff;color:#6240b3}
+.login-layout .category-chooser a+a i {color:#174dc3}
+.public.login-layout .category-chooser>a {border-width:1.5px;border-radius:20px;}
+.public.login-layout .category-chooser>a:hover {box-shadow:0 4px 0 var(--accent-text)}
+.login-layout .category-chooser a b {font-size:1.25rem;line-height:1.1}
+.login-layout .category-chooser a small {font-size:.88rem}
+.login-layout .category-chooser a>svg {top:14px;right:12px;rotate:-45deg}
+.login-layout .scene-controls button {min-height:40px}
+@media(max-width:899px){
+ .login-layout:is(.public,.employee-login)>main {padding-inline:20px}
+ .login-layout .category-chooser a i {width:38px;height:38px}
+ .login-layout .category-chooser a small {font-size:.78rem}
+ .public.login-layout .category-chooser>a {gap:6px}
+ .login-layout .category-chooser a>svg {width:14px;top:8px;right:8px}
+ .login-layout:is(.public,.employee-login) {background:var(--surface)}
+}
+html[data-mode=dark] .login-scene {background:color-mix(in srgb,var(--tone) 46%,#0e1524);color:var(--sky)}
+html[data-mode=dark] .scene-visual {filter:drop-shadow(0 6px 0 #0003)}

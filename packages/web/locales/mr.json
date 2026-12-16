@@ -1,4 +1,9 @@
 {
+  "Laundry day,": "कपडे धुणं",
+  "sorted.": "आता सोपं.",
+  "At your campus counter or right at your door. Follow every wash from drop-off to pickup.": "कॅम्पस काउंटरवर किंवा तुमच्या दारात. कपडे दिल्यापासून परत मिळेपर्यंत प्रत्येक टप्पा पाहा.",
+  "Wash, fold & dry clean": "धुलाई, घडी आणि ड्राय क्लीनिंग",
+  "No monthly order limit": "मासिक ऑर्डरची मर्यादा नाही",
   " (Role = STAFF or ADMIN)": "(Role = STAFF किंवा ADMIN′",
   " (Valid Until = last day of the hostel plan, e.g. 2027-05-31)": "(वैध पर्यंत = वसतिगृहाच्या योजनेचा शेवटचा दिवस उदा. 2027-05-31",
   " (asked {value1})": "({value1} ला विचारले)",
