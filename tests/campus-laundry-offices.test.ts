@@ -72,6 +72,22 @@ it('routes drop-offs by approved hostel and saves the intake office with each or
   const intake = { ...invoice, laundryOfficeId: south, requestId: 'right-office-1' };
   await post(staff, '/ops/campus/quote', intake).expect(200);
   const order = (await post(staff, '/ops/campus/orders', intake).expect(201)).body;
+  expect((await staff.get('/api/ops/summary').expect(200)).body.preferred_office).toBe(south);
+  const hits=await post(staff,'/ops/scan',{code:'ej2026006',studentLookup:true}).expect(200);
+  expect(hits.body.matches).toEqual(expect.arrayContaining([expect.objectContaining({id:order.id}),expect.objectContaining({id:old.body.id})]));
+  const metrics=(await admin.get('/api/admin/stats/offices').expect(200)).body.rows;
+  expect(metrics).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:south,received:1,location:'Block B, ground floor'}),
+    expect.objectContaining({id:north,washing:0,ready:0,received:0}),
+    expect.objectContaining({id:null})
+  ]));
+  await db.run('UPDATE orders SET expected_at=? WHERE id=?',['2000-01-01T00:00:00.000Z',order.id]);
+  for(const status of ['WASHING','READY']){
+    await post(staff,'/ops/orders/status',{ids:[order.id],status}).expect(200);
+    const rows=(await admin.get('/api/admin/stats/offices').expect(200)).body.rows;
+    expect(rows.find((r:{id:number})=>r.id===south)).toMatchObject(
+      status==='WASHING'?{received:0,washing:1,ready:0,late:1}:{received:0,washing:0,ready:1,late:0});
+  }
   expect(order).toMatchObject({ laundry_office_id: south, laundry_office_name: 'South Laundry' });
   let home = (await student.get('/api/me/home').expect(200)).body;
   expect(home.laundry_office).toMatchObject({ id: south, location: 'Block B, ground floor' });
@@ -107,4 +123,15 @@ it('limits configuration to campus admins and requires explicit hostel transfers
   await admin.put('/api/admin/laundry-offices/' + south).set('x-ej', '1').set('x-ej-workspace', String(campus)).send({
     ...body, hostelIds: [dir.hostels[0].id],
   }).expect(404);
+});
+
+it('keeps saved semester ranges distinct and removes expired or deleted plans',async()=>{
+  const save=(body:object)=>admin.put('/api/admin/settings').set('x-ej','1').send(body);
+  const first={from:'2098-01-01',until:'2098-06-30'},second={from:'2098-07-01',until:'2098-12-31'};
+  await save({semester_plans:[{from:'2098-02-31',until:first.until}]}).expect(400);
+  const r=await save({semester_start:first.from,semester_end:first.until,semester_plans:[second,first,{from:'2020-01-01',until:'2020-12-31'}]}).expect(200);
+  expect(r.body.semester_plans).toEqual([first,second]);
+  await save({semester_start:second.from,semester_end:second.until,semester_plans:[second]}).expect(200);
+  expect((await admin.get('/api/admin/settings').expect(200)).body.semester_plans).toEqual([second]);
+  expect((await staff.get('/api/ops/students/semester-plans').expect(200)).body.rows).toEqual([second]);
 });

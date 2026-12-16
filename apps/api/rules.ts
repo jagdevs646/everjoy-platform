@@ -7,7 +7,7 @@ import { currentWorkspace, inWorkspace, outsideWorkspace, workspaceId, type Work
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, insertId, logActivity, nextCounter, notify } from './db.js';
-import { HttpError, MAX_ID, addDays, awaitingSql, codeKey, dayKey, looseKey, localDateTimeIso, monthKey, nowIso, parse, round2 } from './util.js';
+import { HttpError, MAX_ID, addDays, awaitingSql, codeKey, dayKey, looseKey, localDateTimeIso, monthKey, nowIso, parse, round2, zDate } from './util.js';
 import { slipKey } from './auth.js';
 import { mailUsable } from './mail.js';
 import { orderForSign, recordSignoff, resetDropoff, statementFor, type Origin, type Proof } from './signoff.js';
@@ -35,6 +35,7 @@ export const settingsSchema = z.object({
   upi_id: z.string().trim().max(80),
   upi_name: z.string().trim().max(80),
   upi_qr_file: z.string().trim().max(80),                           // uploaded UPI QR image (files table), '' = none
+  semester_plans:z.array(z.object({from:zDate,until:zDate}).refine(p=>p.from<=p.until,'Check the semester dates')).max(100),
   semester_start: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2027-01-01')]), // given to newly approved students
   semester_end: z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2027-06-30')]), // given to newly approved students
   student_email_otp: z.boolean(),                                   // new phones/browsers need a code from the university email
@@ -125,6 +126,7 @@ export const defaultSettings: Settings = {
   upi_id: '',
   upi_name: 'Everjoy Laundry',
   upi_qr_file: '',
+  semester_plans: [],
   semester_start: '',
   semester_end: '',
   student_email_otp: true,
@@ -161,7 +163,22 @@ export function readyTime(s: Settings, express: boolean, now = new Date()) {
   return at;
 }
 
-export async function getSettings(): Promise<Settings> {
+// Keep the selected plan compatible with existing counter and approval APIs.
+function semesters(s:Settings) {
+  const today=dayKey();
+  const plans=s.semester_plans.filter(p=>p.until>=today);
+  if(s.semester_start && s.semester_end && s.semester_end>=today)
+    plans.push({from:s.semester_start,until:s.semester_end});
+  s.semester_plans=Array.from(new Map(plans.map(p=>[p.from+'/'+p.until,p])).values())
+    .sort((a,b)=>a.from.localeCompare(b.from)||a.until.localeCompare(b.until));
+  if(s.semester_end && s.semester_end<today){
+    const current=s.semester_plans.find(p=>p.from<=today);
+    // An expired end still prevents unlimited free washing on approval.
+    if(current){s.semester_start=current.from;s.semester_end=current.until;}
+  }
+}
+
+export async function getSettings(rawPlans=false): Promise<Settings> {
   const rows = await db.all<{ key: string; value: string }>('SELECT key, value FROM workspace_settings WHERE workspace_id = ?', [workspaceId()]);
   const stored = Object.fromEntries(rows.map(r => [r.key, JSON.parse(r.value)]));
   // Older installs stored over_limit_action; BLOCK meant "no paid extra".
@@ -176,17 +193,24 @@ export async function getSettings(): Promise<Settings> {
   // Series saved before prefix/suffix/leading zeros existed.
   merged.order_no_format = { ...defaultSettings.order_no_format, ...(merged.order_no_format ?? {}) };
   merged.card_series = (merged.card_series ?? []).map((x: Partial<CardSeries>) => ({ prefix: x.prefix ?? '', suffix: x.suffix ?? '', from: Number(x.from), to: Number(x.to), pad: x.pad ?? 0, blocked: x.blocked ?? [] }));
+  if(!rawPlans)semesters(merged);
   return Object.fromEntries(Object.keys(defaultSettings).map(k => [k, (merged as Record<string, unknown>)[k]])) as Settings;
 }
 
 export async function saveSettings(actorId: number, input: unknown): Promise<Settings> {
   return db.tx(async () => {
     await db.lockRow('workspaces', workspaceId());
-    const before = await getSettings();
-    const next = parse(settingsSchema, { ...before, ...(input as object) });
+    const before = await getSettings(true);
+    const effective={...before};
+    semesters(effective);
+    const next = parse(settingsSchema, { ...effective, ...(input as object) });
+    if(next.semester_start)parse(zDate,next.semester_start);
+    if(next.semester_end)parse(zDate,next.semester_end);
     if(currentWorkspace().kind==='RETAIL' && next.gst_rate && ['exempt','unregistered','composition'].includes(next.billing.kind))
       throw new HttpError(400,'Set GST to 0% in Payments for this billing type.');
     if (next.semester_start && next.semester_end && next.semester_start > next.semester_end) throw new HttpError(400, 'The semester start must be before its end.');
+    semesters(next);
+    if(next.semester_plans.length>100)throw new HttpError(400,'Remove a semester before adding another.');
     if (JSON.stringify(before.order_no_format) !== JSON.stringify(next.order_no_format))
       await assertOrderPrefix(workspaceId(), next.order_no_format.prefix, next.order_no_format.suffix);
     const lookAlike = next.card_series.find(x => cardLooksLikeOrderNo(x, next.order_no_format));
@@ -522,22 +546,23 @@ export async function studentForOrder(studentId: number): Promise<StudentRow> {
   return s;
 }
 
-/** The latest completed handover starts the current campus cooldown. */
+/** The latest non-cancelled intake starts the current campus cooldown. */
 export async function studentCooldownUntil(studentId: number, settings: Settings) {
   const { duration, unit } = settings.student_cooldown;
   if (!duration || currentWorkspace().kind !== 'CAMPUS') return null;
-  const pickup = await db.get<{ delivered_at: string }>(`SELECT delivered_at FROM orders
-    WHERE student_id = ? AND status = 'DELIVERED' AND delivered_at IS NOT NULL ORDER BY delivered_at DESC LIMIT 1`, [studentId]);
-  if (!pickup) return null;
-  const until = Date.parse(pickup.delivered_at) + duration * (unit === 'DAYS' ? 86400_000 : 3600_000);
+  const last = await db.get<{ received_at:string }>(`SELECT received_at FROM orders
+    WHERE workspace_id=? AND student_id=? AND status!='CANCELLED' AND deleted_at IS NULL
+    ORDER BY received_at DESC LIMIT 1`,[workspaceId(),studentId]);
+  if(!last)return null;
+  const until = Date.parse(last.received_at) + duration * (unit === 'DAYS' ? 86400_000 : 3600_000);
   return until > Date.now() ? new Date(until).toISOString() : null;
 }
 
 export async function checkStudentCooldown(input: OrderInput | { studentId: number; cooldownOverrideUntil?: string }, settings: Settings, kind: string) {
   const until = kind === 'WALKIN' ? null : await studentCooldownUntil(Number(input.studentId), settings);
-  if (until && until !== input.cooldownOverrideUntil) {
+  if (until) {
     const date = new Date(until).toLocaleString('en-IN', { timeZone: currentWorkspace().timezone, dateStyle: 'medium', timeStyle: 'short' });
-    throw new HttpError(409, `Student cooldown is active until ${date} (campus time). Confirm the exception to take this order.`,
+    throw new HttpError(409, `Student cooldown is active until ${date} (campus time). Wait until then to take another order.`,
       { code: 'STUDENT_COOLDOWN', cooldown_until: until, timezone: currentWorkspace().timezone });
   }
   return until;

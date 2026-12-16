@@ -1,11 +1,13 @@
 import { translate } from './i18n';
-import type { FormEvent } from 'react';
+import {SemesterPicker} from './ops';
+import { useState, type FormEvent } from 'react';
 import { api, type Hostel } from './api';
 import { useFormAction } from './lib';
 import { Sheet, Field, ErrorNote, Button } from './ui';
 export type ClaimCode = { idCardNo: string; name: string; code: string; expires: string; hasEmail?: boolean; reused?: boolean };
 
 export function OfficeStudentForm({ hostels, close, done, endpoint="/admin/students" }: { hostels: Hostel[]; endpoint?:string; close: () => void; done: (codes: ClaimCode[]) => void }) {
+  const [plan,setPlan]=useState({from:'',until:''});
   const { submit, error, busy } = useFormAction();
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -21,8 +23,9 @@ export function OfficeStudentForm({ hostels, close, done, endpoint="/admin/stude
     <Field label={translate("Room")}><input required name="roomNo" /></Field>
     <Field label={translate("Mobile (optional)")}><input name="mobile" type="tel" /></Field>
     <Field label={translate("University email (optional)")}><input name="email" type="email" /></Field>
-    <div className="field-row"><Field label={translate("Plan starts")}><input name="validFrom" type="date" /></Field>
-    <Field label={translate("Plan ends")}><input name="validUntil" type="date" /></Field></div>
+    <SemesterPicker {...plan} onPick={(from,until)=>setPlan({from,until})}/>
+    <div className="field-row"><Field label={translate("Plan starts")}><input name="validFrom" type="date" value={plan.from} onChange={e=>setPlan({...plan,from:e.target.value})}/></Field>
+    <Field label={translate("Plan ends")}><input name="validUntil" type="date" value={plan.until} onChange={e=>setPlan({...plan,until:e.target.value})}/></Field></div>
     {error && <ErrorNote error={error} />}
     <Button tone="primary" busy={busy}>{translate("Add and issue claim code")}</Button>
   </form></Sheet>;

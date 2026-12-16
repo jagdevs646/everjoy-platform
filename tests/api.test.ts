@@ -1684,7 +1684,7 @@ describe('student cooldown and permanent removal', () => {
   const remove = (a: Agent, id: number) => a.delete(`/api/admin/students/${id}`).set('x-ej', '1');
   const lookup = (idCardNo: string) => staff.get('/api/ops/students/lookup').query({ code: 'EJS:' + idCardNo });
 
-  it('blocks fresh intake after pickup and records only explicit, current cooldown exceptions', async () => {
+  it('blocks repeat intake from placement even with the former override and does not restart at pickup', async () => {
     const s = await newStudent();
     const wash = (await staff.get('/api/services')).body.rows.find((x: { uses_allowance: number }) => x.uses_allowance);
     const body = { studentId: s.id, items: [{ serviceId: wash.id, weightKg: 1, clothesCount: 3, careNote: 'Air dry' }] };
@@ -1699,8 +1699,10 @@ describe('student cooldown and permanent removal', () => {
       const garmentTag = { code: `EJG1:${first.body.id}.1.3`, garmentTags:true };
       expect((await post(staff,'/api/ops/scan',garmentTag).expect(200)).body.garment_match).toEqual({ line_no:1,piece_no:3 });
       await post(s.agent,'/api/ops/scan',garmentTag).expect(403);
+      await submit().expect(409);
+      expect((await submit({},'cooldown-test-first').expect(200)).body.id).toBe(first.body.id);
       const returned = await post(staff, `/api/ops/orders/${first.body.id}/deliver`, { returnedCount: 3 }).expect(200);
-      const until = new Date(Date.parse(returned.body.delivered_at) + 86400_000).toISOString();
+      const until = new Date(Date.parse(first.body.received_at) + 86400_000).toISOString();
       expect((await lookup(s.idCardNo)).body.student.cooldown).toMatchObject({ until });
       expect((await post(staff, '/api/ops/campus/quote', body).expect(409)).body.details)
         .toMatchObject({ code: 'STUDENT_COOLDOWN', cooldown_until: until });
@@ -1708,16 +1710,12 @@ describe('student cooldown and permanent removal', () => {
       await order(s.id, 1, 3).expect(409);
       await submit({ cooldownOverrideUntil: returned.body.delivered_at }).expect(409);
       const agreed = { cooldownOverrideUntil: until };
-      await post(staff, '/api/ops/campus/quote', { ...body, ...agreed }).expect(200);
-      const override = await submit(agreed).expect(201);
-      expect(override.body.cooldown_override_until).toBe(until);
-      expect(override.body.events).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'COOLDOWN_OVERRIDE', by_name: 'Counter One' })]));
-      expect((await submit(agreed).expect(200)).body.id).toBe(override.body.id);
-      expect((await admin.get('/api/ops/orders').query({ q: override.body.order_no }).expect(200)).body.rows[0].cooldown_override_until).toBe(until);
+      await post(staff, '/api/ops/campus/quote', { ...body, ...agreed }).expect(409);
+      await submit(agreed).expect(409);
       await cooldown(2).expect(200);
       await submit(agreed, 'cooldown-test-new-hours').expect(409);
       const { db } = await import('../apps/api/db.js');
-      await db.run('UPDATE orders SET delivered_at = ? WHERE id = ?', [new Date(Date.now() - 3 * 3600_000).toISOString(), first.body.id]);
+      await db.run('UPDATE orders SET received_at = ? WHERE id = ?', [new Date(Date.now() - 3 * 3600_000).toISOString(), first.body.id]);
       expect((await lookup(s.idCardNo)).body.student.cooldown).toBeNull();
       const resumed = await submit(agreed, 'cooldown-test-expired').expect(201);
       expect(resumed.body.cooldown_override_until).toBeNull();

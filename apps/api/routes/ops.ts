@@ -15,7 +15,7 @@ import { checkStudentEmail } from '../otp.js';
 import { COMPLAINT_CATEGORIES } from './student.js';
 import { checkRequestCode, getRequest, isConfirmed, openRequest, orderForSign, recordSignoff, statementFor, type Origin, type Proof } from '../signoff.js';
 import { announcementsFor, complaintDetail, findOrderByCode, listComplaints, listOrders, listStudents, matchingStudentSelection, orderDetail, studentProfile } from '../queries.js';
-import { awaitingSql, codeKey, dayKey, handle, HttpError, MAX_ID, nowIso, parse, startOfLocalDayIso, zDate, zId, zText } from '../util.js';
+import { addDays, awaitingSql, codeKey, dayKey, handle, HttpError, MAX_ID, nowIso, parse, startOfLocalDayIso, zDate, zId, zText } from '../util.js';
 import { normaliseLogin, zIdCard, zMobile, zRoom } from './public.js';
 
 import { campusInvoices } from '../campus-invoices.js';
@@ -65,7 +65,14 @@ router.get('/ops/summary', handle(async (_req, res) => {
     one(`SELECT COUNT(*) AS c FROM orders WHERE ${awaitingSql()}`),
     laundryOffices(),
   ]);
+  const preferred=offices.length>1 ? await db.get<{id:number}>(`SELECT laundry_office_id AS id FROM orders
+    WHERE workspace_id=? AND received_by=? AND day_key>=? AND laundry_office_id IS NOT NULL
+      AND deleted_at IS NULL AND status!='CANCELLED'
+    GROUP BY laundry_office_id ORDER BY COUNT(DISTINCT day_key) DESC, COUNT(*) DESC, MAX(received_at) DESC LIMIT 1`,
+    [workspaceId(),actor(_req).id,addDays(today,-29)]) : null;
   res.json({
+    office_session:crypto.createHash('sha256').update('office:'+(_req as AuthedRequest).sessionKey).digest('hex').slice(0,20),
+    preferred_office:preferred?.id,
     today: { received, kg, clothes, delivered, collected },
     open: { received: openReceived, washing, ready, late, unconfirmed },
     pending_students: pendingStudents,
@@ -127,6 +134,10 @@ async function counterCard(id: number) {
   const cooldown = until ? { until, timezone: currentWorkspace().timezone } : null;
   return { ...profile, cooldown, plan: planStatus({ kind: String(profile.kind), valid_until: (profile.valid_until as string | null) ?? null, valid_from: (profile.valid_from as string | null) ?? null }), usage, open };
 }
+
+router.get('/ops/students/semester-plans',handle(async(_req,res)=>{
+  res.json({rows:(await getSettings()).semester_plans});
+}));
 
 router.get('/ops/students/:id', handle(async (req, res) => {
   const id = parse(zId, req.params.id);
@@ -299,6 +310,27 @@ router.get('/ops/orders/:id', handle(async (req, res) => res.json(await orderDet
 
 router.post('/ops/scan', handle(async (req, res) => {
   const code = parse(z.string().trim().min(1, 'Scan a slip QR or type the order no.'), req.body.code);
+  // A student may have several open baskets. Never silently choose one.
+  if(req.body.studentLookup===true && currentWorkspace().kind==='CAMPUS' && !/^(EJ2|EJG1|EJ):/i.test(code)){
+    const student=await db.get<{user_id:number}>("SELECT user_id FROM students WHERE id_card_no=? AND kind!='WALKIN'",[normaliseLogin(code.replace(/^EJS:/i,''))]);
+    if(student){
+      const matches=await db.all<{id:number;order_no:string;status:string}>(`SELECT id,order_no,status FROM orders
+        WHERE student_id=? AND workspace_id=? AND deleted_at IS NULL AND status IN ('READY','RECEIVED','WASHING')
+        ORDER BY CASE WHEN status='READY' THEN 0 ELSE 1 END, received_at`,[student.user_id,workspaceId()]);
+      if(!/^EJS:/i.test(code)){
+        try{
+          const hit=await findOrderByCode(code);
+          if(!matches.some(o=>o.id===hit.id)){
+            const {id,order_no,status}=await orderDetail(hit.id);
+            return res.json({matches:[...matches,{id,order_no,status}]});
+          }
+        }catch(e){if(!(e instanceof HttpError) || e.status!==404)throw e;}
+      }
+      if(!matches.length)throw new HttpError(404,'No open orders for this student.');
+      if(matches.length>1)return res.json({matches});
+      return res.json({...await orderDetail(matches[0].id),via:'STUDENT'});
+    }
+  }
   const found = await findOrderByCode(code, req.body.garmentTags === true);
   res.json({ ...(await orderDetail(found.id)), ...found });
 }));

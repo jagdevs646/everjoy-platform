@@ -173,18 +173,6 @@ export function useFormAction() {
 /** "2027-06-30" → "Jun 2027" */
 export const monthYear = (d: string) => new Date(`${d.slice(0, 7)}-01T12:00:00`).toLocaleDateString(uiLocale(), { month: 'short', year: 'numeric' });
 
-/** Semesters run January–June and July–December. The current one and the next two, for quick picking. */
-export function semesterOptions(today = todayKey()) {
-  const y = Number(today.slice(0, 4));
-  const firstHalf = Number(today.slice(5, 7)) <= 6;
-  const list: [number, 1 | 2][] = firstHalf ? [[y, 1], [y, 2], [y + 1, 1]] : [[y, 2], [y + 1, 1], [y + 1, 2]];
-  return list.map(([yr, h]) => ({
-    label: h === 1 ? `Jan–Jun ${yr}` : `Jul–Dec ${yr}`,
-    from: h === 1 ? `${yr}-01-01` : `${yr}-07-01`,
-    until: h === 1 ? `${yr}-06-30` : `${yr}-12-31`,
-  }));
-}
-
 /** "Jan 2027 – Jun 2027", "till Jun 2027", or '' */
 export function planPeriod(from?: string | null, until?: string | null) {
   if (from && until) return `${monthYear(from)} – ${monthYear(until)}`;

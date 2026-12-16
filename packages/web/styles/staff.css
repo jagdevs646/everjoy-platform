@@ -261,12 +261,12 @@ html[data-theme='staff'] h1 { font-stretch: 85%; font-weight: 800; letter-spacin
 .order-balance { display: flex; justify-content: space-between; gap: 12px; padding: 12px; background: var(--warn-soft); border-radius: var(--radius-sm); color: var(--warn); }
 .order-remedies summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 650; }
 
-.intake-office { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
-.intake-office > svg { flex: none; color: var(--accent-text, var(--accent)); }
-.intake-office > div, .intake-office .field { min-width: 0; overflow-wrap: anywhere; }
-.intake-office .field { flex: 1; max-width: 440px; }
-.intake-office :is(small, strong) { display: block; }
-.intake-office :is(small, p) { color: var(--muted); }
+.intake-heading { flex-wrap:wrap; justify-content:space-between; gap:8px }
+.intake-office { display:flex; align-items:center; gap:8px; max-width:100%; min-width:0 }
+.intake-office > svg { flex:none; color:var(--accent-text,var(--accent)) }
+.intake-office select { width:auto; min-width:0; max-width:min(250px,72vw); min-height:36px; padding:6px 12px; border-radius:var(--radius-sm); border:1px solid var(--line); color:inherit; background:var(--surface); font:inherit }
+.intake-office small { max-width:180px; color:var(--muted); text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+@media(max-width:640px){.intake-office small{display:none}}
 
 .sf-tabs:has(a[href="#/bookings"]) {grid-template-columns:repeat(6,minmax(0,1fr))}
 @media(max-width:580px){

@@ -6,7 +6,7 @@ import { InvoiceQuote, InvoiceSummary } from './invoice';
 import { GarmentTags } from './garment-tags';
 import { eventLabel } from './order-events';
 import { CodeEntry, isConfirmed, SignoffRecord, useSignRules } from './signoff';
-import { ago, kg, planPeriod, plural, rupees, semesterOptions, shrinkPhoto, toast, useAction, useFormAction, useLoad, when } from './lib';
+import { ago, kg, planPeriod, plural, rupees, shrinkPhoto, toast, useAction, useFormAction, useLoad, when } from './lib';
 import { Avatar, Button, Empty, ErrorNote, Field, Icon, Loading, PayPill, Photo, Segmented, Sheet, isAwaiting, StatusPill, Stepper, Switch, UpiQr } from './ui';
 
 export type OpsSettings = { max_kg_per_order: number; express_enabled: boolean; express_fee: number; pay_before_pickup: boolean; monthly_kg_limit: number; monthly_order_limit: number; max_active_orders: number;
@@ -487,7 +487,7 @@ function EditStudent({ s, isAdmin, onDone, onCancel }: { s: CounterStudent; isAd
         <Field label={translate("University email")} hint={translate("Sign-in codes go here. Changing it signs the student out on all phones.")}><input type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} inputMode="email" autoCapitalize="none" /></Field>
         <fieldset className="plan-fields">
           <legend>{translate("Hostel plan (semester)")}</legend>
-          <SemesterChips from={f.validFrom} until={f.validUntil} onPick={(from, until) => setF({ ...f, validFrom: from, validUntil: until })} />
+          <SemesterPicker from={f.validFrom} until={f.validUntil} onPick={(from, until) => setF({ ...f, validFrom: from, validUntil: until })} />
           <div className="field-row">
             <Field label={translate("From")}><input type="date" value={f.validFrom} onChange={e => setF({ ...f, validFrom: e.target.value })} /></Field>
             <Field label={translate("Till")}><input type="date" value={f.validUntil} onChange={e => setF({ ...f, validUntil: e.target.value })} /></Field>
@@ -609,15 +609,20 @@ export function ComplaintSheet({ id, close, onChanged, onOpenOrder }: { id: numb
 
 export const copyText = async (t: string) => { try { await navigator.clipboard.writeText(t); toast(translate("Copied")); } catch { /* clipboard blocked */ } };
 
-/** Quick buttons for the January–June and July–December semesters. */
-export function SemesterChips({ from, until, onPick }: { from: string; until: string; onPick: (from: string, until: string) => void }) {
-  return (
-    <div className="semester-chips" role="group" aria-label={translate("Semester")}>
-      {semesterOptions().map(o => (
-        <button type="button" key={o.label} className={o.from === from && o.until === until ? 'on' : ''} onClick={() => onPick(o.from, o.until)}>{o.label}</button>
-      ))}
-    </div>
-  );
+/** Saved campus plans, shared by individual and bulk student forms. */
+export function SemesterPicker({ from, until, onPick }: { from: string; until: string; onPick: (from: string, until: string) => void }) {
+  const plans=useLoad(()=>api<{rows:{from:string;until:string}[]}>('/ops/students/semester-plans'),[]);
+  if(plans.error)return <ErrorNote error={plans.error} retry={plans.reload}/>;
+  if(!plans.data?.rows.length)return null;
+  return <Field label="Saved hostel plan">
+    <select value={plans.data.rows.findIndex(p=>p.from===from&&p.until===until)}
+      onChange={e=>{const p=plans.data?.rows[Number(e.target.value)];if(p)onPick(p.from,p.until)}}>
+      <option value={-1} disabled>Choose a plan or enter dates below</option>
+      {plans.data.rows.map((p,i)=><option key={p.from+p.until} value={i}>
+        {when(p.from+'T12:00:00','date')} – {when(p.until+'T12:00:00','date')}
+      </option>)}
+    </select>
+  </Field>;
 }
 
 /**

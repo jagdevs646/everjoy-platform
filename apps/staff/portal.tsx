@@ -24,7 +24,7 @@ import { Avatar, Brand, Button, Empty, ErrorNote, Field, Icon, IconName, Loading
 type Summary = {
   today: { received: number; kg: number; clothes: number; delivered: number; collected: number };
   open: { received: number; washing: number; ready: number; late: number; unconfirmed?: number };
-  laundry_offices?: LaundryOffice[];
+  office_session:string; preferred_office?:number; laundry_offices?: LaundryOffice[];
   pending_students: number; room_changes: number; services: Service[]; open_complaints: number; dues: number; settings: OpsSettings; announcements: Announcement[];
 };
 
@@ -137,7 +137,7 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
         {canReceive && (page === 'counter' || bookings) && retail && (retailOrder ? <Created o={retailOrder} onNext={()=>setRetailOrder(null)} onOpen={()=>setOrderId(retailOrder.id)}/> :
           !s ? sum.error ? <ErrorNote error={sum.error} retry={sum.reload}/> : <Loading/> :
           <RetailCounter key={page} bookings={bookings} openOrder={setOrderId} settings={s.settings} services={s.services} onCreated={order=>{setRetailOrder(order);refresh();}}/>)}
-        {canReceive && (page === 'counter' || bookings) && !retail && (s ? <Counter key={page} bookings={bookings} settings={s.settings} services={s.services} offices={s.laundry_offices ?? []}
+        {canReceive && (page === 'counter' || bookings) && !retail && (s ? <Counter key={page} session={s.office_session} preferred={s.preferred_office} staffId={user.id} bookings={bookings} settings={s.settings} services={s.services} offices={s.laundry_offices ?? []}
           onCreated={refresh} openOrder={setOrderId} openStudent={setStudentId} pending={s.pending_students} notices={s.announcements} />
           : <div className="sf-page"><h1>{translate("New order")}</h1>{sum.error ? <ErrorNote error={sum.error} retry={sum.reload} /> : <Loading />}</div>)}
         {page === 'pickup' && <Pickup retail={retail} settings={s?.settings} onDone={refresh} openOrder={setOrderId} isAdmin={isAdmin} />}
@@ -223,33 +223,38 @@ type Quote = InvoiceQuote & { expected_at:string; cooldown_override_until?: stri
 /** The server's answer when an order is over a free limit: remove kg, or (if allowed) charge for them. */
 type OverLimit = { lineIndex:number; code: 'OVER_LIMIT'; extra_kg: number; keep_kg: number; can_charge: boolean; extra_charge?: number; rate?: number };
 
-function Counter({ bookings, settings, services, offices, onCreated, openOrder, openStudent, pending, notices }: { bookings:boolean; settings?: OpsSettings; services: Service[]; offices: LaundryOffice[]; onCreated: () => void; openOrder: (id: number) => void; openStudent: (id: number) => void; pending: number; notices: Announcement[] }) {
+function Counter({ session,preferred,staffId, bookings, settings, services, offices, onCreated, openOrder, openStudent, pending, notices }: { session:string;preferred?:number;staffId:number;bookings:boolean; settings?: OpsSettings; services: Service[]; offices: LaundryOffice[]; onCreated: () => void; openOrder: (id: number) => void; openStudent: (id: number) => void; pending: number; notices: Announcement[] }) {
   const [booking,setBooking]=useState<Booking>();
   const [student, setStudent] = useState<CounterStudent | null>(null);
   const [created, setCreated] = useState<Order | null>(null);
-  const officeKey = 'ej-laundry-office-' + selectedWorkspace();
-  const [officeChoice, setOfficeChoice] = useState(() => {
-    try { return sessionStorage.getItem(officeKey) ?? ''; } catch { return ''; }
+  const officeKey = 'ej-office-'+staffId+'-'+selectedWorkspace();
+  const [officeChoice,setOfficeChoice]=useState<number|undefined>(()=>{
+    try{
+      const saved=JSON.parse(localStorage.getItem(officeKey)||'null');
+      if(saved?.session===session && offices.some(o=>o.id===saved.id))return saved.id as number;
+      return preferred??Number(saved?.id);
+    }catch{return preferred;}
   });
-  const office = offices.length === 1 ? offices[0] : offices.find(row => String(row.id) === officeChoice);
-  function chooseOffice(value: string) {
-    setOfficeChoice(value);
-    setStudent(null);
-    try { sessionStorage.setItem(officeKey, value); } catch { /* storage unavailable */ }
-  }
+  const office=offices.length===1?offices[0]:offices.find(o=>o.id===officeChoice);
+  useEffect(()=>{
+    if(!office)return;
+    try{localStorage.setItem(officeKey,JSON.stringify({session,id:office.id}));}catch{/* Private browsing */}
+  },[officeKey,session,office?.id]);
   if (created) return <Created o={created} onNext={() => { setCreated(null); setStudent(null); setBooking(undefined); }} onOpen={() => openOrder(created.id)} />;
   return (
     <div className="sf-page counter">
-      <header className="intake-heading"><h1>{bookings?"Bookings":translate("New order")}</h1></header>
-      {!!offices.length && <div className="intake-office">
-        <Icon name="building" size={22} />
-        {offices.length > 1 && !student ? <Field label={translate("Drop-off office")} hint={office?.location}>
-          <select value={String(office?.id ?? '')} onChange={event => chooseOffice(event.target.value)}>
-            <option value="">{translate("Choose a laundry office")}</option>
-            {offices.map(row => <option value={row.id} key={row.id}>{row.name}</option>)}
-          </select>
-        </Field> : <div><small>{translate("Drop-off office")}</small><strong>{office?.name}</strong><p>{office?.location}</p></div>}
-      </div>}
+      <header className="intake-heading">
+        <h1>{bookings?"Bookings":translate("New order")}</h1>
+        {!!offices.length && <div className="intake-office" title={office?.location}>
+          <Icon name="building" size={18}/>
+          {offices.length>1 && !student ?
+            <select aria-label={translate("Drop-off office")} value={office?.id??''} onChange={e=>setOfficeChoice(Number(e.target.value))}>
+              <option disabled value="">{translate("Choose a laundry office")}</option>
+              {offices.map(row=><option value={row.id} key={row.id}>{row.name}</option>)}
+            </select>:<strong>{office?.name}</strong>}
+          {office && <small>{office.location}</small>}
+        </div>}
+      </header>
       {bookings && !student && <DeliveryQueue openOrder={openOrder} receive={async b=>{
         if(offices.length && !office) throw new Error(translate('Choose a laundry office'));
         const picked=await api<CounterStudent>('/ops/students/'+b.user_id+'?dropoff=1'+(office?'&laundryOfficeId='+office.id:''));
@@ -337,7 +342,6 @@ function OrderForm({ booking, student, officeId, settings, services, onChangeStu
   const [tag, setTag] = useState('');
   const [acceptExtra, setAcceptExtra] = useState(false);
   const [cooldown, setCooldown] = useState(student.cooldown);
-  const [overrideUntil, setOverrideUntil] = useState<string>();
   const [quote, setQuote] = useState<Quote | null>(null);
   const [quoteError, setQuoteError] = useState('');
   const [over, setOver] = useState<OverLimit | null>(null);
@@ -353,14 +357,13 @@ function OrderForm({ booking, student, officeId, settings, services, onChangeStu
   });
   const cardNeeded=!!settings?.card_required;
   const cardMissing = cardNeeded && items.some(line => !line.tagNo?.trim() && !tag);
-  const cooldownBlocked = !!cooldown && overrideUntil !== cooldown.until;
-  const body = () => ({ bookingId:booking?.id, studentId:student.id,laundryOfficeId:officeId,items,express,acceptExtra,tagNo:tag,cooldownOverrideUntil:overrideUntil });
+  const cooldownBlocked = !!cooldown;
+  const body = () => ({ bookingId:booking?.id, studentId:student.id,laundryOfficeId:officeId,items,express,acceptExtra,tagNo:tag });
   const quoteKey=JSON.stringify(body());
   const [pricedKey,setPricedKey]=useState('');
   const [refreshQuote,setRefreshQuote]=useState(0);
   const showCooldown = (e: ApiError) => {
     setCooldown({ until: e.details!.cooldown_until, timezone: e.details!.timezone });
-    setOverrideUntil(undefined);
   };
   useEffect(()=>{
     let current=true;
@@ -388,7 +391,6 @@ function OrderForm({ booking, student, officeId, settings, services, onChangeStu
       if (Date.parse(cooldown.until) > Date.now()) return;
       window.clearInterval(timer);
       setCooldown(null);
-      setOverrideUntil(undefined);
       setRefreshQuote(n => n + 1);
     }, 1000);
     return () => window.clearInterval(timer);
@@ -441,11 +443,6 @@ function OrderForm({ booking, student, officeId, settings, services, onChangeStu
         <p role="status"><b>{translate("Student cooldown")}</b>{" "}{translate("· Next drop-off from")}{" "}{new Date(cooldown.until).toLocaleString(uiLocale(), {
           timeZone: cooldown.timezone, dateStyle: 'medium', timeStyle: 'short',
         })}{" "}{translate("(campus time).")}</p>
-        <label className="select-all cooldown-override">
-          <input type="checkbox" checked={!cooldownBlocked} onChange={e => {
-            setOverrideUntil(e.target.checked ? cooldown.until : undefined);
-            setError('');
-          }} />{translate("Accept this order during cooldown")}</label>
       </div>}
 
       {blocked ? (
@@ -549,15 +546,20 @@ function Pickup({ retail, settings, onDone, openOrder, isAdmin }: { retail:boole
   const [found, setFound] = useState<(Order & Partial<InvoiceQuote>) | null>(null);
   const [handed, setHanded] = useState<Order | null>(null);
   const { busy, error, setError, submit } = useFormAction();
-  const [q, setQ] = useState('');
-  const ready = useLoad(() => api<{ rows: Order[]; total: number }>(`/ops/orders?status=READY&limit=100${q ? `&q=${encodeURIComponent(q)}` : ''}`), [q, handed?.id], { every: 30_000 });
-  const lookup = async (value: string) => {
-    if (!value.trim()) return;
+  type Match=Pick<Order,'id'|'order_no'|'status'>;
+  const [matches,setMatches]=useState<Match[]>([]);
+  const lookup = async (value:string,selected=false) => {
+    if(!value.trim() || busy)return;
     setScan(false);
-    const r = await submit(() => api<Order & Partial<InvoiceQuote>>('/ops/scan', { body: { code: value, garmentTags: true } }));
-    if (r) { setFound(r); setCode(''); }
+    setMatches([]);
+    const r=await submit(()=>api<(Order & Partial<InvoiceQuote>)|{matches:Match[]}>('/ops/scan',
+      {body:{code:value,garmentTags:true,studentLookup:!retail&&!selected}}));
+    if(!r)return;
+    if('matches' in r){setMatches(r.matches);return;}
+    setFound(r);setCode('');
   };
-  const reset = () => { setFound(null); setHanded(null); setError(''); setScan(true); };
+  const reset=()=>{setFound(null);setHanded(null);setError('');setMatches([]);setCode('');setScan(true);};
+  const prompt=retail?'Card or order number':'Card no., order no. or student ID';
 
   if (handed) return (
     <div className="sf-page created" role="status">
@@ -573,20 +575,19 @@ function Pickup({ retail, settings, onDone, openOrder, isAdmin }: { retail:boole
       <h1>{translate("Pickup")}</h1>
       {!found ? (
         <>
-          {scan ? <Scanner hint={translate("Scan a slip or garment tag")} onResult={lookup} /> : <Button size="lg" block icon="camera" onClick={() => setScan(true)}>{translate("Scan a slip or garment tag")}</Button>}
+          {scan ? <Scanner hint={translate("Scan a slip or garment tag")} onResult={lookup} /> : <Button size="lg" block icon="camera" onClick={reset}>{translate("Scan a slip or garment tag")}</Button>}
           <form className="find-row" onSubmit={e => { e.preventDefault(); void lookup(code); }}>
-            <label className="sr-only" htmlFor="orderno">{translate("Order number")}</label>
-            <input id="orderno" className="find-input upper" value={code} onChange={e => setCode(e.target.value)} placeholder={translate("or type card no. (A1002) or order no.")} autoCapitalize="characters" autoComplete="off" spellCheck={false} />
+            <label className="sr-only" htmlFor="orderno">{prompt}</label>
+            <input id="orderno" className="find-input upper" value={code} onChange={e=>{setMatches([]);setCode(e.target.value);setError('')}} placeholder={prompt} autoCapitalize="characters" autoComplete="off" spellCheck={false} />
             <Button tone="primary" size="lg" busy={busy} icon="search" aria-label={translate("Find order")} />
           </form>
           {error && <ErrorNote error={error} />}
-          <h2 className="sub">{translate("Ready for pickup")}{" "}{ready.data ? `(${ready.data.total})` : ''}</h2>
-          <input className="filter-input" value={q} onChange={e => setQ(e.target.value)} placeholder={retail?translate("Filter by name, mobile or order no."):translate("Filter by name, room or ID")} aria-label={translate("Filter ready orders")} />
-          {!ready.data ? <Loading /> : !ready.data.rows.length ? <Empty icon="check" title={translate("Nothing waiting")}>{translate("Orders marked ready show up here.")}</Empty> : (
-            <ul className="order-rows">
-              {ready.data.rows.map(o => <OrderRow key={o.id} o={o} onOpen={() => { setFound(null); void lookup(o.order_no); }} />)}
-            </ul>
-          )}
+          {!!matches.length && <section className="stack">
+            <h2 className="sub">Choose the order</h2>
+            {matches.map(o=><Button key={o.id} disabled={busy} onClick={()=>lookup(o.order_no,true)}>
+              {o.order_no} · {o.status==='READY'?'Ready for pickup':o.status.toLowerCase()}
+            </Button>)}
+          </section>}
         </>
       ) : (
         <div className="stack">
@@ -606,7 +607,7 @@ function Pickup({ retail, settings, onDone, openOrder, isAdmin }: { retail:boole
                 <StudentLine o={found} photoSize={96} />
                 <p>{found.customer_type==='NON_STUDENT' ? translate("Match the order number, customer name and mobile before handover.") : found.via === 'QR' ? translate("Slip QR verified. Check the face matches the photo and the ID card.")
                   : found.via === 'CARD' ? translate("Found by card {value1}: check the person matches the photo and their ID card before handing over.", { value1: found.matched_card || found.tag_no })
-                  : translate("Typed order no.: check the student’s physical ID card before handing over.")}</p>
+                  : translate("Check the student’s physical ID card before handing over.")}</p>
               </div>
               <HandOver o={found} payFirst={settings?.pay_before_pickup ?? true} isAdmin={isAdmin} onDone={o => { setHanded(o); onDone(); }} />
             </>

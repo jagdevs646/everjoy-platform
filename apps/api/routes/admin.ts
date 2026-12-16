@@ -821,6 +821,23 @@ router.get('/admin/manager-metrics', handle(async (req,res) => {
   res.json(await managerMetrics(range.from,range.to));
 }));
 
+router.get('/admin/stats/offices',handle(async(_req,res)=>{
+  if(currentWorkspace().kind!=='CAMPUS')throw new HttpError(400,'Choose a campus.');
+  const offices=await laundryOffices();
+  const counts=await db.all<{id:number|null;received:number;washing:number;ready:number;late:number}>(`
+    SELECT laundry_office_id AS id,
+      SUM(CASE WHEN status='RECEIVED' THEN 1 ELSE 0 END) AS received,
+      SUM(CASE WHEN status='WASHING' THEN 1 ELSE 0 END) AS washing,
+      SUM(CASE WHEN status='READY' THEN 1 ELSE 0 END) AS ready,
+      SUM(CASE WHEN status IN ('RECEIVED','WASHING') AND expected_at<? THEN 1 ELSE 0 END) AS late
+    FROM orders WHERE workspace_id=? AND deleted_at IS NULL AND status IN ('RECEIVED','WASHING','READY')
+    GROUP BY laundry_office_id`,[nowIso(),workspaceId()]);
+  const byId=new Map(counts.map(c=>[c.id,c]));
+  const rows=offices.map(o=>({...o,...(byId.get(o.id)??{received:0,washing:0,ready:0,late:0})}));
+  const other=byId.get(null);
+  res.json({rows:other?[...rows,{...other,name:'Unassigned',location:'No office recorded'}]:rows});
+}));
+
 router.get('/admin/stats', handle(async (req, res) => {
   const q = parse(z.object({ from: zDate, to: zDate, by: z.enum(['day', 'week', 'month']).default('day') })
     .refine(x => x.from <= x.to, 'Start date must be before end date'), req.query);

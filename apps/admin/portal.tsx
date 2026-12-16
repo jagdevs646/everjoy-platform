@@ -20,7 +20,7 @@ import { Exceptions, SavedViews } from '../../packages/web/office-workflows';
 import { CustomersList } from '../../packages/web/retail-counter';
 import { ChangePassword } from '../../packages/web/change-password';
 import { ago, kg, planPeriod, plural, rupees, shiftDay, toast, todayKey, useAction, useFormAction, useLoad, useRoute, useScrollTop, when } from '../../packages/web/lib';
-import { ComplaintSheet, OrderSheet, SemesterChips, StudentSheet } from '../../packages/web/ops';
+import { ComplaintSheet, OrderSheet, SemesterPicker, StudentSheet } from '../../packages/web/ops';
 import { GridFrame, useGrid } from '../../packages/web/grid';
 import { Avatar, Brand, Button, Empty, ErrorNote, Field, Icon, IconButton, IconName, invalidatePaymentInfo, Loading, PayPill, Segmented, Sheet, isAwaiting, StatusPill, Switch } from '../../packages/web/ui';
 
@@ -216,7 +216,7 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
           {current.key === 'staff' && <Staff me={user} readOnly={aggregate} places={places} />}
           {current.key === 'services' && <Master subpath={subpath} base={officeLink(place,current.key)} payments={false}/>}
           {current.key === 'payments' && <Master subpath={subpath} base={officeLink(place,current.key)} payments/>}
-          {current.key === 'settings' && <Settings retail={retail} dirtyRef={dirtySettings} />}
+          {current.key === 'settings' && <Settings today={officeDate(place)} retail={retail} dirtyRef={dirtySettings} />}
           {current.key === 'campuses' && <Campuses onChanged={refresh}/>}
           {current.key === 'data' && <DataExports place={place} />}
           {current.key === 'shift-close' && <ShiftCloses place={place} />}
@@ -1232,6 +1232,7 @@ type Settings = Hours & {
   billing:BillingProfile;
   retail_support:boolean; home_delivery:boolean; delivery_selected_only:boolean;
   gst_rate:number;
+  semester_plans:{from:string;until:string}[];
   student_cooldown: { duration: number; unit: 'HOURS' | 'DAYS' };
   max_kg_per_order: number; max_active_orders: number; monthly_order_limit: number; monthly_kg_limit: number; allow_paid_extra: boolean;
   extra_rate_per_kg: number; express_enabled: boolean; express_fee: number; regular_turnaround_hours: number; express_turnaround_hours: number;
@@ -1255,7 +1256,7 @@ type SettingTab = typeof SETTING_TABS[number]['key'];
 /** "19:00" → "7:00 PM" */
 const time12 = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 
-function Settings({ retail, dirtyRef }: { retail:boolean; dirtyRef: React.RefObject<boolean> }) {
+function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; dirtyRef: React.RefObject<boolean> }) {
   const s = useLoad(() => api<Settings>('/admin/settings'), []);
   const [draft, setDraft] = useState<Settings | null>(null);
   const availableTabs = SETTING_TABS.filter(t => t.key==='billing' ? retail : !retail || (t.key !== 'students' && t.key !== 'laundry'));
@@ -1410,8 +1411,8 @@ function Settings({ retail, dirtyRef }: { retail:boolean; dirtyRef: React.RefObj
         {tab === 'students' && (
           <div className="settings-cards">
             <section className="ad-card settings-group">
-              <h2>{translate("Drop-off cooldown after pickup")}</h2>
-              <p className="muted small">{translate("Starts when a student collects laundry. Staff can accept an exception for one order, and the register records it.")}</p>
+              <h2>{translate("Cooldown between orders")}</h2>
+              <p className="muted small">{translate("Starts when an order is placed. Staff cannot take another order from that student until the cooldown ends. Cancelled orders do not count.")}</p>
               <div className="field-grid">
                 <Field label={translate("Cooldown duration")} hint={translate("Enter 0 to turn cooldown off.")}>
                   <input type="number" min="0" step="1" value={draft.student_cooldown.duration}
@@ -1424,15 +1425,7 @@ function Settings({ retail, dirtyRef }: { retail:boolean; dirtyRef: React.RefObj
                 </Field>
               </div>
             </section>
-            <section className="ad-card settings-group">
-              <h2>{translate("Hostel plan (current semester)")}</h2>
-              <p className="muted small">{translate("Given to students approved from now on. Outside their dates they pay normal prices.")}</p>
-              <SemesterChips from={draft.semester_start} until={draft.semester_end} onPick={(from, until) => setDraft({ ...draft, semester_start: from, semester_end: until })} />
-              <div className="field-grid">
-                <Field label={translate("Semester starts")}><input type="date" value={draft.semester_start} onChange={text('semester_start')} /></Field>
-                <Field label={translate("Semester ends")}><input type="date" value={draft.semester_end} onChange={text('semester_end')} /></Field>
-              </div>
-            </section>
+            <SemesterPlans settings={draft} today={today} change={setDraft}/>
             <section className="ad-card settings-group">
               <h2>{translate("Student sign-in")}</h2>
               <MailStatus />
@@ -1470,36 +1463,84 @@ function Settings({ retail, dirtyRef }: { retail:boolean; dirtyRef: React.RefObj
   );
 }
 
+function SemesterPlans({settings,today,change}:{settings:Settings;today:string;change:(next:Settings)=>void}){
+  const plans=settings.semester_plans??[];
+  const expired=!!settings.semester_end && settings.semester_end<today;
+  const start=expired?'':settings.semester_start, end=expired?'':settings.semester_end;
+  const pick=(from:string,until:string)=>change({...settings,semester_start:from,semester_end:until});
+  const selected=(p:typeof plans[number])=>p.from===start&&p.until===end;
+  const [deleting,setDeleting]=useState('');
+  const remove=(p:typeof plans[number])=>{
+    const rest=plans.filter(row=>row!==p);
+    change({...settings,semester_plans:rest,...(selected(p)?{semester_start:'',semester_end:''}:{})});
+    setDeleting('');
+  };
+  return <section className="ad-card settings-group">
+    <h2>Hostel plans</h2>
+    <div className="field-grid">
+      <Field label="Semester starts"><input type="date" value={start} required={!!end} max={end||undefined} onChange={e=>pick(e.target.value,end)}/></Field>
+      <Field label="Semester ends"><input type="date" value={end} min={start>today?start:today} required={!!start} onChange={e=>pick(start,e.target.value)}/></Field>
+    </div>
+    <p className="muted small">Save rules to add these dates and use them for new approvals. Existing student dates stay unchanged.</p>
+    <div className="semester-list" aria-label="Saved hostel plans">
+      {!plans.length && <p className="small muted">{expired?'Plan expired. New approvals pay normal rates until a new plan is set.':'No saved plans. Without dates, hostel benefits have no end date.'}</p>}
+      {plans.map(p=>{
+        const key=p.from+p.until, label=when(p.from+'T12:00:00','date')+' – '+when(p.until+'T12:00:00','date');
+        return <div key={key} className="semester-item">
+          <b>{label}</b>
+          {deleting===key?<><p>Delete this plan?{selected(p)?' Without replacement dates, new approvals will have no end date.':''}</p>
+            <Button size="sm" type="button" onClick={()=>setDeleting('')}>Cancel</Button>
+            <Button size="sm" tone="danger" type="button" onClick={()=>remove(p)}>Confirm delete</Button></>:<>
+            {selected(p)?<span className="small">Selected for new approvals</span>:
+              <Button size="sm" type="button" onClick={()=>pick(p.from,p.until)}>Use plan</Button>}
+            <Button size="sm" type="button" tone="danger" aria-label={'Delete plan '+label} onClick={()=>setDeleting(key)}>Delete</Button>
+          </>}
+        </div>;
+      })}
+    </div>
+  </section>;
+}
+
 function Hostels() {
-  const list = useLoad(() => api<{ rows: Hostel[] }>('/admin/hostels'), []);
-  const [name, setName] = useState('');
-  const { busy, run } = useAction();
-  const add = async (e: FormEvent) => {
+  const list=useLoad(()=>api<{rows:Hostel[]}>('/admin/hostels'),[]);
+  const [name,setName]=useState('');
+  const [search,setSearch]=useState('');
+  const [edit,setEdit]=useState<Hostel|null>(null);
+  const {busy,error,submit}=useFormAction();
+  const rows=(list.data?.rows??[]).filter(h=>h.name.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a,b)=>Number(b.active)-Number(a.active)||a.name.localeCompare(b.name,undefined,{numeric:true}));
+  const save=async(e:FormEvent)=>{
     e.preventDefault();
-    if (await run(() => api('/admin/hostels', { body: { name } }), translate("{value1} added", { value1: name })) !== undefined) { setName(''); void list.reload(); }
+    const r=await submit(()=>edit?api('/admin/hostels/'+edit.id,{method:'PATCH',body:{name:name.trim()}}):
+      api('/admin/hostels',{body:{name:name.trim()}}),edit?'Hostel renamed':'Hostel added');
+    if(r){setName('');setEdit(null);setSearch('');await list.reload();}
   };
-  const toggle = async (h: Hostel) => { if (await run(() => api(`/admin/hostels/${h.id}`, { method: 'PATCH', body: { active: !h.active } })) !== undefined) void list.reload(); };
-  const rename = async (h: Hostel) => {
-    const n = window.prompt('New name for this hostel', h.name)?.trim();
-    if (n && n !== h.name && await run(() => api(`/admin/hostels/${h.id}`, { method: 'PATCH', body: { name: n } }), translate("Hostel renamed")) !== undefined) void list.reload();
+  const toggle=async(h:Hostel)=>{
+    if(await submit(()=>api('/admin/hostels/'+h.id,{method:'PATCH',body:{active:!h.active}})))await list.reload();
   };
-  return (
-    <section className="ad-card settings-group hostels">
-      <h2>{translate("Hostels")}</h2>
-      <p className="muted small">{translate("Students choose from this list when they register. Hide a hostel instead of deleting it; old orders keep its name.")}</p>
-      {list.data?.rows.map(h => (
-        <div key={h.id} className={`hostel-row${h.active ? '' : ' off'}`}>
-          <span><b>{h.name}</b><small>{plural(h.students ?? 0, 'student')}</small></span>
-          <Button size="sm" tone="plain" icon="edit" onClick={() => rename(h)} aria-label={translate("Rename {value1}", { value1: h.name })} />
-          <Button size="sm" onClick={() => toggle(h)}>{h.active ? translate("Hide") : translate("Show")}</Button>
-        </div>
-      ))}
-      <form className="find-row" onSubmit={add}>
-        <input value={name} onChange={e => setName(e.target.value)} placeholder={translate("New hostel name, e.g. Boys Hostel 3")} aria-label={translate("New hostel name")} />
-        <Button tone="primary" busy={busy} icon="plus" disabled={!name.trim()}>{translate("Add")}</Button>
-      </form>
-    </section>
-  );
+  return <section className="ad-card settings-group hostels">
+    <div className="row-between"><h2>Hostels · {rows.length}</h2>
+      <input className="filter-input" type="search" aria-label="Search hostels" placeholder="Search hostels" value={search} onChange={e=>setSearch(e.target.value)}/>
+    </div>
+    <p className="muted small">Hidden hostels are unavailable at registration. Existing students and orders are kept.</p>
+    <form className="find-row" onSubmit={save}>
+      <input key={edit?.id} autoFocus={!!edit} maxLength={40} value={name} onChange={e=>setName(e.target.value)}
+        placeholder="New hostel name" aria-label={edit?'Rename hostel':'New hostel name'}/>
+      {edit&&<Button type="button" size="sm" onClick={()=>{setEdit(null);setName('')}}>Cancel</Button>}
+      <Button size="sm" tone="primary" busy={busy} disabled={!name.trim()}>{edit?'Save':'Add'}</Button>
+    </form>
+    {error&&<ErrorNote error={error}/>}
+    {list.error?<ErrorNote error={list.error} retry={list.reload}/>:!list.data?<Loading/>:
+      <div className="campus-table hostel-panel" tabIndex={0} aria-label="Hostel directory">
+        <table><thead><tr><th>Hostel</th><th>Active students</th><th>Actions</th></tr></thead>
+        <tbody>{rows.map(h=><tr key={h.id}>
+          <td><b>{h.name}</b>{!h.active&&<small>Hidden</small>}</td><td>{h.students??0}</td>
+          <td><Button size="sm" tone="plain" icon="edit" disabled={busy} aria-label={'Rename '+h.name} onClick={()=>{setEdit(h);setName(h.name)}}/>
+            <Button size="sm" disabled={busy} onClick={()=>toggle(h)}>{h.active?'Hide':'Show'}</Button></td>
+        </tr>)}</tbody></table>
+        {!rows.length&&<p className="muted">No matching hostels</p>}
+      </div>}
+  </section>;
 }
 
 /* --------------------------------------------------------------- activity */
@@ -2083,7 +2124,7 @@ function PlanDates({ close, onDone, hostels, ids }: { close: () => void; onDone:
         {ids ? <p>{translate("Apply to {value1} selected students", { value1: ids.length })}</p>
           : <Segmented label={translate("Who")} value={f.scope} onChange={scope => setF({ ...f, scope })} options={[{ value: 'ALL', label: 'All approved students' }, { value: 'HOSTEL', label: 'One hostel' }]} />}
         {f.scope === 'HOSTEL' && <Field label={translate("Hostel")}><select value={f.hostelId} onChange={e => setF({ ...f, hostelId: e.target.value })}><option value="">{translate("Choose")}</option>{hostels.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}</select></Field>}
-        <SemesterChips from={f.validFrom} until={f.validUntil} onPick={(validFrom, validUntil) => setF({ ...f, validFrom, validUntil })} />
+        <SemesterPicker from={f.validFrom} until={f.validUntil} onPick={(validFrom, validUntil) => setF({ ...f, validFrom, validUntil })} />
         <div className="field-row">
           <Field label={translate("From")}><input type="date" value={f.validFrom} onChange={e => setF({ ...f, validFrom: e.target.value })} /></Field>
           <Field label={translate("Till")}><input type="date" value={f.validUntil} onChange={e => setF({ ...f, validUntil: e.target.value })} /></Field>
@@ -2504,6 +2545,22 @@ type StatsData = {
 const fmtH = (h: number | null) => (h === null ? '–' : h < 48 ? `${h} h` : `${Math.round((h / 24) * 10) / 10} days`);
 
 /** How fast the laundry works (per service and per person) and how often students complain. */
+function OfficeQueues(){
+  type Row={id:number|null;name:string;location:string;received:number;washing:number;ready:number;late:number};
+  const d=useLoad(()=>api<{rows:Row[]}>('/admin/stats/offices'),[],{every:30000});
+  return <section className="ad-card stack">
+    <div className="row-between"><h2>Laundry offices · now</h2><Button size="sm" onClick={d.reload}>Refresh</Button></div>
+    <p className="muted small">All open orders, regardless of the date filter. Late orders are also counted in Received or Washing. Updates every 30 seconds.</p>
+    {d.error?<ErrorNote error={d.error} retry={d.reload}/>:!d.data?<Loading/>:!d.data.rows.length?<p>No laundry offices yet.</p>:
+    <div className="campus-table"><table><thead><tr>
+      <th>Office</th><th>Location</th><th>Received</th><th>Washing</th><th>Ready for pickup</th><th>Late</th>
+    </tr></thead><tbody>{d.data.rows.map(o=><tr key={o.id??'other'}>
+      <td><b>{o.name}</b></td><td>{o.location}</td><td>{o.received}</td><td>{o.washing}</td><td>{o.ready}</td>
+      <td className={Number(o.late)?'bad':''}>{o.late}</td>
+    </tr>)}</tbody></table></div>}
+  </section>;
+}
+
 function Stats({ place }: { place: Place }) {
   const today = officeDate(place);
   const presets = [
@@ -2536,6 +2593,7 @@ function Stats({ place }: { place: Place }) {
             <Kpi label={translate("Complaints")} value={String(t.complaints.total)} note={t.complaints.per_100_orders === null ? 'no orders' : `${t.complaints.per_100_orders} per 100 orders`} warn={(t.complaints.per_100_orders ?? 0) > 5} />
           </div>
 
+          {place.id>0 && place.kind==='CAMPUS' && view==='operations' && <OfficeQueues key={place.id}/>}
           <ManagerStats key={p.key} from={p.from} to={p.to} view={view}/>
           <section className="ad-card" hidden={view !== 'operations'}>
             <h2>{translate("Turnaround by service")}</h2>

@@ -21,7 +21,7 @@ export type Order = {
   laundry_office_id?: number | null; laundry_office_name?: string | null; laundry_office_location?: string | null;
   received_by_name?: string; delivered_by_name?: string | null; late?: number; qr_key?: string | null;
   events?: { type: string; note: string | null; at: string; by_name: string | null; by_role: Role | null }[];
-  via?: 'QR' | 'NUMBER' | 'CARD' | 'GARMENT';
+  via?: 'QR' | 'NUMBER' | 'CARD' | 'GARMENT' | 'STUDENT';
   garment_match?: { line_no: number; piece_no: number };
   service_id?: number | null; service_name?: string | null; unit?: 'KG' | 'PIECE' | null; rate?: number | null; charge_note?: string | null; customer_kind?: 'HOSTELER' | 'WALKIN' | 'CUSTOMER';
   customer_type?: 'STUDENT' | 'NON_STUDENT'; intake_mode?: 'CASH' | 'UPI' | null;

@@ -726,3 +726,21 @@ html[data-mode=dark] .master-targets { --target:#54daca;--target-tint:#203f41 }
 html .master-targets.hostel-picker, html[data-mode=dark] .master-targets.hostel-picker {--target:var(--accent-text);--target-tint:var(--accent-soft)}
 .hostel-picker .master-chips {max-height:125px;overflow:auto}
 .hostel-picker .master-chips button {overflow-wrap:anywhere;max-width:100%}
+
+.campus-table,.semester-list {overflow:auto;max-height: min(42vh,380px);min-width:0;border:1px solid var(--line);border-radius:var(--radius-sm)}
+.campus-table table {width:100%;border-collapse:separate;border-spacing:0;font-size:.9rem;font-variant-numeric:tabular-nums}
+.campus-table :is(td,th){text-align:right;white-space:nowrap;padding:7px 12px;border-bottom:1px solid var(--line)}
+.campus-table tr:last-child td {border-bottom:0}
+.campus-table th {position:sticky;top:0;background:var(--surface);color:var(--muted);z-index:1}
+.campus-table tr>:first-child,.campus-table:not(.hostel-panel) tr>:nth-child(2){text-align:left;white-space:normal;min-width:9rem;overflow-wrap:anywhere}
+.hostels .filter-input {width:min(100%,300px);min-height:38px}
+.hostels .find-row {display:flex;gap:8px}
+.hostels .find-row input {min-width:0;flex:1}
+.hostel-panel td {padding-block:3px}
+.hostel-panel small {display:block;color:var(--muted)}
+.semester-list {max-height:220px;padding-inline:12px}
+.semester-item {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding-block:10px;font-size:.9rem}
+.semester-item+.semester-item {border-top:1px solid var(--line)}
+.semester-item b {flex-basis:100%}
+.semester-item :last-child {margin-left:auto}
+@media(max-width:520px){.hostel-panel :is(th,td){padding-inline:4px}.hostel-panel tr>:first-child{min-width:4rem}.hostel-panel th{white-space:normal}}
