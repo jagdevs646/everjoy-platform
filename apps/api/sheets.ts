@@ -94,7 +94,8 @@ async function readXlsxGrid(buf: Buffer, maxRows: number): Promise<Grid> {
   if (unpacked > MAX_UNPACKED) throw new HttpError(400, `This file is too big to import. Up to ${maxRows} rows per upload; split it into smaller files.`);
   const wb = new ExcelJS.Workbook();
   try {
-    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    // Import literal cells only; expanding merge ranges can allocate cells before row limits apply.
+    await wb.xlsx.load(buf as unknown as ArrayBuffer, { ignoreNodes: ['mergeCells'] });
   } catch {
     throw new HttpError(400, 'That file could not be read. Use the template from this page.');
   }
