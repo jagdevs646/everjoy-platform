@@ -26,14 +26,14 @@ const BUILT_IN_SERVER = normaliseServer(String(import.meta.env.VITE_API_BASE ?? 
 export const canChangeServer = BUILT_IN_SERVER.startsWith('http://');
 
 let server = BUILT_IN_SERVER;
-let token: string | null = null;
 /** Bumped whenever a new session starts or ends; a 401 from an older session must not sign out a newer one. */
 let generation = 0;
 
-const TOKEN_KEY = 'ej-token';
-/** App only: proof this phone already confirmed an email code (the website keeps it in an httpOnly cookie). */
-const DEVICE_KEY = 'ej-device';
-let deviceToken: string | null = null;
+// Unscoped keys from older builds cannot be attributed to a server and are never restored.
+const CREDENTIALS_KEY = 'ej-server-credentials';
+type Credentials = { server: string; token: string | null; deviceToken: string | null };
+let credentials: Credentials | null = null;
+let pendingStorage = Promise.resolve();
 
 /** Load the saved server address and token before the first render. No-op on the website. */
 export async function initPlatform() {
@@ -41,15 +41,23 @@ export async function initPlatform() {
   const saved = (await Preferences.get({ key: 'ej-server' })).value;
   if (saved && canChangeServer) server = saved;
   else if (saved) await Preferences.remove({ key: 'ej-server' });   // a production build drops any old override
-  // get() pairs with set() (which stores JSON); the low-level getItem() would return the JSON-quoted text.
-  try { const v = await SecureStorage.get(TOKEN_KEY, false, false); token = typeof v === 'string' && v ? v : null; } catch { token = null; }
-  try { const d = await SecureStorage.get(DEVICE_KEY, false, false); deviceToken = typeof d === 'string' && d ? d : null; } catch { deviceToken = null; }
-  // Early test builds kept the token in plain Preferences: move it into secure storage once.
-  const legacy = (await Preferences.get({ key: TOKEN_KEY })).value;
-  if (legacy) {
-    await Preferences.remove({ key: TOKEN_KEY });
-    if (!token) { token = legacy; await storeToken(legacy).catch(() => {}); }
-  }
+  credentials = null;
+  try {
+    const saved = await SecureStorage.get(CREDENTIALS_KEY, false, false) as Partial<Credentials> | null;
+    if (server && saved?.server === server) {
+      credentials = {
+        server,
+        token: typeof saved.token === 'string' ? saved.token : null,
+        deviceToken: typeof saved.deviceToken === 'string' ? saved.deviceToken : null,
+      };
+    }
+  } catch { /* no readable native credentials */ }
+  if (!getToken()) clearOfflineCopies();
+  await Promise.allSettled([
+    Preferences.remove({ key: 'ej-token' }),
+    SecureStorage.remove('ej-token', false),
+    SecureStorage.remove('ej-device', false),
+  ]);
   clearExportsFolder();
 }
 
@@ -64,31 +72,45 @@ export const serverAddress = () => server;
 export const builtInServer = () => BUILT_IN_SERVER;
 /** Full URL for an API path: relative on the website, absolute in the app. */
 export const apiUrl = (path: string) => `${isApp ? server : ''}/api${path}`;
-export const getToken = () => token;
+const credentialsForServer = () => credentials?.server === server ? credentials : null;
+export const getToken = () => credentialsForServer()?.token ?? null;
 export const sessionGeneration = () => generation;
 /** Mark that a new session started (website cookie or app token), so stale 401s are ignored. */
 export const bumpSession = () => { generation++; };
 
-async function storeToken(t: string | null) {
-  if (t) await SecureStorage.set(TOKEN_KEY, t, false, false, KeychainAccess.whenUnlockedThisDeviceOnly);
-  else await SecureStorage.remove(TOKEN_KEY, false);
+// Serialize writes so an older native storage operation cannot undo a later sign-in or clear.
+function queueStorage(write: () => Promise<unknown>) {
+  const saved = pendingStorage.then(write);
+  pendingStorage = saved.then(() => {}, () => {});
+  return saved;
 }
 
-export async function setToken(t: string | null) {
-  token = t;
-  generation++;
-  if (!isApp) return;
-  try { await storeToken(t); } catch { /* storage unavailable: session lasts until the app closes */ }
+/** Update both credentials in memory before waiting for the native bridge. */
+export function setCredentials(token: string | null | undefined, deviceToken?: string | null) {
+  bumpSession();
+  if (!isApp) return Promise.resolve();
+  const previous = credentialsForServer();
+  const next = {
+    server,
+    token: token === undefined ? previous?.token ?? null : token,
+    deviceToken: deviceToken === undefined ? previous?.deviceToken ?? null : deviceToken,
+  };
+  credentials = next.token || next.deviceToken ? next : null;
+  return queueStorage(() => next.token || next.deviceToken
+    ? SecureStorage.set(CREDENTIALS_KEY, next, false, false, KeychainAccess.whenUnlockedThisDeviceOnly)
+    : SecureStorage.remove(CREDENTIALS_KEY, false)
+  ).catch(() => { /* storage unavailable: keep credentials in memory only */ });
 }
 
 /** Switch a test build to another server. Signs out and forgets offline copies from the old server. */
 export async function setServer(url: string) {
   if (!canChangeServer) throw new Error('This app is locked to the official laundry server.');
-  server = normaliseServer(url);
-  await Preferences.set({ key: 'ej-server', value: server });
-  await setToken(null);
+  const next = normaliseServer(url);
+  void setCredentials(null, null);
+  server = next;
   selectWorkspace('');
   clearOfflineCopies();
+  await queueStorage(() => Preferences.set({ key: 'ej-server', value: next }));
 }
 
 /** Remove saved slips and the remembered user (they belong to one server and one session). */
@@ -127,20 +149,11 @@ export function authHeaders(): Record<string, string> {
   if (isApp) {
     h['x-ej-client'] = 'app';
     h['x-ej-customer'] = '1';
+    const { token, deviceToken } = credentialsForServer() ?? {};
     if (token) h.Authorization = `Bearer ${token}`;
     if (deviceToken) h['x-ej-device'] = deviceToken;
   }
   return h;
-}
-
-/** Remember that this phone confirmed an email code (app only). */
-export async function setDeviceToken(t: string | null) {
-  deviceToken = t;
-  if (!isApp) return;
-  try {
-    if (t) await SecureStorage.set(DEVICE_KEY, t, false, false, KeychainAccess.whenUnlockedThisDeviceOnly);
-    else await SecureStorage.remove(DEVICE_KEY, false);
-  } catch { /* the code is simply asked again next time */ }
 }
 
 /** Check a server address answers like an Everjoy server before saving it. */
