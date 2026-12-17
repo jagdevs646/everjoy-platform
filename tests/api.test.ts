@@ -1006,6 +1006,22 @@ describe('basket card no.', () => {
     await put(admin, '/api/admin/settings', { card_series: [], card_required: false });
   });
 
+  it('checks the first overlap across digit widths, affixes and padding', async () => {
+    const save = (card_series: object[]) => put(admin, '/api/admin/settings', { card_series });
+    const p = { prefix: 'H-', suffix: '/B', from: 1190, to: 1240 };
+    const q = { prefix: 'H1', suffix: '3B', from: 20, to: 90 };
+    const overlap = await save([p, q]);
+    expect(overlap.status).toBe(400);
+    expect(overlap.body.error).toContain('(H-1203/B)');
+    expect((await save([p, { ...q, from: 25, to: 95 }])).status).toBe(200);
+
+    const padded = { prefix: 'K-', from: 98, to: 102, pad: 2 };
+    const wider = await save([padded, { prefix: 'K1', from: 0, to: 10 }]);
+    expect(wider.status).toBe(400);
+    expect(wider.body.error).toContain('(K-100)');
+    expect((await save([])).status).toBe(200);
+  });
+
   it('a card on a basket that is not collected is never given again, however it is written', async () => {
     await put(admin, '/api/admin/settings', { card_series: [], card_required: false });
     const s = await newStudent();
