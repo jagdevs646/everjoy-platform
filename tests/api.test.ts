@@ -508,6 +508,30 @@ describe('services, plans and walk-ins', () => {
   });
 });
 
+it('lets retail staff create and reuse guests without granting profile edits', async () => {
+  const {body:{id}} = await post(admin, '/api/admin/staff', {
+    name:'Intake operator', loginId:'INTAKEONLY', password:'intake-temporary', workspaces:[2],
+  }).expect(201);
+  await put(admin, '/api/admin/staff/'+id+'/access', {
+    workspaces:[2], permissions:['view','create','people','orders','counter'],
+  }).expect(200);
+  const intakeOnly = await firstSignIn('INTAKEONLY','intake-temporary','intake-password-1');
+  const submit = (path:string, body:object) => post(intakeOnly, '/api/ops/'+path, body).set('x-ej-workspace','2');
+  const original = {name:'Intake Guest', mobile:'9123456781', address:'10 Market Road'};
+  const changed = {...original, name:'Updated Guest', address:'12 Market Road'};
+  const {body:guest} = await submit('customers', original).expect(201);
+  expect((await submit('customers', changed).expect(200)).body)
+    .toMatchObject({...original,user_id:guest.user_id});
+  const {body:order} = await submit('retail/orders', {
+    ...changed, serviceId:washServiceId, weightKg:1, clothesCount:2, paymentMode:'CASH', paymentAt:'PICKUP', paidNow:false,
+  }).expect(201);
+  expect(order).toMatchObject({student_id:guest.user_id,student_name:original.name});
+  const profile = () => intakeOnly.get('/api/ops/customers/'+guest.user_id).set('x-ej-workspace','2').expect(200);
+  expect((await profile()).body).toMatchObject(original);
+  await retailPost('ops/customers', changed).expect(200);
+  expect((await profile()).body).toMatchObject(changed);
+});
+
 describe('UPI QR', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
   it('returns the receiver from an uploaded UPI PNG before falling back to browser decoding', async () => {
