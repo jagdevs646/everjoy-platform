@@ -104,6 +104,21 @@ describe('security', () => {
     expect(res.status).toBe(403);
   });
 
+  it('keeps employee password failures in the account budget across a successful login', async () => {
+    const login = 'ATTEMPTBUDGET';
+    const password = 'temporary-password';
+    expect((await post(admin, '/api/admin/staff', { name: 'Attempt Budget', loginId: login, password, role: 'STAFF' })).status).toBe(201);
+    const signIn = (candidate: string) =>
+      request(app).post('/api/auth/employee/login').set('x-ej', '1').send({ portal: 'staff', login, password: candidate });
+
+    for (let i = 0; i < 9; i++) expect((await signIn('incorrect-password')).status).toBe(401);
+    const success = await signIn(password);
+    expect(success.status).toBe(200);
+    expect(success.body.user.role).toBe('STAFF');
+    expect((await signIn('incorrect-password')).status).toBe(401);
+    expect((await signIn(password)).status).toBe(429);
+  });
+
   it('keeps each role inside its own area', async () => {
     const { agent } = await newStudent();
     expect((await agent.get('/api/ops/orders')).status).toBe(403);
