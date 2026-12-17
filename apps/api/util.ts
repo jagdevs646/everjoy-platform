@@ -77,6 +77,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...(err.details ? { details: err.details } : {}) });
   const e = err as { code?: string; message?: string; type?: string };
   if (e?.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'Photo must be smaller than 5 MB.' });
+  if (e?.code === 'LIMIT_FIELD_NESTING') return res.status(400).json({ error: 'Nested upload fields are not allowed.' });
   if (e?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid request body.' });
   // Database constraint and input errors are the caller's problem, not a server crash.
   // Postgres: 23505 unique_violation, class 22 data exceptions (bad number, NUL byte, out of range).
