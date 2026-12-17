@@ -678,7 +678,15 @@ describe('UPI QR', () => {
     const img = await s.agent.get('/api/upi-qr');
     expect(img.status).toBe(200);
     expect(img.headers['content-type']).toContain('image/png');
-    expect((await s.agent.get('/api/me/home')).body.info.has_upi_qr).toBe(true);
+    const other = await newStudent();
+    const home = (await s.agent.get('/api/me/home').expect(200)).body;
+    expect(home).toMatchObject({ profile: { id: s.id }, workspace_id: 1, info: { has_upi_qr: true } });
+    for (const path of ['/api/payment-info', '/api/upi-qr']) {
+      const scoped = path + '?account=' + home.profile.id;
+      await s.agent.get(scoped).set('x-ej-workspace', String(home.workspace_id)).expect(200);
+      await other.agent.get(scoped).set('x-ej-workspace', String(home.workspace_id)).expect(409);
+      await s.agent.get(scoped).set('x-ej-workspace', '2').expect(403);
+    }
     expect((await request(app).get('/api/upi-qr')).status).toBe(401);
   });
 });

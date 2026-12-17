@@ -10,7 +10,7 @@ import { upiRecipientFromPng } from '../upi.js';
 import { currentWorkspace, outsideWorkspace, workspaceId, inWorkspace } from '../workspace-context.js';
 import { assignStaff } from '../workspaces.js';
 import { managerMetrics, moneyReport, officePlaces, overviewVolumes, reportLines } from '../manager-metrics.js';
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
 import { z } from 'zod';
@@ -508,10 +508,18 @@ router.delete('/admin/services/:id', handle(async (req, res) => {
 
 /* ------------------------------------------------------------------ UPI QR */
 
+// A campus Home panel can outlive the cookie that loaded its balance.
+async function checkPaymentContext(req: Request) {
+  const user = (req as AuthedRequest).user;
+  if (!user) throw new HttpError(401, 'Please sign in.');
+  if (req.query.account !== undefined && req.query.account !== String(user.id))
+    throw new HttpError(409, 'Your account changed. Reload the page.');
+  await checkWindow(user, req.query.order);
+}
+
 /** The UPI QR image (e.g. from GPay/PhonePe Business) shown to students and at the counter. */
 router.get('/upi-qr', handle(async (req, res) => {
-  if (!(req as AuthedRequest).user) throw new HttpError(401, 'Please sign in.');
-  await checkWindow((req as AuthedRequest).user,req.query.order);
+  await checkPaymentContext(req);
   const { upi_qr_file: name } = await getSettings();
   const row = name ? await readFileRecord(name) : undefined;
   if (!row) throw new HttpError(404, 'No UPI QR has been uploaded.');
@@ -519,9 +527,8 @@ router.get('/upi-qr', handle(async (req, res) => {
 }));
 /** What the pay screens need: UPI ID, name and whether a QR image was uploaded. */
 router.get('/payment-info', handle(async (req, res) => {
-  if (!(req as AuthedRequest).user) throw new HttpError(401, 'Please sign in.');
+  await checkPaymentContext(req);
   const s = await getSettings();
-  await checkWindow((req as AuthedRequest).user,req.query.order);
   const recipient = s.upi_id || (s.upi_qr_file ? await upiRecipientFromPng(workspaceId(), s.upi_qr_file) : '');
   res.json({ upi_id: recipient, upi_name: s.upi_name, has_upi_qr: !!s.upi_qr_file });
 }));

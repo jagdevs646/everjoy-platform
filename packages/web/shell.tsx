@@ -1,11 +1,11 @@
 import {Downloads} from './app-downloads';
 import { useRoute } from './lib';
 import { initializeLanguage, translate, useLanguage } from './i18n';
-import { type ComponentType, Suspense, useCallback, useEffect, useState } from 'react';
+import { type ComponentType, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, onSignedOut, signOutRequest, User } from './api';
 import { ChangePassword } from './change-password';
-import { clearOfflineCopies, getToken, selectWorkspace, initPlatform, isApp, serverAddress } from './platform';
+import { bumpSession, clearOfflineCopies, getToken, selectWorkspace, initPlatform, isApp, serverAddress, sessionGeneration } from './platform';
 import { Brand, Button, Icon, Loading, Toasts } from './ui';
 // Fonts ship with the site and inside the app, so it looks right offline and makes no third-party requests.
 import '@fontsource-variable/archivo/wdth.css';
@@ -60,10 +60,15 @@ const USER_KEY = 'ej-last-user';
 const rememberUser = (u: User | null) => { try { if (u) localStorage.setItem(USER_KEY, JSON.stringify(u)); else localStorage.removeItem(USER_KEY); } catch { /* storage blocked */ } };
 const lastUser = (): User | null => { try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; } };
 
+const userScope = (u: User | null) => u ? `${u.id}/${u.workspace_id}` : '';
+function storedUserScope(value: string | null) {
+  try { return userScope(JSON.parse(value || 'null')); } catch { return ''; }
+}
+
 type Screens = {
   site: 'customer' | 'staff' | 'admin';
   Login: ComponentType<{onSignedIn:(u:User)=>void}>;
-  Dashboard: ComponentType<{user:User; onUser:(u:User)=>void; onSignOut:()=>void}>;
+  Dashboard: ComponentType<{user:User; onUser:(u:User)=>void; onSignOut:()=>void; onSessionChange:()=>void}>;
   CompleteProfile?: ComponentType<{onDone:()=>void; onSignOut:()=>void}>;
 };
 
@@ -75,15 +80,21 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
   // The server could not be reached at launch while a session may still be valid (e.g. counter Wi-Fi reconnecting).
   const [unreachable, setUnreachable] = useState(false);
 
+  const sessionCheck = useRef(0);
   const checkSession = useCallback(() => {
+    const request = ++sessionCheck.current;
+    const generation = sessionGeneration();
+    const current = () => request === sessionCheck.current && (isApp || generation === sessionGeneration());
     api<{ user: User | null }>('/auth/me')
       .then(r => {
+        if (!current()) return;
         setUnreachable(false);
         // Signed out on the server (password reset, signed out elsewhere): don't keep saved slips on this phone.
         if (!r?.user) clearOfflineCopies();
         setUser(r?.user ?? null);
       })
       .catch(e => {
+        if (!current()) return;
         // Only a definite answer (e.g. not signed in) means signed out; no network or a server error (5xx) means "try again".
         const temporary = e instanceof ApiError && (e.status === 0 || e.status >= 500);
         if (!temporary) { clearOfflineCopies(); setUnreachable(false); setUserState(null); return; }
@@ -101,6 +112,26 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
     checkSession();
     return onSignedOut(() => { clearOfflineCopies(); setUser(null); });
   }, [checkSession, setUser]);
+
+  const refreshSession = useCallback(() => {
+    bumpSession();
+    setUserState(undefined);
+    checkSession();
+  }, [checkSession]);
+
+  useEffect(() => {
+    if (isApp || site !== 'customer') return;
+    const onVisible = () => { if (document.visibilityState === 'visible') checkSession(); };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === USER_KEY && storedUserScope(e.oldValue) !== storedUserScope(e.newValue)) refreshSession();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [checkSession, refreshSession, site]);
 
   // Retry by itself when the connection comes back, and every 15 s while waiting.
   useEffect(() => {
@@ -134,7 +165,7 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
     body = <div className="boot"><p>This account cannot open this portal.</p><Button onClick={signOut}>Sign out</Button></div>;
   else if (user.must_change_password) body = <div className="forced-wrap"><ChangePassword user={user} forced onDone={setUser} onSignOut={signOut} /></div>;
   else if (user.complete_profile && CompleteProfile) body = <CompleteProfile onDone={checkSession} onSignOut={signOut} />;
-  else body = <Dashboard user={user} onSignOut={signOut} onUser={setUser} />;
+  else body = <Dashboard key={site === 'customer' ? userScope(user) : undefined} user={user} onSignOut={signOut} onUser={setUser} onSessionChange={refreshSession} />;
 
   return <div className="app-root"><Suspense fallback={<div className="boot"><Loading /></div>}>{body}</Suspense><Toasts /></div>;
 }
