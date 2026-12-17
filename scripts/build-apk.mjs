@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { loadEnv } from 'vite';
 
 const bundle = process.argv.includes('--bundle');   // Play Store upload format; always a signed release
 const release = bundle || process.argv.includes('--release');
@@ -53,19 +54,18 @@ if (!sdk) fail('Android SDK not found. Set ANDROID_HOME. See README → Android 
 // Gradle cache: hundreds of MB, so prefer D: when it exists.
 const gradleHome = process.env.GRADLE_USER_HOME || (isWin && fs.existsSync('D:/') ? 'D:/dev-tools/gradle-home' : undefined);
 
-// A release build must talk to the real server over HTTPS. Read the address the way Vite will
-// (environment first, then .env.app), and never reuse old screens with --skip-web.
+const env = { ...process.env, JAVA_HOME: javaHome, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk, ...(gradleHome ? { GRADLE_USER_HOME: gradleHome } : {}) };
+
+// Use Vite's app mode precedence and pin the validated endpoint for both Vite and Capacitor.
 if (release) {
-  if (skipWeb) fail('Release builds always rebuild the app screens; remove --skip-web.');
-  const envFile = path.join(root, '.env.app');
-  const fromFile = exists(envFile) ? /^\s*VITE_API_BASE\s*=\s*(.*)$/m.exec(fs.readFileSync(envFile, 'utf8'))?.[1]?.trim() : undefined;
-  const base = process.env.VITE_API_BASE ?? fromFile ?? '';
-  if (!base.startsWith('https://')) fail(`Release builds need an https:// server address in .env.app (VITE_API_BASE). It is "${base || 'empty'}".`);
+  const base = loadEnv('app', root).VITE_API_BASE ?? '';
+  if (!base.startsWith('https://') || URL.parse(base)?.protocol !== 'https:')
+    fail('Release builds need a valid HTTPS server address (VITE_API_BASE).');
+  env.VITE_API_BASE = base;
 }
 if (release && !process.env.EJ_KEYSTORE) fail('Release builds need EJ_KEYSTORE and EJ_KEYSTORE_PASSWORD (and optionally EJ_KEY_ALIAS, EJ_KEY_PASSWORD). See README → Android app.');
 if (release && !exists(process.env.EJ_KEYSTORE)) fail(`Keystore not found: ${process.env.EJ_KEYSTORE}`);
 
-const env = { ...process.env, JAVA_HOME: javaHome, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk, ...(gradleHome ? { GRADLE_USER_HOME: gradleHome } : {}) };
 // `npm run` can launch Node through a PowerShell shim whose directory is not
 // present in the child process PATH. Keep the running Node installation on
 // PATH so the Vite command is available consistently on Windows.
