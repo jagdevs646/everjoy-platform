@@ -869,6 +869,9 @@ export async function checkHandover(id: number, returnedCount: number, note: str
   if (o.status === 'CANCELLED') throw new HttpError(409, `${o.order_no} was cancelled.`);
   if (s.pay_before_pickup && o.payment_status === 'DUE' && !paying) throw new HttpError(409, `Collect ₹${o.amount} before handing over ${o.order_no}.`);
   if (returnedCount !== o.clothes_count && !note.trim()) throw new HttpError(422, `Count mismatch: ${o.clothes_count} given, ${returnedCount} returned. Add a note explaining why.`);
+  if (await db.get(`SELECT id FROM orders WHERE id = ? AND ${awaitingSql()}`, [id])) {
+    throw new HttpError(409, `${o.order_no} needs drop-off confirmation before handover.`, { code: 'NOT_CONFIRMED' });
+  }
   return { s, o };
 }
 

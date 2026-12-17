@@ -1436,6 +1436,10 @@ describe('two-sided register: the student confirms with the code on their phone'
   };
   const wrong = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, '0');
   const has = (rows: { id: number }[], id: number) => rows.some(r => r.id === id);
+  const confirmDropoff = async (a: Agent, id: number) => {
+    const p = await popup(a, id, 'DROPOFF');
+    await post(staff, `/api/ops/orders/${id}/confirm`, { kind: 'DROPOFF', code: await codeOf(p!.key, id, 'DROPOFF') }).expect(200);
+  };
 
   it('drop-off: the pop-up shows what the student confirms; staff type the code; the record is fingerprinted', async () => {
     const s = await newStudent();
@@ -1575,6 +1579,7 @@ describe('two-sided register: the student confirms with the code on their phone'
     await put(admin, '/api/admin/settings', { allow_paid_extra: true, extra_rate_per_kg: 20, pay_before_pickup: true });
     const s = await newStudent();
     const o = await order(s.id, 3, 8);
+    await confirmDropoff(s.agent, o.body.id);
     const none = await post(staff, `/api/ops/orders/${o.body.id}/deliver`, { returnedCount: 8 });
     expect(none.status).toBe(409);
     expect(none.body.details?.code).toBe('SIGN_NEEDED');
@@ -1593,12 +1598,43 @@ describe('two-sided register: the student confirms with the code on their phone'
     const t = await newStudent();
     const paid = await order(t.id, 9, 10, { acceptExtra: true });
     expect(paid.body.amount).toBeGreaterThan(0);
+    await confirmDropoff(t.agent, paid.body.id);
     expect((await post(staff, `/api/ops/orders/${paid.body.id}/confirm-request`, { kind: 'PICKUP', returnedCount: 10 })).status).toBe(409);
     await post(staff, `/api/ops/orders/${paid.body.id}/confirm-request`, { kind: 'PICKUP', returnedCount: 10, payMethod: 'UPI', payRef: 'UTR77' });
     const pp = await popup(t.agent, paid.body.id, 'PICKUP');
     expect(pp!.amount).toBe(paid.body.amount);
     const ok = await post(staff, `/api/ops/orders/${paid.body.id}/confirm`, { kind: 'PICKUP', code: await codeOf(pp!.key, paid.body.id, 'PICKUP') });
     expect(ok.body).toMatchObject({ status: 'DELIVERED', payment_status: 'PAID', paid_method: 'UPI', pickup_ack: 'CODE' });
+  });
+
+  it('keeps required drop-off confirmation and payment intact when handover is denied', async () => {
+    await put(admin, '/api/admin/settings', { sign_pickup: false, allow_paid_extra: true, extra_rate_per_kg: 20 }).expect(200);
+    try {
+      const s = await newStudent();
+      const o = await order(s.id, 9, 10, { acceptExtra: true }).expect(201);
+      expect(o.body).toMatchObject({ dropoff_needed: 1, payment_status: 'DUE' });
+      const path = `/api/ops/orders/${o.body.id}`;
+      const handover = { returnedCount: 10, payMethod: 'CASH' };
+      const assertBlocked = async (status: 'WAITING' | 'DISPUTED') => {
+        const denied = await post(staff, path + '/deliver', handover).expect(409);
+        expect(denied.body.details?.code).toBe('NOT_CONFIRMED');
+        const detail = await staff.get(path).expect(200);
+        expect(detail.body).toMatchObject({
+          status: 'RECEIVED', payment_status: 'DUE',
+          confirm_requests: [{ kind: 'DROPOFF', status }],
+        });
+      };
+      await assertBlocked('WAITING');
+      const request = await post(staff, path + '/confirm-request', { kind: 'PICKUP', ...handover }).expect(409);
+      expect(request.body.details?.code).toBe('NOT_CONFIRMED');
+      await post(s.agent, `/api/me/orders/${o.body.id}/dispute`, { kind: 'DROPOFF', reason: 'Please check the count' }).expect(200);
+      await assertBlocked('DISPUTED');
+      await post(admin, path + '/dropoff-override', { reason: 'Count verified with the student' }).expect(200);
+      const done = await post(staff, path + '/deliver', handover).expect(200);
+      expect(done.body).toMatchObject({ status: 'DELIVERED', dropoff_ack: 'OVERRIDE', payment_status: 'PAID' });
+    } finally {
+      await put(admin, '/api/admin/settings', { sign_pickup: true }).expect(200);
+    }
   });
 
   it('dispute from the pop-up stops the counter and opens a complaint; a correction asks again', async () => {
@@ -1627,7 +1663,8 @@ describe('two-sided register: the student confirms with the code on their phone'
     expect((await post(staff, `/api/ops/orders/${o.body.id}/confirm`, { kind: 'DROPOFF', code: await codeOf(p!.key, o.body.id, 'DROPOFF') })).status).toBe(200);
     // Cancelling an order removes a waiting pickup request.
     const o2 = await order(s.id, 2, 4);
-    await post(staff, `/api/ops/orders/${o2.body.id}/confirm-request`, { kind: 'PICKUP', returnedCount: 4 });
+    await confirmDropoff(s.agent, o2.body.id);
+    await post(staff, `/api/ops/orders/${o2.body.id}/confirm-request`, { kind: 'PICKUP', returnedCount: 4 }).expect(200);
     expect((await post(staff, `/api/ops/orders/${o2.body.id}/cancel`, { reason: 'Student took the clothes back' })).status).toBe(200);
     expect(await popup(s.agent, o2.body.id, 'PICKUP')).toBeUndefined();
   });
@@ -1644,6 +1681,7 @@ describe('two-sided register: the student confirms with the code on their phone'
 
     const s = await newStudent();
     const o = await order(s.id, 2, 4);
+    await confirmDropoff(s.agent, o.body.id);
     expect((await post(staff, `/api/ops/orders/${o.body.id}/deliver`, { returnedCount: 4, override: 'Phone battery dead' })).status).toBe(403);
     expect((await post(admin, `/api/ops/orders/${o.body.id}/deliver`, { returnedCount: 4, override: 'x' })).status).toBe(422);
     const over = await post(admin, `/api/ops/orders/${o.body.id}/deliver`, { returnedCount: 4, override: 'Phone battery dead; ID card checked' });

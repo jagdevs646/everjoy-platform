@@ -209,6 +209,10 @@ export function HandOver({ o, payFirst, onDone, onCancel, isAdmin, refresh }: { 
     if (r) onDone(r);
   };
 
+  if (isAwaiting(o)) return <div className="stack">
+    <ErrorNote error={translate("Resolve drop-off confirmation in Order details before handing over.")} />
+    {onCancel && <Button tone="plain" block onClick={onCancel}>{translate("Back")}</Button>}
+  </div>;
   if (askCode) return <CodeEntry o={o} kind="PICKUP" start={waiting ? undefined : start} autoStart={!waiting} onDone={onDone} onBack={() => setAskCode(false)} />;
 
   return (

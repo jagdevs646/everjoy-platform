@@ -486,8 +486,13 @@ router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
       await recordSignoff({ o, kind: 'DROPOFF', proof: { method: 'CODE' }, staffId: me.id, at, statement: statementFor('DROPOFF', o, at), origin: origin(req) });
       await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [id, 'DROPOFF']);
     } else {
-      if (r.pay_method && (await getOrderRow(id)).payment_status === 'DUE') await recordPayment(me.id, id, r.pay_method, r.pay_ref ?? '');
-      await deliverOrder(me.id, id, Number(r.returned_count), r.note ?? '', { method: 'CODE' }, origin(req));
+      const returned = Number(r.returned_count);
+      const note = r.note ?? '';
+      if (r.pay_method) {
+        const { o } = await checkHandover(id, returned, note, true);
+        if (o.payment_status === 'DUE') await recordPayment(me.id, id, r.pay_method, r.pay_ref ?? '');
+      }
+      await deliverOrder(me.id, id, returned, note, { method: 'CODE' }, origin(req));
     }
   });
   if (error) throw error;
