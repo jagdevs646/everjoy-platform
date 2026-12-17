@@ -51,7 +51,7 @@ it('requires a selected location and scopes all four student identifiers to it',
 });
 
 it('cannot sign in an employee, a walk-in or a customer from another outlet',async()=>{
-  await login(1,'ADMIN','Everjoy@123').expect(401);
+  await login(1,'ADMIN',process.env.ADMIN_PASSWORD!).expect(401);
   await auth('login/otp',1,{loginId:'ADMIN'}).expect(409);
   const guest = await insertId(`INSERT INTO users(workspace_id,role,account_type,login_id,name,mobile,password_hash,active,created_at)
     VALUES (2,'STUDENT','GUEST',NULL,'Walk-in',?,'',0,?)`,[same.mobile,nowIso()]);

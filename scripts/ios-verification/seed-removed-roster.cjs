@@ -10,7 +10,9 @@ async function api(path, body, { method = body ? 'POST' : 'GET', auth = true, ex
 }
 
 async function seed() {
-  const { token } = await api('/auth/login', { loginId: 'ADMIN', password: 'Everjoy@123' });
+  const password = process.env.ADMIN_PASSWORD;
+  if (!password) throw new Error('Set ADMIN_PASSWORD for the verification account');
+  const { token } = await api('/auth/login', { loginId: 'ADMIN', password });
   headers.authorization = 'Bearer ' + token;
   const { hostels } = await api('/public/info');
   for (const [idCardNo, name] of [['QAROSTER1', 'QA Roster One'], ['QAROSTER2', 'QA Roster Two']])

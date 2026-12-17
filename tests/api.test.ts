@@ -90,7 +90,7 @@ async function firstSignIn(loginId: string, temp: string, next: string) {
 }
 
 beforeAll(async () => {
-  admin = await firstSignIn('ADMIN@everjoy.test', 'Everjoy@123', 'Admin-pass-2026');   // login id is case-insensitive
+  admin = await firstSignIn('ADMIN@everjoy.test', process.env.ADMIN_PASSWORD!, 'Admin-pass-2026');   // login id is case-insensitive
   const h = await post(admin, '/api/admin/hostels', { name: 'Test Hostel' });
   hostelId = h.body.id;
   expect((await post(admin, '/api/admin/staff', { name: 'Counter One', loginId: 'counter1', password: 'counter-pass', role: 'STAFF' })).status).toBe(201);

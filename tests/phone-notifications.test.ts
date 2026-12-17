@@ -12,7 +12,7 @@ const app = await createApp({demo:true});
 const login = async () => {
   const student = request.agent(app);
   const response = await student.post('/api/auth/login').set('x-ej','1').set('x-ej-workspace','1')
-    .send({loginId:'EJ2026001',password:'Everjoy@123'}).expect(200);
+    .send({loginId:'EJ2026001',password:process.env.DEMO_PASSWORD!}).expect(200);
   return { student, id:response.body.user.id as number };
 };
 afterAll(async () => { await db.close(); });

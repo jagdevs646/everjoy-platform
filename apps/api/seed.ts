@@ -4,12 +4,9 @@ import { db, insertId, logActivity } from './db.js';
 import { createOrder, deliverOrder, recordPayment, saveSettings, setStatus } from './rules.js';
 import { dayKey, monthKey, nowIso } from './util.js';
 
-const DEMO_PASSWORD = 'Everjoy@123';
-
 /**
  * Every install needs one admin. Outside demo mode the admin must change the password on first sign-in.
- * On a production server without ADMIN_PASSWORD the admin gets a random password (printed once), so a
- * public server never starts with a guessable admin password, demo or not.
+ * Without a configured password, a random password is generated and printed once.
  */
 export async function ensureAdmin(demo: boolean) {
   if (await db.get(`SELECT 1 AS one FROM users WHERE role = 'ADMIN' LIMIT 1`)) return;
@@ -21,7 +18,7 @@ export async function ensureAdmin(demo: boolean) {
     // Only a local demo skips the forced change; any real server makes the admin choose a password.
     [demo ? 'Asha Nair' : 'Laundry Admin', await bcrypt.hash(password, 10), demo && process.env.NODE_ENV !== 'production' ? 0 : 1, nowIso()]);
   if (generated) console.log(`First admin account → username: ADMIN  password: ${password}  (change it after signing in)`);
-  else console.log(`Created admin account → username: ADMIN  password: ${fromEnv ? '(from ADMIN_PASSWORD)' : DEMO_PASSWORD}`);
+  else console.log('Created admin account → username: ADMIN  password: (from environment)');
 }
 
 /** Realistic sample data for trying the site locally. Runs once, only on an empty database, only with --demo. */
@@ -29,7 +26,9 @@ export async function seedDemo() {
   // One transaction: a seed that fails halfway leaves nothing behind (and so runs again next start).
   const seeded = await db.tx(async () => {
     if (await db.get('SELECT 1 AS one FROM hostels LIMIT 1')) return false;
-    const hash = await bcrypt.hash(DEMO_PASSWORD, 10);
+    const password = process.env.DEMO_PASSWORD;
+    if (!password) throw new Error('Set DEMO_PASSWORD before seeding demo accounts.');
+    const hash = await bcrypt.hash(password, 10);
     const at = nowIso();
     const admin = (await db.get<{ id: number }>(`SELECT id FROM users WHERE role = 'ADMIN'`))!.id;
 
@@ -115,7 +114,7 @@ export async function seedDemo() {
     await logActivity(admin, 'DEMO_SEEDED', 'system', null, 'Sample hostels, staff, students and orders');
     return true;
   });
-  if (seeded) console.log(`Demo data ready → staff: STAFF1 · students: EJ2026001…EJ2026007 · password for all: ${DEMO_PASSWORD}`);
+  if (seeded) console.log(`Demo data ready → staff: STAFF1 · students: EJ2026001…EJ2026007 · passwords from DEMO_PASSWORD`);
 }
 
 /**

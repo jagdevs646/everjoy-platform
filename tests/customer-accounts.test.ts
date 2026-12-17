@@ -55,7 +55,7 @@ beforeAll(async () => {
   const signedIn = await signInAdmin(admin);
   adminId = signedIn.body.user.id;
   await admin.post(prefix + '/auth/password').set(headers)
-    .send({ current: 'Everjoy@123', next: 'customer-test-admin' }).expect(200);
+    .send({ current: process.env.ADMIN_PASSWORD!, next: 'customer-test-admin' }).expect(200);
 });
 
 describe('registered retail accounts', () => {

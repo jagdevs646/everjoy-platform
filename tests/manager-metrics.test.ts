@@ -40,7 +40,7 @@ async function order(input:OrderFixture) {
 beforeAll(async()=>{
   const login=await signInAdmin(admin);
   operator=login.body.user.id;
-  await admin.post('/api/auth/password').set('x-ej','1').send({current:'Everjoy@123',next:'reporting-fixture-password'}).expect(200);
+  await admin.post('/api/auth/password').set('x-ej','1').send({current:process.env.ADMIN_PASSWORD!,next:'reporting-fixture-password'}).expect(200);
   const places=await admin.get('/api/admin/workspaces').set('x-ej-workspace','-1').expect(200);
   retail=places.body.rows.find((w:{kind:string})=>w.kind==='RETAIL').id;
   const second=await admin.post('/api/admin/workspaces').set('x-ej','1').set('x-ej-workspace','-1')

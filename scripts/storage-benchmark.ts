@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import pg from 'pg';
 import request from 'supertest';
@@ -30,13 +31,16 @@ if (testUrl) {
 }
 process.env.DATABASE_URL = testUrl || 'pglite:';
 process.env.NODE_ENV = 'test';
+const password = crypto.randomBytes(24).toString('base64url');
+process.env.ADMIN_PASSWORD = password;
+process.env.DEMO_PASSWORD = password;
 const app = await createApp({ demo: true });
 try {
   const admin = request.agent(app);
   await admin.post('/api/auth/login').set('x-ej', '1')
-    .send({ loginId: 'ADMIN', password: 'Everjoy@123' }).expect(200);
+    .send({ loginId: 'ADMIN', password: password }).expect(200);
   await admin.post('/api/auth/password').set('x-ej', '1')
-    .send({ current: 'Everjoy@123', next: 'SyntheticBenchmarkOnly!2026' }).expect(200);
+    .send({ current: password, next: 'SyntheticBenchmarkOnly!2026' }).expect(200);
   const hostel = await insertId("INSERT INTO hostels(name,workspace_id) VALUES ('Benchmark hall',1)", []);
   const created = nowIso();
   const day = dayKey();

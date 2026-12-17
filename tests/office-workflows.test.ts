@@ -27,7 +27,7 @@ async function login(agent: ReturnType<typeof request.agent>, loginId: string, c
 }
 
 beforeAll(async () => {
-  adminId = await login(admin, 'admin@everjoy.test', 'Everjoy@123');
+  adminId = await login(admin, 'admin@everjoy.test', process.env.ADMIN_PASSWORD!);
   expect((await content(admin, '/api/admin/staff', { name:'Second admin', loginId:'second-admin', role:'ADMIN', email:'second@everjoy.test', password:'temporary-pass' })).status).toBe(201);
   await login(second, 'second@everjoy.test', 'temporary-pass');
   const added = await content(admin, '/api/admin/staff', { name:'Retail staff', loginId:'retail-staff', workspaces:[2], password:'temporary-pass' });

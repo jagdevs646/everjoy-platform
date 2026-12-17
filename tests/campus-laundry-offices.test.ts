@@ -25,7 +25,7 @@ beforeAll(async () => {
   await signInAdmin(admin);
   await signInStaff(staff, 'STAFF1');
   const result = await student.post('/api/auth/login').set({ 'x-ej': '1', 'x-ej-workspace': '1' })
-    .send({ loginId: 'EJ2026006', password: 'Everjoy@123' }).expect(200);
+    .send({ loginId: 'EJ2026006', password: process.env.DEMO_PASSWORD! }).expect(200);
   studentId = result.body.user.id;
   const profile = await db.get<{ hostel_id: number }>('SELECT hostel_id FROM students WHERE user_id=?', [studentId]);
   const other = await db.get<{ id: number }>("SELECT id FROM hostels WHERE workspace_id=1 AND name='Girls Hostel 1'");
