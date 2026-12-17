@@ -9,7 +9,8 @@ import { z } from 'zod';
 import { db, insertId, logActivity } from '../db.js';
 import { currentWorkspace, workspaceId } from '../workspace-context.js';
 import { handle, HttpError, likeContains, nowIso, parse, round2, zId, zText } from '../util.js';
-import { type AuthedRequest, requireRole } from '../auth.js';
+import { type AuthUser, type AuthedRequest, requireRole } from '../auth.js';
+import { has } from '../access.js';
 import { zMobile } from './public.js';
 import { orderDetail } from '../queries.js';
 import { getSettings, listServices, persistQuotedOrder, readyTime, recordPayment } from '../rules.js';
@@ -82,25 +83,25 @@ router.get('/ops/customers/:id', handle(async (req,res) => {
 async function lockIntake() {
   if (db.dialect==='postgres') await db.run('SELECT id FROM workspaces WHERE id=? FOR NO KEY UPDATE',[workspaceId()]);
 }
-async function saveCustomer(profile:Profile, operator:number) {
+async function saveCustomer(profile:Profile, operator:AuthUser) {
   const previous=await findCustomer(profile.mobile);
   if(previous) {
-    if(previous.account_type==='GUEST' && (previous.address!==profile.address || previous.name!==profile.name)) {
+    if(previous.account_type==='GUEST' && has(operator,'edit') && (previous.address!==profile.address || previous.name!==profile.name)) {
       await db.run('UPDATE customers SET address=? WHERE workspace_id=? AND user_id=?',[profile.address,workspaceId(),previous.user_id]);
       await db.run('UPDATE users SET name=? WHERE workspace_id=? AND id=?',[profile.name,workspaceId(),previous.user_id]);
-      await logActivity(operator,'CUSTOMER_UPDATED','customer',previous.user_id);
+      await logActivity(operator.id,'CUSTOMER_UPDATED','customer',previous.user_id);
     }
     return {customer:(await findCustomer(profile.mobile))!,created:false};
   }
   const id=await insertId(`INSERT INTO users(workspace_id,account_type,role,login_id,name,mobile,password_hash,active,created_at)
     VALUES (?,'GUEST','STUDENT',NULL,?,?,'',0,?)`,[workspaceId(),profile.name,profile.mobile,nowIso()]);
   await db.run('INSERT INTO customers(workspace_id,user_id,mobile,address) VALUES (?,?,?,?)',[workspaceId(),id,profile.mobile,profile.address]);
-  await logActivity(operator,'CUSTOMER_CREATED','customer',id);
+  await logActivity(operator.id,'CUSTOMER_CREATED','customer',id);
   return {customer:(await findCustomer(profile.mobile))!,created:true};
 }
 router.post('/ops/customers',handle(async(req,res)=>{
   const profile=parse(profileInput,req.body);
-  const saved=await db.tx(async()=>{await lockIntake(); return saveCustomer(profile,actor(req));});
+  const saved=await db.tx(async()=>{await lockIntake(); return saveCustomer(profile,(req as AuthedRequest).user);});
   res.status(saved.created?201:200).json(saved.customer);
 }));
 
@@ -158,7 +159,8 @@ router.post('/ops/retail/quote',handle(async (req,res)=>{
 }));
 router.post('/ops/retail/orders',handle(async (req,res)=>{
   const input=parse(intake,req.body);
-  const operator=actor(req);
+  const user=(req as AuthedRequest).user;
+  const operator=user.id;
   const result=await db.tx(async()=>{
     await lockIntake();
     if(input.requestId) {
@@ -168,7 +170,7 @@ router.post('/ops/retail/orders',handle(async (req,res)=>{
         return {id:old.id,duplicate:true};
       }
     }
-    const {customer}=await saveCustomer(input,operator);
+    const {customer}=await saveCustomer(input,user);
     const quote=await retailQuote(input,customer);
     checkQuotedAmount(input.quotedAmount, quote.amount);
     const created=await persistQuotedOrder(operator,quote,input.note||null,input.requestId);
