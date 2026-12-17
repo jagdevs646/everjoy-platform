@@ -31,7 +31,7 @@ beforeAll(async()=>{
   await signInAdmin(admin);
   await settings({store_days:[1,2,3,4,5,6,7],store_open:'00:00',store_close:'00:00',student_email_otp:false,sign_dropoff:false,sign_pickup:false,card_required:false});
   await settings({student_email_otp:false,monthly_order_limit:0,monthly_kg_limit:0,max_active_orders:0,card_required:false},h);
-  await student.post('/api/auth/login').set(h).set('x-ej-workspace','1').send({loginId:'EJ2026001',password:'Everjoy@123'}).expect(200);
+  await student.post('/api/auth/login').set(h).set('x-ej-workspace','1').send({loginId:'EJ2026001',password:process.env.DEMO_PASSWORD!}).expect(200);
   for (const [client,mobile] of [[a,person.mobile],[b,'9000000101']] as const) {
     const r=await client.post('/api/auth/customer-signup').set(retail).send({...person,mobile,email:mobile+'@mail.test',password:'customer-123'}).expect(201);
     if(client===a) customerId=r.body.user.id;

@@ -9,7 +9,7 @@ const app=await createApp({demo:true});
 const admin=request.agent(app);
 const h={'x-ej':'1','x-ej-workspace':'-1'};
 const url='/api/admin/workspaces';
-const password='Everjoy@123';
+const password=process.env.ADMIN_PASSWORD!;
 const list=async()=> (await admin.get(url).set(h).expect(200)).body.rows as {id:number;kind:string;lat:number|null;lng:number|null}[];
 beforeAll(async()=>{await signInAdmin(admin);});
 afterAll(()=>db.close());

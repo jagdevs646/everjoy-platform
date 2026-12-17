@@ -4,7 +4,13 @@ Three Vite sites share React components in packages/web, business types in packa
 
 ## Local setup
 
-Use Node 24. Run `npm ci`, then `npm run dev` without DATABASE_URL. Local SQLite sample accounts use the password `Everjoy@123`. Use localhost on ports 5173 (campus EJ2026001), 5174 (STAFF1), 5175 (admin@everjoy.test, enroll an authenticator). API port 3001. Use distinct browser profiles for simultaneous sessions on localhost because cookies ignore ports. Run `npm run build` and `npm test -- --maxWorkers=3`. Tests use isolated SQLite and PGlite databases.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c2ff28018122c6af6dabd1e8453816107199b02572ceb400ae3f40b2ca8453e8 -->
+
+Use Node 24. Run `npm ci`, set a unique `DEMO_PASSWORD` in the API environment, then run `npm run dev` without DATABASE_URL. On a fresh database, sample accounts use `DEMO_PASSWORD`; set `ADMIN_PASSWORD` as well to use a different initial administrator password. Existing accounts keep their passwords when environment variables change. Use localhost on ports 5173 (campus EJ2026001), 5174 (STAFF1), 5175 (admin@everjoy.test, enroll an authenticator). API port 3001. Use distinct browser profiles for simultaneous sessions on localhost because cookies ignore ports. Run `npm run build` and `npm test -- --maxWorkers=3`. Tests use isolated SQLite and PGlite databases.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Hosted demo
 

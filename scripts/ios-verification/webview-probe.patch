@@ -11,7 +11,7 @@ index 61b5cf1..b08d7a1 100644
 
  class SceneDelegate: UIResponder, UIWindowSceneDelegate {
      var window: UIWindow?
-@@ -30,7 +33,124 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+@@ -30,7 +33,125 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
  class EverjoyBridgeViewController: CAPBridgeViewController {
      override open func capacitorDidLoad() {
          bridge?.registerPluginInstance(PrivacyScreenPlugin())
@@ -41,6 +41,7 @@ index 61b5cf1..b08d7a1 100644
 +    }
 +
 +    private func verifySignInRoutes(_ web: WKWebView) async {
++        guard let demoPassword = ProcessInfo.processInfo.environment["ADMIN_PASSWORD"], !demoPassword.isEmpty else { writeVerification("Set ADMIN_PASSWORD for the simulator"); return }
 +        do {
 +            let result = try await web.callAsyncJavaScript(#"""
 +                const wait = async predicate => {
@@ -79,7 +80,7 @@ index 61b5cf1..b08d7a1 100644
 +                  throw new Error('Student guide unavailable');
 +                }
 +                const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-+                for (const [selector, value] of [['[autocomplete=username]', 'ADMIN'], ['input[type=password]', 'Everjoy@123']]) {
++                for (const [selector, value] of [['[autocomplete=username]', 'ADMIN'], ['input[type=password]', demoPassword]]) {
 +                  const input = document.querySelector(selector);
 +                  set.call(input, value);
 +                  input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -114,7 +115,7 @@ index 61b5cf1..b08d7a1 100644
 +                [...document.querySelectorAll('.filters button')].find(button => button.textContent === 'Resend codes to unclaimed students').click();
 +                await wait(() => [...document.querySelectorAll('[role=dialog] button')].some(button => button.textContent === 'Resend access code email'));
 +                return 'PASS iOS WKWebView: sign-in, roster and access-code actions at ' + innerWidth + ' CSS px';
-+                """#, arguments: [:], in: nil, contentWorld: .page)
++                """#, arguments: ["demoPassword": demoPassword], in: nil, contentWorld: .page)
 +            writeVerification(result as? String ?? "Missing WebView result")
 +        } catch {
 +            writeVerification(String(describing: error))

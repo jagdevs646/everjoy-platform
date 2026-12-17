@@ -24,6 +24,7 @@ import { router as adminRoutes } from './routes/admin.js';
 
 /** Open the database (SQLite or Postgres), create tables, load the signing secret, and seed. */
 export async function createApp({ demo = false } = {}) {
+  if (demo && !process.env.DEMO_PASSWORD) throw new Error('Set DEMO_PASSWORD before starting demo mode.');
   await db.open();
   await migrate();
   await initAuthSecret();

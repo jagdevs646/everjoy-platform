@@ -41,7 +41,7 @@ const created = nowIso();
 
 beforeAll(async () => {
   await signInAdmin(admin);
-  await admin.post('/api/auth/password').set('x-ej','1').send({current:'Everjoy@123',next:'storage-fixture-password'}).expect(200);
+  await admin.post('/api/auth/password').set('x-ej','1').send({current:process.env.ADMIN_PASSWORD!,next:'storage-fixture-password'}).expect(200);
 });
 
 afterAll(async () => {
