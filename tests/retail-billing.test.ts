@@ -23,11 +23,26 @@ beforeAll(async()=>{
   expect(home.info.upi_id).toBe('');
   serviceId=home.services[0].id;
 });
-const create=async(paymentAt:string)=>(await admin.post('/api/ops/retail/orders').set(retail).send({
-  ...person,items:[{serviceId,weightKg:1,clothesCount:3}],paymentMode:'UPI',paymentAt
-}).expect(201)).body;
+async function scan(client:typeof a) {
+  const {body:{code}}=await client.get('/api/me/retail/qr').expect(200);
+  const {body:{customerProof}}=await admin.post('/api/ops/retail/scan').set(retail).send({code}).expect(200);
+  return customerProof;
+}
+const intake=(paymentAt:string,customerProof?:string)=>admin.post('/api/ops/retail/orders').set(retail).send({
+  ...person,items:[{serviceId,weightKg:1,clothesCount:3}],paymentMode:'UPI',paymentAt,customerProof
+});
+const create=async(paymentAt:string)=>(await intake(paymentAt,await scan(a)).expect(201)).body;
 const toggle=(id:number,open:boolean)=>admin.post('/api/ops/retail/orders/'+id+'/payment-window').set(retail).send({open});
 const list=async()=>(await a.get('/api/me/payment-windows').expect(200)).body.rows;
+
+it('requires account proof before assigning a counter order to a self-registered mobile',async()=>{
+  const missing=await intake('BOOKING').expect(409);
+  expect(missing.body.details.code).toBe('CUSTOMER_SCAN_REQUIRED');
+  const wrongAccount=await intake('BOOKING',await scan(b)).expect(409);
+  expect(wrongAccount.body.details.code).toBe('CUSTOMER_SCAN_REQUIRED');
+  expect((await a.get('/api/me/orders').expect(200)).body.rows).toEqual([]);
+  expect((await a.get('/api/me/pending').expect(200)).body.requests).toEqual([]);
+});
 
 it('preserves the original invoice and limits booking payment to the owner, time and unpaid order',async()=>{
   await settings({billing:{...profile,state:'07'}}).expect(400);

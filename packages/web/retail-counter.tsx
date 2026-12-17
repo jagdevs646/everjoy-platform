@@ -14,7 +14,7 @@ import { DefaultBasketCard, OpsSettings } from './ops';
 import { Scanner, Button, Empty, ErrorNote, Field, Loading, Segmented, Sheet, StatusPill, Switch, UpiQr } from './ui';
 
 type Contact = { name:string; mobile:string; address:string };
-type Customer = Contact & { user_id:number; orders:number; email?:string; created_at:string; last_login?:string; logins:number; rating:number|null; active:number; support?:string; can_support?:boolean; account_type:'GUEST'|'CUSTOMER' };
+type Customer = Contact & { user_id:number; customerProof?:string; orders:number; email?:string; created_at:string; last_login?:string; logins:number; rating:number|null; active:number; support?:string; can_support?:boolean; account_type:'GUEST'|'CUSTOMER' };
 const status=(c:Customer)=>c.account_type==='GUEST'?'Walk-in':c.active?'Active':'On hold';
 const rating=(c:Customer)=>c.rating==null?'–':Number(c.rating).toFixed(1)+' ★';
 const emptyContact = (mobile=''):Contact => ({ name:'', mobile, address:'' });
@@ -206,10 +206,10 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
   const registered=matched?.account_type==='CUSTOMER';
   const [prefilled,setPrefilled]=useState('');
   useEffect(()=>{
-    if(!customer && matched && prefilled!==matched.mobile) {
+    if(!customer && matched && !registered && prefilled!==matched.mobile) {
       setContact({name:matched.name,address:matched.address,mobile:matched.mobile});setPrefilled(matched.mobile);
     }
-  },[customer,matched,prefilled]);
+  },[customer,matched,prefilled,registered]);
   const [items,setItems]=useState<InvoiceLine[]>(()=>[blankLine(booking?.service_id??services[0]?.id)]);
   const [express,setExpress]=useState(false);
   const [paymentMode,setPaymentMode]=useState<'CASH'|'UPI'>('CASH');
@@ -223,7 +223,7 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
   const [refreshQuote,setRefreshQuote]=useState(0);
   const {busy,error,submit}=useFormAction();
   const [price,setPrice]=useState<{params:string;quote?:InvoiceQuote;error?:string}>();
-  const canQuote=validContact(contact) && (!!customer || (!!lookup && !lookup.error && (!matched || prefilled===matched.mobile))) && items.length>0 && items.every(line=>{
+  const canQuote=(!registered || !!(booking || customer?.customerProof)) && validContact(contact) && (!!customer || (!!lookup && !lookup.error && (!matched || prefilled===matched.mobile))) && items.length>0 && items.every(line=>{
     const svc=services.find(s=>s.id===line.serviceId);
     return svc && line.clothesCount>0 && (svc.unit!=='KG' || line.weightKg>0) && (!svc.garment_rates?.length || !!line.garment);
   });
@@ -245,7 +245,7 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
     pending.current=true;
     try {
       const order=await submit(async()=>{
-        try { return await api<Order>('/ops/retail/orders',{body:{...JSON.parse(payload),quotedAmount:validPrice.quote!.amount,requestId:rid.current}}); }
+        try { return await api<Order>('/ops/retail/orders',{body:{...JSON.parse(payload),customerProof:customer?.customerProof,quotedAmount:validPrice.quote!.amount,requestId:rid.current}}); }
         catch (e) {
           if (e instanceof ApiError && e.details?.code==='PRICE_CHANGED') {
             setPrice(undefined);
@@ -266,7 +266,8 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
           setPrefilled('');
         } else setContact(next);
       }} locked={registered} lockMobile={!!customer}/>}
-      {matched && !customer && <p>{registered?translate("Registered customer"):translate("Returning customer")} · {matched.name}</p>}
+      {registered && !customer && <p>{translate("Choose Registered customer and scan the customer’s Everjoy ID to take this order.")}</p>}
+      {matched && !registered && !customer && <p>{translate("Returning customer")} · {matched.name}</p>}
       {lookup?.error && <ErrorNote error={lookup.error} retry={retry}/>}
       <InvoiceItems services={services} items={items} onChange={setItems}
         basket={<DefaultBasketCard value={tag} onChange={setTag} required={settings.card_required} />}/>
@@ -312,7 +313,6 @@ function ScanCustomer({pick}:{pick:(c:Customer)=>void}){
     {scan && <Scanner hint="Scan the customer’s Everjoy ID QR" onResult={scanned}/>}
     <Button icon="camera" busy={busy} onClick={()=>setScan(!scan)}>{scan?'Close camera':'Scan customer ID'}</Button>
     {error && <ErrorNote error={error}/>}
-    <FindCustomer account="CUSTOMER" onPick={pick}/>
   </section>;
 }
 
