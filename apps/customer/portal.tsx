@@ -1,5 +1,5 @@
 import { eventLabel } from '../../packages/web/order-events';
-import {apiUrl} from '../../packages/web/platform';
+import {apiUrl, sessionGeneration} from '../../packages/web/platform';
 import {ThemePicker} from '../../packages/web/theme-picker';
 import {CustomerInvoice} from '../../packages/web/customer-invoice';
 import {CustomerId,ServiceRating} from '../../packages/web/customer-service';
@@ -54,13 +54,27 @@ function writeCache(id: number, h: Home) { try { localStorage.setItem(cacheKey(i
 export function StudentApp({ user, onSignOut, onUser }: { user: User; onSignOut: () => void; onUser: (u: User) => void }) {
   usePhoneNotificationActions();
   const parts = useRoute();
+  const signingOut = useRef(false);
   // Home is polled so "Ready for pickup" shows up without a refresh. The last copy is kept
   // on the phone, so the slip QR still opens with weak network at the counter.
-  const home = useLoad(async () => { const h = await api<Home & { server_time?: number }>('/me/home'); noteServerTime(h.server_time); writeCache(user.id, h); return h; }, [user.id], { every: 30_000 });
+  const home = useLoad(async () => {
+    const session = sessionGeneration();
+    const h = await api<Home & { server_time?: number }>('/me/home');
+    if (!signingOut.current && session === sessionGeneration()) {
+      noteServerTime(h.server_time);
+      writeCache(user.id, h);
+    }
+    return h;
+  }, [user.id], { every: 30_000 });
   const data = home.data ?? readCache(user.id);
   const offline = !home.data && !!data && !!home.error;
 
-  const signOut = () => { try { localStorage.removeItem(cacheKey(user.id)); } catch { /* ignore */ } onSignOut(); };
+  const signOut = () => {
+    // The dashboard can still reload while the shell waits for the logout request.
+    signingOut.current = true;
+    try { localStorage.removeItem(cacheKey(user.id)); } catch { /* ignore */ }
+    onSignOut();
+  };
 
   // Codes the counter is waiting for. Checked every few seconds while the app is open, so the pop-up
   // appears as soon as staff take the order or press "Hand over".
