@@ -1462,6 +1462,45 @@ describe('two-sided register: the student confirms with the code on their phone'
     await post(staff, `/api/ops/orders/${id}/confirm`, { kind: 'DROPOFF', code: await codeOf(p!.key, id, 'DROPOFF') }).expect(200);
   };
 
+  it.each(['single card', 'cards by service'])('requires fresh drop-off and pickup requests after changing %s', async (mode) => {
+    const s = await newStudent();
+    const legacy = mode === 'single card';
+    const original = legacy ? { tagNo: 'BIN710' } : { lineCards: ['BIN710', 'BIN720'] };
+    const replacement = legacy ? { tagNo: 'BIN730' } : { lineCards: ['BIN710', 'BIN730'] };
+    const { db } = await import('../apps/api/db.js');
+    const wash = await db.get<{ id: number }>("SELECT id FROM services WHERE workspace_id=1 AND name='Wash & fold'");
+    const created = legacy
+      ? await order(s.id, 2, 4, original)
+      : await post(staff, '/api/ops/campus/orders', {
+        studentId: s.id, requestId: 'confirm-basket-edit',
+        items: ['BIN710', 'BIN720'].map(tagNo => ({ serviceId: wash!.id, weightKg: 1, clothesCount: 2, tagNo })),
+      });
+    expect(created.status, created.body.error).toBe(201);
+    const id = created.body.id;
+    const path = `/api/ops/orders/${id}`;
+    const edit = (body: object) => staff.patch(`${path}/card`).set('x-ej', '1').send(body);
+    const pickup = { kind: 'PICKUP', returnedCount: 4 };
+    await post(staff, `${path}/confirm-request`, pickup).expect(200);
+    const kinds = ['DROPOFF', 'PICKUP'] as const;
+    const before = await Promise.all(kinds.map(kind => popup(s.agent, id, kind)));
+    before.forEach(p => expect(p?.statement).toContain(legacy ? 'BIN710' : 'BIN710, BIN720'));
+    const unchanged = await edit(original).expect(200);
+    expect(unchanged.body.confirm_requests).toHaveLength(2);
+
+    const edited = await edit(replacement).expect(200);
+    expect(edited.body).toMatchObject({ confirm_requests: [], signoffs: [], status: 'RECEIVED' });
+    for (const [index, kind] of kinds.entries()) {
+      expect(await popup(s.agent, id, kind)).toBeUndefined();
+      await post(staff, `${path}/confirm`, { kind, code: '000000' }).expect(409);
+      await post(staff, `${path}/confirm-request`, kind === 'DROPOFF' ? { kind } : pickup).expect(200);
+      const fresh = await popup(s.agent, id, kind);
+      expect(fresh!.key).not.toBe(before[index]!.key);
+      expect(fresh!.statement).toContain(legacy ? 'BIN730' : 'BIN710, BIN730');
+      const confirmed = await post(staff, `${path}/confirm`, { kind, code: await codeOf(fresh!.key, id, kind) }).expect(200);
+      expect(confirmed.body.signoffs[0]).toMatchObject({ kind, method: 'CODE', statement: expect.stringContaining('BIN730') });
+    }
+  });
+
   it('drop-off: the pop-up shows what the student confirms; staff type the code; the record is fingerprinted', async () => {
     const s = await newStudent();
     const o = await order(s.id, 3, 8);
@@ -1676,6 +1715,8 @@ describe('two-sided register: the student confirms with the code on their phone'
     expect(has((await staff.get('/api/ops/orders?status=DISPUTED')).body.rows, o.body.id)).toBe(true);
     const other = await newStudent();
     expect((await post(other.agent, `/api/me/orders/${o.body.id}/dispute`, { kind: 'DROPOFF', reason: 'not mine' })).status).toBe(404);
+    const edited = await staff.patch(`/api/ops/orders/${o.body.id}/card`).set('x-ej', '1').send({ tagNo: 'BIN740' }).expect(200);
+    expect(edited.body.confirm_requests[0]).toMatchObject({ kind: 'DROPOFF', status: 'DISPUTED' });
     // Recount and correct: the old request goes, the confirmation is reset, staff send a new code.
     expect((await staff.patch(`/api/ops/orders/${o.body.id}`).set('x-ej', '1').send({ weightKg: 3, clothesCount: 9, reason: 'Recounted with the student' })).status).toBe(200);
     expect((await staff.get(`/api/ops/orders/${o.body.id}`)).body).toMatchObject({ dropoff_ack: null, confirm_requests: [] });
