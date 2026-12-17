@@ -91,8 +91,9 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   else if (init.body !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(init.body); }
   const sentWith = sessionGeneration();
   let res: Response;
+  // Native credential headers must stay on the selected server.
   try {
-    res = await fetch(apiUrl(path), { method: init.method || (body ? 'POST' : 'GET'), headers, body, credentials: isApp ? 'omit' : 'same-origin' });
+    res = await fetch(apiUrl(path), { method: init.method || (body ? 'POST' : 'GET'), headers, body, credentials: isApp ? 'omit' : 'same-origin', redirect: isApp ? 'error' : 'follow' });
   } catch {
     throw new ApiError(0, isApp ? `Could not reach the laundry server (${serverAddress().replace(/^https?:\/\//, '')}). Check your internet.` : 'No connection. Check your internet and try again.');
   }
@@ -118,18 +119,27 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   const data = await res.json();
   // A successful sign-in, sign-up, email code or password change starts a new session (new cookie or token).
   // "Check your email for a code" is not a session yet.
-  if ((/^\/auth\/employee\/(login|verify)$/.test(path) && data?.user) || (/^\/auth\/(login|signup|customer-signup|password|otp|claim\/password)$/.test(path) && data && !data.otp_required)) {
-    if (isApp && typeof data.token === 'string') await setToken(data.token);
-    else bumpSession();
-    if (isApp && typeof data.deviceToken === 'string') await setDeviceToken(data.deviceToken);
+  const startsSession = (/^\/auth\/employee\/(login|verify)$/.test(path) && data?.user) || (/^\/auth\/(login|signup|customer-signup|password|otp|claim\/password)$/.test(path) && data && !data.otp_required);
+  // A late reply must not install credentials after a server switch or local sign-out.
+  if (startsSession && (!isApp || sentWith === sessionGeneration())) {
+    if (isApp && typeof data.token === 'string') {
+      await Promise.all([
+        setToken(data.token),
+        typeof data.deviceToken === 'string' ? setDeviceToken(data.deviceToken) : undefined,
+      ]);
+    } else bumpSession();
   }
   return data as T;
 }
 
-/** Sign out: the website clears its cookie on the server; the app forgets its token and shared files. */
+/** Sign out: the website clears its cookie on the server; the app forgets its credentials and shared files. */
 export async function signOutRequest() {
-  await api('/auth/logout', { method: 'POST' }).catch(() => {});
-  await setToken(null);
+  const logout = api('/auth/logout', { method: 'POST' }).catch(() => {});
+  if (isApp) await Promise.all([logout, setToken(null), setDeviceToken(null)]);
+  else {
+    await logout;
+    await setToken(null);
+  }
   clearExportsFolder();
 }
 
@@ -138,7 +148,7 @@ export async function download(path: string, fallbackName: string) {
   if (isApp && !serverAddress()) throw noServer();
   let res: Response;
   try {
-    res = await fetch(apiUrl(path), { headers: authHeaders(), credentials: isApp ? 'omit' : 'same-origin' });
+    res = await fetch(apiUrl(path), { headers: authHeaders(), credentials: isApp ? 'omit' : 'same-origin', redirect: isApp ? 'error' : 'follow' });
   } catch {
     throw new ApiError(0, 'No connection. Check your internet and try again.');
   }

@@ -33,7 +33,8 @@ let generation = 0;
 const TOKEN_KEY = 'ej-token';
 /** App only: proof this phone already confirmed an email code (the website keeps it in an httpOnly cookie). */
 const DEVICE_KEY = 'ej-device';
-let deviceToken: string | null = null;
+let device: { server: string; token: string } | null = null;
+let deviceWrite = Promise.resolve();
 
 /** Load the saved server address and token before the first render. No-op on the website. */
 export async function initPlatform() {
@@ -43,7 +44,16 @@ export async function initPlatform() {
   else if (saved) await Preferences.remove({ key: 'ej-server' });   // a production build drops any old override
   // get() pairs with set() (which stores JSON); the low-level getItem() would return the JSON-quoted text.
   try { const v = await SecureStorage.get(TOKEN_KEY, false, false); token = typeof v === 'string' && v ? v : null; } catch { token = null; }
-  try { const d = await SecureStorage.get(DEVICE_KEY, false, false); deviceToken = typeof d === 'string' && d ? d : null; } catch { deviceToken = null; }
+  // A legacy string has no known issuer. Never attach it to a request.
+  try {
+    const d = await SecureStorage.get(DEVICE_KEY, false, false);
+    if (d && typeof d === 'object' && 'server' in d && d.server === server
+      && 'token' in d && typeof d.token === 'string' && d.token) {
+      device = { server, token: d.token };
+    } else if (d !== null) {
+      await setDeviceToken(null);
+    }
+  } catch { device = null; }
   // Early test builds kept the token in plain Preferences: move it into secure storage once.
   const legacy = (await Preferences.get({ key: TOKEN_KEY })).value;
   if (legacy) {
@@ -84,9 +94,11 @@ export async function setToken(t: string | null) {
 /** Switch a test build to another server. Signs out and forgets offline copies from the old server. */
 export async function setServer(url: string) {
   if (!canChangeServer) throw new Error('This app is locked to the official laundry server.');
-  server = normaliseServer(url);
-  await Preferences.set({ key: 'ej-server', value: server });
-  await setToken(null);
+  const next = normaliseServer(url);
+  const cleared = Promise.all([setToken(null), setDeviceToken(null)]);
+  server = next;
+  await cleared;
+  await Preferences.set({ key: 'ej-server', value: next });
   selectWorkspace('');
   clearOfflineCopies();
 }
@@ -128,19 +140,22 @@ export function authHeaders(): Record<string, string> {
     h['x-ej-client'] = 'app';
     h['x-ej-customer'] = '1';
     if (token) h.Authorization = `Bearer ${token}`;
-    if (deviceToken) h['x-ej-device'] = deviceToken;
+    if (device?.server === server) h['x-ej-device'] = device.token;
   }
   return h;
 }
 
 /** Remember that this phone confirmed an email code (app only). */
 export async function setDeviceToken(t: string | null) {
-  deviceToken = t;
   if (!isApp) return;
-  try {
-    if (t) await SecureStorage.set(DEVICE_KEY, t, false, false, KeychainAccess.whenUnlockedThisDeviceOnly);
+  const next = t ? { server, token: t } : null;
+  device = next;
+  // Finish earlier writes before removal so a pending save can't restore a forgotten proof.
+  deviceWrite = deviceWrite.then(async () => {
+    if (next) await SecureStorage.set(DEVICE_KEY, next, false, false, KeychainAccess.whenUnlockedThisDeviceOnly);
     else await SecureStorage.remove(DEVICE_KEY, false);
-  } catch { /* the code is simply asked again next time */ }
+  }).catch(() => { /* secure storage unavailable */ });
+  await deviceWrite;
 }
 
 /** Check a server address answers like an Everjoy server before saving it. */
