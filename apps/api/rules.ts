@@ -66,6 +66,8 @@ export const settingsSchema = z.object({
       if (b.from > b.to || b.from < x.from || b.to > x.to) bad(`Cards not to use (${formatCard(x, b.from)}${b.to !== b.from ? ` – ${formatCard(x, b.to)}` : ''}) must be inside the series ${seriesLabel(x)}.`);
     }
   })).max(20).superRefine((list, ctx) => {
+    // Zod can continue after a size or range error. Only compare valid lists (at most 190 pairs).
+    if (ctx.issues.length) return;
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const same = seriesClash(list[i], list[j]);
       if (same) ctx.addIssue({ code: 'custom', params: { whole: true }, message: `Card series ${seriesLabel(list[i])} and ${seriesLabel(list[j])} can give the same card no. (${same}). Change the letters or the numbers so they can’t be mixed up.` });
@@ -328,9 +330,47 @@ function seriesClash(a: CardSeries, b: CardSeries) {
   const [pa, pb, sa, sb] = [a.prefix, b.prefix, a.suffix, b.suffix].map(looseCard);
   if (!textFits(pa, pb, false) || !textFits(sa, sb, true)) return null;
   if (pa === pb && sa === sb) return Math.max(a.from, b.from) <= Math.min(a.to, b.to) ? formatCard(a, Math.max(a.from, b.from)) : null;
-  // Rare (e.g. "H" and "H1"): try every card of the smaller series.
-  const [p, q] = a.to - a.from <= b.to - b.from ? [a, b] : [b, a];
-  for (let n = p.from; n <= p.to; n++) if (seriesNumber(q, looseCard(formatCard(p, n))) !== null) return formatCard(p, n);
+  // Preserve the existing check: format the smaller series and test what the other accepts.
+  const [p, q, pp, ps, qp, qs] = a.to - a.from <= b.to - b.from
+    ? [a, b, pa, sa, pb, sb] as const : [b, a, pb, sb, pa, sa] as const;
+  // Each series has at most six formatted widths, regardless of the size of its range.
+  widths: for (let width = Math.max(p.pad, String(p.from).length); width <= Math.max(p.pad, String(p.to).length); width++) {
+    const pEnd = pp.length + width;
+    const qEnd = pEnd + ps.length - qs.length;
+    const qWidth = qEnd - qp.length;
+    if (qWidth < 1 || qWidth > 9) continue;
+
+    // Line up the fixed text and digit slots. The slots shared by both numbers
+    // form one run; all other positions must have a compatible fixed character.
+    const pPattern = pp + '?'.repeat(width) + ps;
+    const qPattern = qp + '?'.repeat(qWidth) + qs;
+    let card = '', shared = 0, sharedEnd = 0;
+    for (let i = 0; i < pPattern.length; i++) {
+      const x = pPattern[i], y = qPattern[i];
+      if (x === '?' && y === '?') {
+        card += '0';
+        shared++;
+        sharedEnd = i + 1;
+      } else if (x === '?' || y === '?') {
+        const digit = x === '?' ? y : x;
+        if (!/^\d$/.test(digit)) continue widths;
+        card += digit;
+      } else {
+        if (x !== y) continue widths;
+        card += x;
+      }
+    }
+
+    // Both numbers are base + sharedDigits * step. Intersect their allowed
+    // values of sharedDigits, retaining p's width and the first matching card.
+    const pBase = Number(card.slice(pp.length, pEnd)), qBase = Number(card.slice(qp.length, qEnd));
+    const pStep = shared ? 10 ** (pEnd - sharedEnd) : 1, qStep = shared ? 10 ** (qEnd - sharedEnd) : 1;
+    const pMin = Math.max(p.from, width > p.pad && width > 1 ? 10 ** (width - 1) : 0);
+    const pMax = Math.min(p.to, 10 ** width - 1);
+    const lo = Math.max(0, Math.ceil((pMin - pBase) / pStep), Math.ceil((q.from - qBase) / qStep));
+    const hi = Math.min(10 ** shared - 1, Math.floor((pMax - pBase) / pStep), Math.floor((q.to - qBase) / qStep));
+    if (lo <= hi) return formatCard(p, pBase + lo * pStep);
+  }
   return null;
 }
 
