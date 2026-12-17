@@ -182,4 +182,27 @@ describe('registered retail accounts', () => {
     const guestRow = await db.get('SELECT claim_hash,claim_expires_at FROM customers WHERE user_id=?', [guest]);
     expect(guestRow).toEqual({ claim_hash:null, claim_expires_at:null });
   });
+
+  it.each(['new customer', 'guest claim'])('blocks pending retail registration for a %s during a pause', async kind => {
+    await setEmailCodes(true);
+    const data = account(kind === 'guest claim' ? '9876120006' : '9876120005');
+    const existing = kind === 'guest claim' ? await guestOrder(data.mobile) : undefined;
+    const claimCode = existing && (await admin.post(prefix + '/ops/customers/' + existing.guest + '/claim-code').set(retail).expect(200)).body.code;
+    const browser = request.agent(app);
+    const pending = await signup(browser, { ...data, claimCode }).expect(202);
+    const code = codeFor(data.email);
+    const setStatus = (status: string) => admin.patch(prefix + '/admin/workspaces/2').set(retail).send({ status }).expect(200);
+    await setStatus('PAUSED');
+    try {
+      const blocked = await otp(browser, pending.body.challenge, code).expect(409);
+      expect(blocked.body.error).toBe('Registration is paused for this location.');
+      expect(blocked.headers['set-cookie']).toBeUndefined();
+      const record = await db.get(`SELECT u.account_type, c.email, c.claim_hash FROM customers c
+        JOIN users u ON u.id=c.user_id WHERE c.workspace_id=2 AND c.mobile=?`, [data.mobile]);
+      if (existing) expect(record).toMatchObject({ account_type: 'GUEST', email: null, claim_hash: expect.any(String) });
+      else expect(record).toBeUndefined();
+    } finally {
+      await setStatus('ACTIVE');
+    }
+  });
 });

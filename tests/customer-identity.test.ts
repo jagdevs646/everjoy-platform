@@ -69,25 +69,49 @@ it('cannot sign in an employee, a walk-in or a customer from another outlet',asy
   await login(2,same.mobile,'outlet-pass').expect(401);
 });
 
-it('binds one-time login and password recovery to the original location, contact and account', async () => {
+it('binds one-time login and recovery to the original location, contact and account even during a pause', async () => {
   const started = await auth('login/otp',north,{loginId:'north-login'}).expect(200);
   expect(started.body.user).toBeUndefined();
   const verification = {challenge:started.body.challenge,code:emailCode()};
-  await auth('otp',1,verification).expect(410);
-  const signed = await auth('otp',null,verification).expect(200);
-  expect(signed.body.user.id).toBe(accountIds.get(north));
-  await auth('otp',null,verification).expect(410);
-  const reset = await auth('forgot',north,{loginId:same.email}).expect(200);
-  const submission = {challenge:reset.body.challenge,code:emailCode(),newPassword:'changed-pass'};
-  await auth('otp',1,submission).expect(410);
-  const saved = await auth('otp',north,submission).expect(200);
-  expect(saved.body.user.id).toBe(accountIds.get(north));
+  await db.run("UPDATE workspaces SET status='PAUSED' WHERE id=?",[north]);
+  try {
+    await auth('otp',1,verification).expect(410);
+    const signed = await auth('otp',null,verification).expect(200);
+    expect(signed.body.user.id).toBe(accountIds.get(north));
+    await auth('otp',null,verification).expect(410);
+    const reset = await auth('forgot',north,{loginId:same.email}).expect(200);
+    const submission = {challenge:reset.body.challenge,code:emailCode(),newPassword:'changed-pass'};
+    await auth('otp',1,submission).expect(410);
+    const saved = await auth('otp',north,submission).expect(200);
+    expect(saved.body.user.id).toBe(accountIds.get(north));
+  } finally {
+    await db.run("UPDATE workspaces SET status='ACTIVE' WHERE id=?",[north]);
+  }
   await login(1,same.idCardNo,'pass-for-1').expect(200);
   await login(north,'NORTH-LOGIN','changed-pass').expect(200);
   const stale = await auth('login/otp',north,{loginId:same.email}).expect(200);
   await db.run('UPDATE students SET email_verified_at=NULL WHERE user_id=?',[accountIds.get(north)!]);
   await auth('otp',null,{challenge:stale.body.challenge,code:emailCode()}).expect(410);
   await auth('forgot',north,{loginId:same.email}).expect(409);
+});
+
+it('blocks pending campus registration during a pause', async () => {
+  const hostel = await db.get<{id:number}>('SELECT id FROM hostels WHERE workspace_id=1 ORDER BY id LIMIT 1');
+  const data = {...same,idCardNo:'PAUSE-100',email:'pending@uni.test',hostelId:hostel!.id,password:'pending-pass'};
+  const setStatus = (status:string) => db.run('UPDATE workspaces SET status=? WHERE id=1',[status]);
+  await db.run("UPDATE workspace_settings SET value='true' WHERE workspace_id=1 AND key='student_email_otp'");
+  try {
+    const started = await auth('signup',1,data).expect(202);
+    const code = emailCode();
+    await setStatus('PAUSED');
+    const blocked = await auth('otp',null,{challenge:started.body.challenge,code}).expect(409);
+    expect(blocked.body.error).toBe('Registration is paused for this location.');
+    expect(blocked.headers['set-cookie']).toBeUndefined();
+    expect(await db.get('SELECT id FROM users WHERE workspace_id=1 AND login_id=?',[data.idCardNo])).toBeUndefined();
+  } finally {
+    await setStatus('ACTIVE');
+    await db.run("UPDATE workspace_settings SET value='false' WHERE workspace_id=1 AND key='student_email_otp'");
+  }
 });
 
 it('sends SMS only to the registered number and refuses a changed number',async()=>{

@@ -2,6 +2,7 @@ import { removePushSession } from '../push.js';
 import { findCustomer, normaliseLogin, otpDestination } from '../customer-identity.js';
 import { customerClaim, customerProfile, registerCustomer, requireRetail, type CustomerRegistration } from '../customer-accounts.js';
 import { currentWorkspace, workspaceId } from '../workspace-context.js';
+import { checkRegistrationLocation } from '../workspaces.js';
 import crypto from 'node:crypto';
 import { Request, Response, Router } from 'express';
 import bcrypt from 'bcryptjs';
@@ -239,6 +240,7 @@ async function createStudent(d: NewStudent, emailVerified: boolean) {
   if (await db.get("SELECT 1 AS ok FROM users WHERE role='STUDENT' AND login_id = ?", [d.idCardNo])) throw new HttpError(409, ALREADY_REGISTERED);
   try {
     return await db.tx(async () => {
+      await checkRegistrationLocation();
       const userId = await insertId(`INSERT INTO users (workspace_id, role, login_id, name, mobile, password_hash, created_at) VALUES (${workspaceId()}, 'STUDENT',?,?,?,?,?)`,
         [d.idCardNo, d.name, d.mobile, d.passwordHash, nowIso()]);
       await db.run(`INSERT INTO students (workspace_id, user_id, id_card_no, hostel_id, room_no, email, email_verified_at) VALUES (${workspaceId()}, ?,?,?,?,?,?)`,
