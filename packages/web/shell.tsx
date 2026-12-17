@@ -1,11 +1,11 @@
 import {Downloads} from './app-downloads';
 import { useRoute } from './lib';
 import { initializeLanguage, translate, useLanguage } from './i18n';
-import { type ComponentType, Suspense, useCallback, useEffect, useState } from 'react';
+import { type ComponentType, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiError, onSignedOut, signOutRequest, User } from './api';
+import { api, ApiError, hasPendingBrowserSignOut, onSignedOut, signOutRequest, User } from './api';
 import { ChangePassword } from './change-password';
-import { clearOfflineCopies, getToken, selectWorkspace, initPlatform, isApp, serverAddress } from './platform';
+import { clearOfflineCopies, getToken, selectWorkspace, initPlatform, isApp, serverAddress, sessionGeneration } from './platform';
 import { Brand, Button, Icon, Loading, Toasts } from './ui';
 // Fonts ship with the site and inside the app, so it looks right offline and makes no third-party requests.
 import '@fontsource-variable/archivo/wdth.css';
@@ -74,16 +74,53 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
   const setUser = useCallback((u: User | null) => { rememberUser(u); setUserState(u); }, []);
   // The server could not be reached at launch while a session may still be valid (e.g. counter Wi-Fi reconnecting).
   const [unreachable, setUnreachable] = useState(false);
+  const [signingOut, setSigningOut] = useState<'working' | 'pending' | null>(null);
+  const signOutInFlight = useRef(false);
+
+  const signOut = useCallback(async () => {
+    if (signOutInFlight.current) return;
+    signOutInFlight.current = true;
+    const finishLocalSignOut = () => {
+      selectWorkspace('');
+      clearOfflineCopies();
+      setUnreachable(false);
+      window.location.hash = '/';
+      setUser(null);
+    };
+    try {
+      if (!isApp) {
+        setSigningOut('working');
+        finishLocalSignOut();
+      }
+      await signOutRequest();
+      finishLocalSignOut();
+      setSigningOut(null);
+    } catch {
+      setSigningOut('pending');
+    } finally {
+      signOutInFlight.current = false;
+    }
+  }, [setUser]);
+
+  const retrySignOut = useCallback(() => {
+    if (hasPendingBrowserSignOut()) void signOut();
+    else setSigningOut(null); // Another tab already completed the sign-out.
+  }, [signOut]);
 
   const checkSession = useCallback(() => {
+    if (hasPendingBrowserSignOut()) { void signOut(); return; }
+    const sentWith = sessionGeneration();
+    const isStale = () => !isApp && (sentWith !== sessionGeneration() || hasPendingBrowserSignOut());
     api<{ user: User | null }>('/auth/me')
       .then(r => {
+        if (isStale()) return;
         setUnreachable(false);
         // Signed out on the server (password reset, signed out elsewhere): don't keep saved slips on this phone.
         if (!r?.user) clearOfflineCopies();
         setUser(r?.user ?? null);
       })
       .catch(e => {
+        if (isStale()) return;
         // Only a definite answer (e.g. not signed in) means signed out; no network or a server error (5xx) means "try again".
         const temporary = e instanceof ApiError && (e.status === 0 || e.status >= 500);
         if (!temporary) { clearOfflineCopies(); setUnreachable(false); setUserState(null); return; }
@@ -95,7 +132,7 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
         setUnreachable(false);
         setUserState(null);
       });
-  }, [setUser, site]);
+  }, [setUser, signOut, site]);
 
   useEffect(() => {
     checkSession();
@@ -104,20 +141,12 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
 
   // Retry by itself when the connection comes back, and every 15 s while waiting.
   useEffect(() => {
-    if (!unreachable) return;
-    const t = window.setInterval(checkSession, 15_000);
-    window.addEventListener('online', checkSession);
-    return () => { window.clearInterval(t); window.removeEventListener('online', checkSession); };
-  }, [unreachable, checkSession]);
-
-  const signOut = useCallback(async () => {
-    await signOutRequest();
-    selectWorkspace('');
-    clearOfflineCopies();
-    setUnreachable(false);
-    window.location.hash = '/';
-    setUser(null);
-  }, [setUser, site]);
+    if (!unreachable && signingOut !== 'pending') return;
+    const retry = signingOut === 'pending' ? retrySignOut : checkSession;
+    const t = window.setInterval(retry, 15_000);
+    window.addEventListener('online', retry);
+    return () => { window.clearInterval(t); window.removeEventListener('online', retry); };
+  }, [unreachable, signingOut, checkSession, retrySignOut]);
 
   const [page, sub] = useRoute();
   const theme: Theme = site !== 'customer' ? site
@@ -126,7 +155,16 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
   useTheme(theme);
 
   let body;
-  if (unreachable && !user) body = <Unreachable onRetry={checkSession} onSignOut={signOut} />;
+  if (signingOut === 'working') body = <div className="boot"><Loading label={translate("Signing out…")} /></div>;
+  else if (signingOut === 'pending') body = <div className="boot unreachable">
+    <div className="unreachable-card">
+      <Brand />
+      <h1>{translate("Sign out is incomplete")}</h1>
+      <p>{translate("Check the Wi-Fi or mobile data. This page tries again by itself when the connection is back.")}</p>
+      <Button tone="primary" icon="refresh" block onClick={retrySignOut}>{translate("Try again")}</Button>
+    </div>
+  </div>;
+  else if (unreachable && !user) body = <Unreachable onRetry={checkSession} onSignOut={signOut} />;
   else if (user === undefined) body = <div className="boot"><Loading label={translate("Opening Everjoy")} /></div>;
   else if (!user && !isApp && page==='downloads') body=<Downloads site={site}/>;
   else if (!user) body = <Login onSignedIn={u => { selectWorkspace(''); if (u.role !== 'ADMIN' || !window.location.hash.startsWith('#/w/')) window.location.hash = '/'; setUser(u); }} />;
