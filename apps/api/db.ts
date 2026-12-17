@@ -76,6 +76,8 @@ class Mutex {
 
 /* ------------------------------------------------------------------ SQLite */
 
+const SQLITE_STATEMENT_CACHE_LIMIT = 256;
+
 async function sqliteDriver(file: string): Promise<Driver> {
   const { default: Database } = await import('better-sqlite3');
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -84,10 +86,18 @@ async function sqliteDriver(file: string): Promise<Driver> {
   conn.pragma('synchronous = NORMAL');    // safe with WAL, much faster commits
   conn.pragma('busy_timeout = 5000');
   conn.pragma('foreign_keys = ON');
-  const cache = new Map<string, any>();
+  const cache = new Map<string, ReturnType<typeof conn.prepare<unknown[]>>>();
   const exec: Query = async (sql, params) => {
     let stmt = cache.get(sql);
-    if (!stmt) { stmt = conn.prepare(sql); cache.set(sql, stmt); }
+    if (!stmt) {
+      stmt = conn.prepare(sql);
+      // Drop the oldest reference so distinct SQL cannot grow the cache indefinitely.
+      if (cache.size >= SQLITE_STATEMENT_CACHE_LIMIT) {
+        const oldest = cache.keys().next();
+        if (!oldest.done) cache.delete(oldest.value);
+      }
+      cache.set(sql, stmt);
+    }
     if (stmt.reader) { const rows = stmt.all(...params) as Row[]; return { rows, changes: rows.length }; }
     const info = stmt.run(...params);
     return { rows: [], changes: info.changes };

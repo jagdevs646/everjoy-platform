@@ -408,6 +408,24 @@ describe('hosting-safe storage and concurrency', () => {
 });
 
 describe('odd input behaves the same on SQLite and Postgres', () => {
+  it('paginates filtered orders in descending order and keeps the full count', async () => {
+    const student = await newStudent();
+    const older = await order(student.id, 1, 2).expect(201);
+    const newer = await order(student.id, 1, 2).expect(201);
+    const page = (limit: number, offset: number) => staff.get('/api/ops/orders')
+      .query({ q: student.idCardNo, limit, offset }).expect(200);
+    for (const [limit, offset, ids] of [
+      [2, 0, [newer.body.id, older.body.id]],
+      [1, 0, [newer.body.id]],
+      [1, 1, [older.body.id]],
+      [1, 2, []],
+    ] as const) {
+      const { body } = await page(limit, offset);
+      expect(body.rows.map((row: { id: number }) => row.id)).toEqual(ids);
+      expect(body.total).toBe(2);
+    }
+  });
+
   it('search treats % and backslash literally and never errors', async () => {
     const all = await staff.get('/api/ops/orders?limit=500');
     expect(all.body.total).toBeGreaterThan(0);

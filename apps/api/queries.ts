@@ -74,7 +74,7 @@ export async function listOrders(f: OrderFilters) {
   const { sql, p } = orderWhere(f, now);
   const limit = Math.min(Math.max(Math.trunc(Number(f.limit)) || 50, 1), 5000);
   const offset = Math.max(Math.trunc(Number(f.offset)) || 0, 0);
-  const rows = await db.all(`SELECT ${ORDER_COLS} ${ORDER_FROM} ${sql} ORDER BY o.id DESC LIMIT ${limit} OFFSET ${offset}`, [now, ...p]);
+  const rows = await db.all(`SELECT ${ORDER_COLS} ${ORDER_FROM} ${sql} ORDER BY o.id DESC LIMIT ? OFFSET ?`, [now, ...p, limit, offset]);
   const total = (await db.get<{ c: number }>(`SELECT COUNT(*) AS c ${ORDER_FROM} ${sql}`, p))!.c;
   return { rows, total };
 }
