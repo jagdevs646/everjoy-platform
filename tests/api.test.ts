@@ -346,6 +346,20 @@ describe('complaints, announcements, export', () => {
     expect(mine.body.rows[0].updates.at(-1).message).toBe('Found it, please collect.');
   });
 
+  it('rejects non-scalar complaint order IDs and accepts an empty order ID', async () => {
+    const s = await newStudent();
+    const o = await order(s.id);
+    const fields = { category: 'Other', description: 'A general laundry concern' };
+    const url = '/api/me/complaints';
+    const upload = () => s.agent.post(url).set('x-ej', '1').field(fields);
+
+    await upload().field('orderId[0]', String(o.body.id)).expect(400, { error: 'Nested form fields are not allowed.' });
+    await post(s.agent, url, { ...fields, orderId: [o.body.id] }).expect(400);
+    const complaint = await upload().field('orderId', '').expect(201);
+    expect(complaint.body.order_id).toBeNull();
+    expect((await s.agent.get(url).expect(200)).body.rows).toHaveLength(1);
+  });
+
   it('announcements reach every active student', async () => {
     const s = await newStudent();
     await post(admin, '/api/admin/announcements', { title: 'Closed Sunday', body: 'Machine servicing day.' });
