@@ -47,7 +47,7 @@ router.get('/public/info', handle(async (_req, res) => {
     max_kg_per_order: s.max_kg_per_order,
     counter_hours: s.counter_hours,
     // Registration asks for the university email when sign-in codes are on.
-    email_codes: await studentOtpOn(),
+    email_codes: s.student_email_otp,
     email_domain: s.student_email_domain,
     dropoff_from: s.dropoff_from, dropoff_to: s.dropoff_to, pickup_from: s.pickup_from, pickup_to: s.pickup_to,
   });
@@ -116,7 +116,7 @@ router.post('/auth/login', handle(async (req, res) => {
   const customer = u.account_type === 'CUSTOMER';
   if (customer) requireCustomerClient(req);
   // Email a code on a device that has not previously been confirmed.
-  if (u.email && (customer ? (await getSettings()).student_email_otp : await studentOtpOn()) && !isTrustedDevice(req, u.id, u.token_version)) {
+  if (u.email && (await getSettings()).student_email_otp && !isTrustedDevice(req, u.id, u.token_version)) {
     codeSendLimit(req, 'login');
     return res.json(await startChallenge('LOGIN', u.email, u.id, { v: u.token_version }));
   }

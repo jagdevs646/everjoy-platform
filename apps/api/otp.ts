@@ -15,7 +15,7 @@ import { sendSms } from './sms.js';
 import crypto from 'node:crypto';
 import { db } from './db.js';
 import { HttpError, nowIso } from './util.js';
-import { maskEmail, mailUsable, sendMail } from './mail.js';
+import { maskEmail, sendMail } from './mail.js';
 import { getSettings } from './rules.js';
 import { hit, overLimit } from './auth.js';
 
@@ -69,9 +69,9 @@ const RESEND_AFTER_MS = 30_000;
 const hash = (id: string, code: string) => crypto.createHash('sha256').update(`${id}:${code}`).digest('hex');
 const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
 
-/** Students must confirm new devices with an email code (setting on, email can be sent). */
+/** Whether campus policy requires email codes, regardless of delivery availability. */
 export async function studentOtpOn() {
-  return (await getSettings()).student_email_otp && mailUsable();
+  return (await getSettings()).student_email_otp;
 }
 
 /** Is this a valid university email under the admin's domain rule (if any)? */

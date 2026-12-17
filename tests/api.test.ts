@@ -1,7 +1,7 @@
 import { signInAdmin, signInStaff } from './sign-in.js';
 import crypto from 'node:crypto';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import ExcelJS from 'exceljs';
 import QRCode from 'qrcode';
 import { createApp } from '../apps/api/app.js';
@@ -795,6 +795,32 @@ describe('upload hardening', () => {
 });
 
 describe('university email codes', () => {
+  it.each(['BREVO_API_KEY', 'MAIL_FROM'])('still requires email verification when production lacks %s', async missing => {
+    const student = await newStudent();
+    const login = { loginId: student.idCardNo, password: 'secret12' };
+    const idCardNo = `MAIL${++seq}`;
+    const signup = { idCardNo, name: 'Mail Unavailable', mobile: `98765${String(seq).padStart(5, '0')}`, email: `${idCardNo.toLowerCase()}@uni.test`, hostelId, roomNo: '3', password: 'secret12', selfRegistration: true };
+    const fresh = request.agent(app);
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('BREVO_API_KEY', missing === 'BREVO_API_KEY' ? '' : 'fixture');
+    vi.stubEnv('MAIL_FROM', missing === 'MAIL_FROM' ? '' : 'office@uni.test');
+    try {
+      const info = await fresh.get('/api/public/info').set('x-ej-workspace', '1').expect(200);
+      expect(info.body.email_codes).toBe(true);
+      for (const [path, body] of [['/api/auth/login', login], ['/api/auth/signup', signup]] as const) {
+        const blocked = await post(fresh, path, body).expect(503);
+        expect(blocked.body.details.code).toBe('OTP_UNAVAILABLE');
+        expect(blocked.headers['set-cookie']).toBeUndefined();
+      }
+      await post(student.agent, '/api/auth/login', login).expect(200);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    // Retrying the same registration starts verification instead of finding an existing account.
+    const retried = await post(fresh, '/api/auth/signup', signup).expect(202);
+    expect(retried.body.purpose).toBe('SIGNUP');
+  });
+
   it('a new browser needs the emailed code; a trusted one does not', async () => {
     const s = await newStudent();
     const fresh = request.agent(app);
