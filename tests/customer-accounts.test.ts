@@ -65,7 +65,10 @@ describe('registered retail accounts', () => {
     vi.stubEnv('MAIL_FROM', '');
     try {
       const browser = request.agent(app);
-      const created = await signup(browser, account('9876120099')).expect(201);
+      const data = { ...account('9876120099'), password: 'é'.repeat(36) }; // 72 UTF-8 bytes
+      const oversized = await signup(browser, { ...data, password: data.password + 'x' }).expect(400);
+      expect(oversized.body.error).toContain('72 bytes');
+      const created = await signup(browser, data).expect(201);
       expect(created.body.user.account_type).toBe('CUSTOMER');
       const existing = await guestOrder('9876120098');
       const attempt = await signup(request.agent(app), account('9876120098')).expect(409);

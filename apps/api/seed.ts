@@ -16,6 +16,7 @@ export async function ensureAdmin(demo: boolean) {
   const fromEnv = process.env.ADMIN_PASSWORD;
   const generated = !fromEnv && process.env.NODE_ENV === 'production';
   const password = fromEnv || (generated ? crypto.randomBytes(9).toString('base64url') : DEMO_PASSWORD);
+  if (bcrypt.truncates(password)) throw new Error('ADMIN_PASSWORD exceeds 72 bytes.');
   await db.run(`INSERT INTO users (role, login_id, name, password_hash, must_change_password, created_at) VALUES ('ADMIN','ADMIN',?,?,?,?)`,
     // Only a local demo skips the forced change; any real server makes the admin choose a password.
     [demo ? 'Asha Nair' : 'Laundry Admin', await bcrypt.hash(password, 10), demo && process.env.NODE_ENV !== 'production' ? 0 : 1, nowIso()]);
