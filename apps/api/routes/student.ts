@@ -244,11 +244,11 @@ const activeOnly = (req: Request, _res: Response, next: NextFunction) =>
 router.post('/me/complaints', activeOnly, photoUpload.single('photo'), handle(async (req, res) => {
   const user = me(req);
   const b = parse(z.object({
-    orderId: z.union([z.literal(''), z.coerce.number().int().positive()]).optional(),
+    orderId: z.union([z.literal(''), z.union([z.string().max(4 * 1024), z.number()]).pipe(z.coerce.number<string | number>().int().positive())]).optional(),
     category: z.enum(COMPLAINT_CATEGORIES, { error: 'Choose what went wrong' }),
     description: zText(5, 1000),
   }), req.body);
-  const orderId = b.orderId ? Number(b.orderId) : null;
+  const orderId = b.orderId || null;
   const id = await db.tx(async () => {
     // One complaint at a time per student, so two quick submissions can't both slip past the open limit.
     await db.lockRow('users', user.id);

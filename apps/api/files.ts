@@ -15,7 +15,7 @@ const types: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png
 export const photoUpload = multer({
   storage: multer.memoryStorage(),
   // Every multipart part is bounded, not just the file: text fields are kept in memory too.
-  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 10, fieldSize: 4 * 1024, fieldNameSize: 64, parts: 12, headerPairs: 50 },
+  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 10, fieldSize: 4 * 1024, fieldNameSize: 64, fieldNestingDepth: 0, parts: 12, headerPairs: 50 },
   fileFilter: (_req, file, cb) => (types[file.mimetype] ? cb(null, true) : cb(new HttpError(400, 'Only photos (JPG, PNG, WEBP, HEIC) can be attached.'))),
 });
 
