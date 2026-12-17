@@ -163,10 +163,11 @@ employeeLoginRouter.post('/auth/employee/login', handle((req, res) => outsideWor
   const { portal, login, password, mode } = parse(loginSchema, req.body);
   if (portal === 'admin' && mode === 'otp') throw invalid();
   if (limited(`employee-login:${req.ip}`, 90, windowMs)) throw blocked();
-  const u = await findEmployee(portal, login);
-  const allowed = u?.active && await canUsePortal(u.id, portal);
+  const employee = await findEmployee(portal, login);
   const id = crypto.randomBytes(32).toString('base64url');
   if (mode !== 'password') {
+    const u = employee;
+    const allowed = u?.active && await canUsePortal(u.id, portal);
     if (!smsUsable() && !mailUsable()) throw unavailable();
     if (limited('employee-send:' + req.ip, 20, windowMs)) throw blocked();
     // Do not reveal whether a given email or phone belongs to an employee.
@@ -183,12 +184,25 @@ employeeLoginRouter.post('/auth/employee/login', handle((req, res) => outsideWor
     return res.json({ challenge: id, mfa: false });
   }
 
-  if (u) await checkFailures(u.id);
-  const matches = await bcrypt.compare(password ?? '', u?.password_hash ?? dummyHash);
-  if (!u || !allowed || !password || !matches || expired(u)) {
-    if (u) await log(u.id, portal, 'PASSWORD', 'FAILED');
+  if (!employee) {
+    await bcrypt.compare(password ?? '', dummyHash);
     throw invalid();
   }
+  const u = await db.tx(async () => {
+    // Use the same account lock as code verification: both paths share the failure budget.
+    await db.lockRow('users', employee.id);
+    const current = await findEmployee(portal, login);
+    if (current?.id !== employee.id) return null;
+    await checkFailures(current.id);
+    const allowed = current.active && await canUsePortal(current.id, portal);
+    const matches = await bcrypt.compare(password ?? '', current.password_hash);
+    if (!allowed || !password || !matches || expired(current)) {
+      await log(current.id, portal, 'PASSWORD', 'FAILED');
+      return null;   // Commit the failure before returning an authentication error.
+    }
+    return current;
+  });
+  if (!u) throw invalid();
   if (u.role === 'ADMIN') {
     // Also require MFA when an administrator enters via the counter portal.
     const enrolled = await factor(u.id);
