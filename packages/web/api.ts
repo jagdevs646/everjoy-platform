@@ -1,5 +1,5 @@
 import { translate } from './i18n';
-import { apiUrl, authHeaders, bumpSession, clearExportsFolder, EXPORTS_DIR, getToken, isApp, serverAddress, sessionGeneration, setDeviceToken, setToken } from './platform';
+import { apiUrl, authHeaders, bumpSession, clearExportsFolder, EXPORTS_DIR, getToken, isApp, serverAddress, sessionGeneration, setCredentials } from './platform';
 
 export type Role = 'ADMIN' | 'STAFF' | 'STUDENT';
 export type AccountTag = 'campus' | 'retail' | 'walk_in';
@@ -80,7 +80,10 @@ export const onSignedOut = (fn: () => void) => { listeners.add(fn); return () =>
 const noServer = () => new ApiError(0, 'This app has no laundry server address yet. Set it on the sign-in screen, or ask the laundry office.');
 
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; form?: FormData; as?: 'blob'; workspace?: string } = {}): Promise<T> {
-  if (isApp && !serverAddress()) throw noServer();
+  const destination = serverAddress();
+  if (isApp && !destination) throw noServer();
+  const url = apiUrl(path);
+  const sentWith = sessionGeneration();
   const headers = authHeaders();
   if (init.workspace !== undefined) {
     if (init.workspace) headers['x-ej-workspace'] = init.workspace;
@@ -89,18 +92,18 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   let body: BodyInit | undefined;
   if (init.form) body = init.form;
   else if (init.body !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(init.body); }
-  const sentWith = sessionGeneration();
   let res: Response;
   try {
-    res = await fetch(apiUrl(path), { method: init.method || (body ? 'POST' : 'GET'), headers, body, credentials: isApp ? 'omit' : 'same-origin' });
+    res = await fetch(url, { method: init.method || (body ? 'POST' : 'GET'), headers, body, credentials: isApp ? 'omit' : 'same-origin', redirect: isApp ? 'error' : 'follow' });
   } catch {
-    throw new ApiError(0, isApp ? `Could not reach the laundry server (${serverAddress().replace(/^https?:\/\//, '')}). Check your internet.` : 'No connection. Check your internet and try again.');
+    throw new ApiError(0, isApp ? `Could not reach the laundry server (${destination.replace(/^https?:\/\//, '')}). Check your internet.` : 'No connection. Check your internet and try again.');
   }
   // A 401 only ends the session it was sent with. If someone signed in again or changed their
   // password while this request was in flight, the newer session stays.
   if (res.status === 401 && sentWith === sessionGeneration() && !path.startsWith('/auth/login')) {
-    if (isApp && getToken()) await setToken(null);
+    const cleared = isApp && getToken() ? setCredentials(null) : undefined;
     if (!path.startsWith('/auth/')) listeners.forEach(fn => fn());
+    await cleared;
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -116,21 +119,36 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   const type = res.headers.get('content-type') || '';
   if (!type.includes('application/json')) throw new ApiError(res.status, 'The laundry server sent an unexpected reply. Check the server address.');
   const data = await res.json();
+  const checkAuthContext = (expected: number) => {
+    if (destination !== serverAddress() || expected !== sessionGeneration()) {
+      throw new ApiError(409, 'The server or session changed. Please try again.');
+    }
+  };
+  if (isApp && path.startsWith('/auth/') && path !== '/auth/me') checkAuthContext(sentWith);
   // A successful sign-in, sign-up, email code or password change starts a new session (new cookie or token).
   // "Check your email for a code" is not a session yet.
   if ((/^\/auth\/employee\/(login|verify)$/.test(path) && data?.user) || (/^\/auth\/(login|signup|customer-signup|password|otp|claim\/password)$/.test(path) && data && !data.otp_required)) {
-    if (isApp && typeof data.token === 'string') await setToken(data.token);
-    else bumpSession();
-    if (isApp && typeof data.deviceToken === 'string') await setDeviceToken(data.deviceToken);
+    if (isApp) {
+      const saved = setCredentials(
+        typeof data.token === 'string' ? data.token : undefined,
+        typeof data.deviceToken === 'string' ? data.deviceToken : undefined,
+      );
+      const startedWith = sessionGeneration();
+      await saved;
+      checkAuthContext(startedWith);
+    } else bumpSession();
   }
   return data as T;
 }
 
 /** Sign out: the website clears its cookie on the server; the app forgets its token and shared files. */
 export async function signOutRequest() {
-  await api('/auth/logout', { method: 'POST' }).catch(() => {});
-  await setToken(null);
+  const logout = api('/auth/logout', { method: 'POST' }).catch(() => {});
+  // Dispatch with the current token, then invalidate native sign-ins without waiting for the network.
+  if (!isApp) await logout;
+  await setCredentials(null);
   clearExportsFolder();
+  await logout;
 }
 
 /** Download a file from a GET endpoint (Excel export, backup). */
@@ -138,7 +156,7 @@ export async function download(path: string, fallbackName: string) {
   if (isApp && !serverAddress()) throw noServer();
   let res: Response;
   try {
-    res = await fetch(apiUrl(path), { headers: authHeaders(), credentials: isApp ? 'omit' : 'same-origin' });
+    res = await fetch(apiUrl(path), { headers: authHeaders(), credentials: isApp ? 'omit' : 'same-origin', redirect: isApp ? 'error' : 'follow' });
   } catch {
     throw new ApiError(0, 'No connection. Check your internet and try again.');
   }
