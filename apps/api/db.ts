@@ -364,6 +364,19 @@ export async function migrate() {
     await db.run("CREATE INDEX idx_user_mobile ON users(workspace_id,mobile) WHERE role='STUDENT'");
     await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
   });
+  await db.tx(async () => {
+    if (db.dialect === 'postgres') await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
+    const name = 'signoff-attempt-budget-v1';
+    if (await db.get('SELECT name FROM schema_versions WHERE name = ?', [name])) return;
+    await db.run(`CREATE TABLE signoff_attempt_budgets (
+      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL, tries INTEGER NOT NULL, resets_at TEXT NOT NULL, PRIMARY KEY (order_id, kind))`);
+    await db.run(`INSERT INTO signoff_attempt_budgets (order_id, kind, tries, resets_at)
+      SELECT r.order_id, r.kind, r.tries, r.expires_at FROM confirm_requests r
+      JOIN orders o ON o.id = r.order_id AND o.workspace_id = r.workspace_id
+      WHERE r.tries > 0 AND r.expires_at > ?`, [nowIso()]);
+    await db.run('INSERT INTO schema_versions(name) VALUES (?)', [name]);
+  });
   await migrateStaffPermissions();
   await migrateInvoices();
   await migrateInvoiceCards();

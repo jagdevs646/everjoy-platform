@@ -38,7 +38,7 @@ export type Origin = { ip?: string; userAgent?: string };
 const MAX_SIGNATURE_BYTES = 60 * 1024;
 export const REQUEST_MINUTES = 10;            // a confirmation request stays open this long
 export const CODE_STEP_SECONDS = 30;          // the code on the student's screen changes this often
-const MAX_TRIES = 5;                          // wrong codes before the request is cancelled
+const MAX_TRIES = 5;                          // wrong codes per order and confirmation kind
 
 const time = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: currentWorkspace().timezone, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const kgText = (n: number) => `${Math.round(Number(n) * 10) / 10} kg`;
@@ -193,35 +193,57 @@ export async function getRequest(orderId: number, kind: SignKind) {
   return db.get<ConfirmRequest>('SELECT * FROM confirm_requests WHERE order_id = ? AND kind = ?', [orderId, kind]);
 }
 
+// Attempts follow the order even if staff cancel, replace or let the code expire.
+async function getSignoffTries(orderId: number, kind: SignKind, at: string) {
+  const budget = await db.get<{ tries: number }>(`SELECT b.tries FROM signoff_attempt_budgets b
+    JOIN orders o ON o.id = b.order_id
+    WHERE o.id = ? AND o.workspace_id = ? AND b.kind = ? AND b.resets_at > ?`, [orderId, workspaceId(), kind, at]);
+  return budget?.tries ?? 0;
+}
+
+const tooManyCodes = () => new HttpError(429, `Too many wrong codes. Wait up to ${REQUEST_MINUTES} minutes before sending the student a new code.`);
+
 /** Ask the student to confirm: a pop-up with the code opens on their app. Replaces an earlier request. */
 export async function openRequest(o: OrderForSign, kind: SignKind, staffId: number, extra: { returned_count?: number; note?: string; pay_method?: string | null; pay_ref?: string } = {}) {
-  const at = nowIso();
-  await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [o.id, kind]);
-  await db.run(`INSERT INTO confirm_requests (workspace_id, order_id, kind, staff_id, secret, returned_count, note, pay_method, pay_ref, status, tries, created_at, expires_at)
-    VALUES (${workspaceId()}, ?,?,?,?,?,?,?,?,?,?,?,?)`, [o.id, kind, staffId, crypto.randomBytes(18).toString('base64url'), extra.returned_count ?? null, extra.note || null,
-    extra.pay_method ?? null, extra.pay_ref || null, 'WAITING', 0, at, new Date(Date.now() + REQUEST_MINUTES * 60_000).toISOString()]);
-  await notify(o.student_id, kind === 'DROPOFF' ? `Confirm your drop-off ${o.order_no}` : `Confirm you received ${o.order_no}`,
-    'Open the app: tell the staff the code on your screen to confirm.', o.id);
+  await db.tx(async () => {
+    await db.lockRow('orders', o.id);
+    const at = nowIso();
+    const tries = await getSignoffTries(o.id, kind, at);
+    if (tries >= MAX_TRIES) throw tooManyCodes();
+    await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [o.id, kind]);
+    await db.run(`INSERT INTO confirm_requests (workspace_id, order_id, kind, staff_id, secret, returned_count, note, pay_method, pay_ref, status, tries, created_at, expires_at)
+      VALUES (${workspaceId()}, ?,?,?,?,?,?,?,?,?,?,?,?)`, [o.id, kind, staffId, crypto.randomBytes(18).toString('base64url'), extra.returned_count ?? null, extra.note || null,
+      extra.pay_method ?? null, extra.pay_ref || null, 'WAITING', tries, at, new Date(Date.parse(at) + REQUEST_MINUTES * 60_000).toISOString()]);
+    await notify(o.student_id, kind === 'DROPOFF' ? `Confirm your drop-off ${o.order_no}` : `Confirm you received ${o.order_no}`,
+      'Open the app: tell the staff the code on your screen to confirm.', o.id);
+  });
 }
 
 /**
- * Check a code staff typed. Wrong codes count (outside any transaction, so they stick); after 5 the
- * request is cancelled. The current code and the one just before it are accepted (time to read it out).
+ * Call with the order locked, in the same transaction as recording a successful sign-off.
+ * Return verification errors so the caller can throw them after committing any failed attempt.
+ * The current code and the one just before it are accepted (time to read it out).
  */
 export async function checkRequestCode(orderId: number, kind: SignKind, code: string) {
+  const at = nowIso();
+  const tries = await getSignoffTries(orderId, kind, at);
+  if (tries >= MAX_TRIES) return tooManyCodes();
   const r = await getRequest(orderId, kind);
-  if (!r) throw new HttpError(409, 'Nothing is waiting for a code. Press the button again to send the student a new code.');
-  if (r.status !== 'WAITING') throw new HttpError(409, `The student said something is wrong: “${r.reason}”. Sort it out, then send a new code.`);
-  if (r.expires_at <= nowIso()) throw new HttpError(409, 'The code request expired. Send the student a new code.');
+  if (!r) return new HttpError(409, 'Nothing is waiting for a code. Press the button again to send the student a new code.');
+  if (r.status !== 'WAITING') return new HttpError(409, `The student said something is wrong: “${r.reason}”. Sort it out, then send a new code.`);
+  if (r.expires_at <= at) return new HttpError(409, 'The code request expired. Send the student a new code.');
   const key = requestKey(r);
   const step = stepNow();
-  const ok = [step, step - 1].some(s => crypto.timingSafeEqual(Buffer.from(confirmCode(key, orderId, kind, s)), Buffer.from(code.padStart(6, '0').slice(0, 6))));
+  const ok = [step, step - 1].some(s => crypto.timingSafeEqual(Buffer.from(confirmCode(key, orderId, kind, s)), Buffer.from(code)));
   if (ok) return r;
-  const tries = Number(r.tries) + 1;
-  if (tries >= MAX_TRIES) {
+  const failed = tries + 1;
+  await db.run(`INSERT INTO signoff_attempt_budgets (order_id, kind, tries, resets_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (order_id, kind) DO UPDATE SET tries = excluded.tries, resets_at = excluded.resets_at`,
+    [orderId, kind, failed, new Date(Date.parse(at) + REQUEST_MINUTES * 60_000).toISOString()]);
+  if (failed >= MAX_TRIES) {
     await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [orderId, kind]);
-    throw new HttpError(429, 'Too many wrong codes. Send the student a new code.');
+    return tooManyCodes();
   }
-  await db.run(`UPDATE confirm_requests SET tries = ? WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [tries, orderId, kind]);
-  throw new HttpError(422, `That code is not right. Ask the student to read the code on their screen again (${MAX_TRIES - tries} tries left).`);
+  await db.run(`UPDATE confirm_requests SET tries = ? WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [failed, orderId, kind]);
+  return new HttpError(422, `That code is not right. Ask the student to read the code on their screen again (${MAX_TRIES - failed} tries left).`);
 }
