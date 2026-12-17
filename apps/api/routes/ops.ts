@@ -296,8 +296,11 @@ router.post('/ops/orders', handle(async (req, res) => {
   const created = await createOrder(actor(req).id, input, requestId);
   // The student confirms the drop-off with the code on their phone (not walk-ins: they have no app).
   if (!created.duplicate && (await getSettings()).sign_dropoff) {
-    const o = await orderForSign(created.id);
-    if (!(await isWalkIn(o.student_id))) await openRequest(o, 'DROPOFF', actor(req).id);
+    await db.tx(async () => {
+      await db.lockRow('orders', created.id);
+      const o = await orderForSign(created.id);
+      if (!(await isWalkIn(o.student_id))) await openRequest(o, 'DROPOFF', actor(req).id);
+    });
   }
   res.status(created.duplicate ? 200 : 201).json(await orderDetail(created.id));
 }));
@@ -447,7 +450,10 @@ router.post('/ops/orders/:id/confirm-request', handle(async (req, res) => {
 router.delete('/ops/orders/:id/confirm-request', handle(async (req, res) => {
   const id = parse(zId, req.params.id);
   const kind = parse(zKind, req.query.kind);
-  await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [id, kind]);
+  await db.tx(async () => {
+    await db.lockRow('orders', id);
+    await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [id, kind]);
+  });
   res.json(await orderDetail(id));
 }));
 
@@ -455,12 +461,15 @@ router.delete('/ops/orders/:id/confirm-request', handle(async (req, res) => {
 router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
   const id = parse(zId, req.params.id);
   const b = parse(z.object({ kind: zKind, code: z.string().trim().regex(/^\d{6}$/, 'Type the 6-digit code from the student’s screen.') }), req.body);
-  const r = await checkRequestCode(id, b.kind, b.code);
+  const expectedSecret = (await getRequest(id, b.kind))?.secret;
+  if (!expectedSecret) throw new HttpError(409, 'Nothing is waiting for a code. Press the button again to send the student a new code.');
   const me = actor(req);
-  await db.tx(async () => {
+  const rejection = await db.tx(async () => {
     await db.lockRow('orders', id);
-    const still = await getRequest(id, b.kind);
-    if (!still || still.created_at !== r.created_at) throw new HttpError(409, 'The request changed. Send the student a new code.');
+    const r = await getRequest(id, b.kind);
+    if (!r || r.secret !== expectedSecret) throw new HttpError(409, 'The request changed. Send the student a new code.');
+    const wrongCode = await checkRequestCode(r, b.code);
+    if (wrongCode) return wrongCode; // Commit the attempt before sending the error.
     const at = nowIso();
     if (b.kind === 'DROPOFF') {
       const o = await orderForSign(id);
@@ -472,6 +481,7 @@ router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
       await deliverOrder(me.id, id, Number(r.returned_count), r.note ?? '', { method: 'CODE' }, origin(req));
     }
   });
+  if (rejection) throw rejection;
   res.json(await orderDetail(id));
 }));
 

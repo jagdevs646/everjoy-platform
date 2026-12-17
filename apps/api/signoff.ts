@@ -205,23 +205,22 @@ export async function openRequest(o: OrderForSign, kind: SignKind, staffId: numb
 }
 
 /**
- * Check a code staff typed. Wrong codes count (outside any transaction, so they stick); after 5 the
- * request is cancelled. The current code and the one just before it are accepted (time to read it out).
+ * Check the request read under the order lock. A wrong code updates or cancels the request and
+ * returns the error so the caller can commit before responding. Accept the current and previous code.
  */
-export async function checkRequestCode(orderId: number, kind: SignKind, code: string) {
-  const r = await getRequest(orderId, kind);
-  if (!r) throw new HttpError(409, 'Nothing is waiting for a code. Press the button again to send the student a new code.');
+export async function checkRequestCode(r: ConfirmRequest, code: string) {
+  const { order_id: orderId, kind } = r;
   if (r.status !== 'WAITING') throw new HttpError(409, `The student said something is wrong: “${r.reason}”. Sort it out, then send a new code.`);
   if (r.expires_at <= nowIso()) throw new HttpError(409, 'The code request expired. Send the student a new code.');
   const key = requestKey(r);
   const step = stepNow();
   const ok = [step, step - 1].some(s => crypto.timingSafeEqual(Buffer.from(confirmCode(key, orderId, kind, s)), Buffer.from(code.padStart(6, '0').slice(0, 6))));
-  if (ok) return r;
+  if (ok) return;
   const tries = Number(r.tries) + 1;
   if (tries >= MAX_TRIES) {
     await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [orderId, kind]);
-    throw new HttpError(429, 'Too many wrong codes. Send the student a new code.');
+    return new HttpError(429, 'Too many wrong codes. Send the student a new code.');
   }
   await db.run(`UPDATE confirm_requests SET tries = ? WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [tries, orderId, kind]);
-  throw new HttpError(422, `That code is not right. Ask the student to read the code on their screen again (${MAX_TRIES - tries} tries left).`);
+  return new HttpError(422, `That code is not right. Ask the student to read the code on their screen again (${MAX_TRIES - tries} tries left).`);
 }
