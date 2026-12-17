@@ -114,6 +114,9 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
     }
     throw new ApiError(res.status, message, data.details ?? undefined);
   }
+  if (init.as === 'no-content' && (res.status !== 204 || res.redirected)) {
+    throw new ApiError(res.status, 'The laundry server sent an unexpected reply. Try again.');
+  }
   if (res.status === 204) return undefined as T;
   if (init.as === 'blob') return res.blob() as Promise<T>;
   const type = res.headers.get('content-type') || '';
@@ -141,7 +144,20 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   return data as T;
 }
 
-/** Sign out: the website clears its cookie on the server; the app forgets its token and shared files. */
+// This cookie contains no credentials. It survives a reload and follows the session
+// cookie's host scope (including across ports). It outlasts the 30 day session cookie.
+const PENDING_SIGN_OUT = 'ej_pending_sign_out=1';
+const hasPendingSignOutCookie = () => document.cookie.split(';').some(cookie => cookie.trim() === PENDING_SIGN_OUT);
+let pendingSignOutInMemory = false;
+export const hasPendingBrowserSignOut = () => !isApp && (pendingSignOutInMemory || hasPendingSignOutCookie());
+
+function markBrowserSignOut(pending: boolean) {
+  pendingSignOutInMemory = pending;
+  document.cookie = `${PENDING_SIGN_OUT}; Path=/; SameSite=Lax; Max-Age=${pending ? 31 * 86400 : 0}${location.protocol === 'https:' ? '; Secure' : ''}`;
+  if (pending && hasPendingSignOutCookie()) pendingSignOutInMemory = false;
+}
+
+/** Sign out: the website waits for server confirmation; the app forgets its token and shared files. */
 export async function signOutRequest() {
   const logout = api('/auth/logout', { method: 'POST' }).catch(() => {});
   // Dispatch with the current token, then invalidate native sign-ins without waiting for the network.

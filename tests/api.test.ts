@@ -930,6 +930,19 @@ describe('security audit fixes', () => {
     expect((await request(app).get('/api/me/home').set(bearer)).status).toBe(401);
   });
 
+  it('acknowledges browser logout with an expired cookie and a revoked session', async () => {
+    const { agent, id, sessionCookie } = await newStudent();
+    expect(sessionCookie).toBeTruthy();
+    expect((await agent.get('/api/auth/me').expect(200)).body.user.id).toBe(id);
+    const logout = await agent.post('/api/auth/logout').set('x-ej', '1').expect(204);
+    expect(logout.get('set-cookie')).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^ej_session=; Path=\/; Expires=Thu, 01 Jan 1970/),
+    ]));
+    expect((await agent.get('/api/auth/me').expect(200)).body.user).toBeNull();
+    expect((await request(app).get('/api/auth/me').set('Cookie', sessionCookie!).expect(200)).body.user).toBeNull();
+    await agent.post('/api/auth/logout').set('x-ej', '1').expect(204);
+  });
+
   it('only wrong passwords count toward the login limit', async () => {
     const s = await newStudent();
     const device = await signIn(s.idCardNo, 'secret12');   // this browser is trusted now: no more email codes
