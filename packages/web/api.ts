@@ -176,7 +176,9 @@ async function saveAndShare(blob: Blob, name: string) {
     r.readAsDataURL(blob);
   });
   await Filesystem.rmdir({ path: EXPORTS_DIR, directory: Directory.Cache, recursive: true }).catch(() => {});
-  const written = await Filesystem.writeFile({ path: `${EXPORTS_DIR}/${name}`, data, directory: Directory.Cache, recursive: true });
+  // Deleting a shared file does not revoke its Android URI grant. Never reuse its path.
+  const exportId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  const written = await Filesystem.writeFile({ path: `${EXPORTS_DIR}/${exportId}/${name}`, data, directory: Directory.Cache, recursive: true });
   try {
     await Share.share({ title: name, files: [written.uri] });
   } catch (e) {
