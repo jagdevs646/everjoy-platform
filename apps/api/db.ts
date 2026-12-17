@@ -6,6 +6,7 @@ import { scopeReads, workspaceId } from './workspace-context.js';
 import { migrateGarmentNotes, migrateInvoiceCards, migrateInvoices } from './invoice-migration.js';
 import { migrateCampusLaundries } from './campus-laundries.js';
 import { migrateWorkspaces } from './workspace-migration.js';
+import { repairMigratedOrderActivity } from './order-activity-migration.js';
 /**
  * Database layer with two interchangeable engines:
  *
@@ -389,6 +390,7 @@ export async function migrate() {
   });
   await migrateStaffPermissions();
   await migrateInvoices();
+  await repairMigratedOrderActivity();
   await migrateInvoiceCards();
   await migrateGarmentNotes();
   await migrateCampusLaundries();

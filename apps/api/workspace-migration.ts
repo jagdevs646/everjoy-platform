@@ -1,4 +1,5 @@
 import { db, type Row } from './db.js';
+import { matchesOrderActivity } from './order-activity-migration.js';
 import { workspaceTables } from './workspace-context.js';
 
 async function relaxSqliteIdentity(table: 'users' | 'students', column: 'login_id' | 'id_card_no') {
@@ -82,6 +83,9 @@ export async function migrateWorkspaces() {
         SELECT u.id,2,u.mobile FROM users u JOIN students s ON s.user_id=u.id WHERE s.kind='WALKIN'`);
       await db.run("UPDATE users SET workspace_id=2,account_type='GUEST',active=0,login_id=NULL WHERE id IN (SELECT user_id FROM customers)");
       await db.run("UPDATE students SET workspace_id=2 WHERE kind='WALKIN'");
+      await db.run(`UPDATE activity SET workspace_id=2 WHERE EXISTS (
+        SELECT 1 FROM orders o JOIN customers c ON c.user_id=o.student_id
+        WHERE o.workspace_id=activity.workspace_id AND ${matchesOrderActivity})`);
       await db.run("UPDATE orders SET workspace_id=2,customer_type='NON_STUDENT' WHERE student_id IN (SELECT user_id FROM customers)");
       for (const t of ['order_events','order_signoffs','confirm_requests','handover_requests']) {
         await db.run(`UPDATE ${t} SET workspace_id=2 WHERE order_id IN (SELECT id FROM orders WHERE workspace_id=2)`);
@@ -95,8 +99,8 @@ export async function migrateWorkspaces() {
       await db.run('UPDATE notifications SET workspace_id=2 WHERE user_id IN (SELECT user_id FROM customers)');
       await db.run(`UPDATE files SET workspace_id=2 WHERE name IN (SELECT photo FROM complaints WHERE workspace_id=2 UNION
         SELECT signature FROM order_signoffs WHERE workspace_id=2 UNION SELECT photo FROM users WHERE workspace_id=2)`);
-      await db.run(`UPDATE activity SET workspace_id=2 WHERE (entity='order' AND entity_id IN (SELECT order_no FROM orders WHERE workspace_id=2 UNION SELECT CAST(id AS TEXT) FROM orders WHERE workspace_id=2))
-        OR (entity='student' AND entity_id IN (SELECT id_card_no FROM students WHERE workspace_id=2))`);
+      await db.run(`UPDATE activity SET workspace_id=2 WHERE entity='student'
+        AND entity_id IN (SELECT id_card_no FROM students WHERE workspace_id=2)`);
       if (sqlite && (await db.all('PRAGMA foreign_key_check')).length) throw new Error('Workspace migration would leave orphaned records');
       await db.run("INSERT INTO schema_versions(name) VALUES ('hybrid-workspaces')");
     });

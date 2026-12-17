@@ -29,9 +29,24 @@ it('migrates an existing campus and walk-in order history exactly once', async (
   });
   await db.run("INSERT INTO activity(actor_id,action,entity,entity_id,created_at) VALUES (?,'STUDENT_CLAIMED','student','DEMO1','2026-10-01')",[users[0]]);
   const snapshot = () => db.all('SELECT id,order_no,order_key,student_id,qr_token,received_by,status,amount,received_at FROM orders ORDER BY id');
+  const appendOrderActivity = (action: string, ref: string | number, detail: string) =>
+    insertId("INSERT INTO activity(actor_id,action,entity,entity_id,detail,created_at) VALUES (?,?,'order',?,?,'2026-10-02')",
+      [staff,action,String(ref),detail]);
+  const activityWorkspace = async (id: number) =>
+    (await db.get('SELECT workspace_id FROM activity WHERE id=?', [id]))?.workspace_id;
+  const firstGuestOrder = (await db.get<{id:number;order_no:string}>('SELECT id,order_no FROM orders WHERE student_id=? ORDER BY id LIMIT 1', [users[2]]))!;
+  await db.run("UPDATE orders SET order_no=?,order_key=? WHERE order_no='EJ-1001'", [String(firstGuestOrder.id),String(firstGuestOrder.id)]);
+  const campusAudit = await appendOrderActivity('ORDER_CREATED', firstGuestOrder.id, 'Campus order details');
+  const guestAudit = await appendOrderActivity('ORDER_CREATED', firstGuestOrder.order_no, 'Walk-in order details');
+  const idAudit = await appendOrderActivity('EXCEPTION_FOLLOW_UP_UPDATED', firstGuestOrder.id, 'Walk-in follow-up');
+  const unknownAudit = await appendOrderActivity('UNKNOWN_ACTION', firstGuestOrder.order_no, 'Unverified reference');
   const before = await snapshot();
   await migrateWorkspaces();
   assert.deepEqual(await snapshot(), before);
+  assert.equal(await activityWorkspace(campusAudit), 1);
+  assert.equal(await activityWorkspace(guestAudit), 2);
+  assert.equal(await activityWorkspace(idAudit), 2);
+  assert.equal(await activityWorkspace(unknownAudit), 1);
   const duplicate = await insertId(`INSERT INTO users(role,login_id,name,mobile,password_hash,created_at)
     VALUES ('STUDENT','WALKIN-9876500000','Interim guest','9876500000','guest-hash','2026-10-02')`, []);
   await db.run(`INSERT INTO students(user_id,id_card_no,hostel_id,room_no,status,kind)
@@ -45,6 +60,9 @@ it('migrates an existing campus and walk-in order history exactly once', async (
     tag_no:null, dropoff_ack:null, pickup_ack:null, student_name:'Interim guest', id_card_no:'WALKIN-9876500000',
   };
   const proofId = await recordSignoff({ o:interimOrder, kind:'DROPOFF', proof:{method:'COUNTER'}, staffId:staff, at:'2026-10-02', statement:'Interim counter receipt' });
+  await db.run("UPDATE orders SET order_no=?,order_key=? WHERE order_no='EJ-1002'", [String(interim),String(interim)]);
+  const interimCampusAudit = await appendOrderActivity('PAYMENT_RECORDED', interim, 'Campus payment details');
+  const beforeInvoices = await snapshot();
   await migrateInvoices();
   const active = before[0].id;
   const expiresAt = new Date(Date.now() + 60_000).toISOString();
@@ -54,7 +72,7 @@ it('migrates an existing campus and walk-in order history exactly once', async (
   assert.deepEqual(await db.get('SELECT tries, resets_at FROM signoff_attempt_budgets WHERE order_id = ?', [active]),
     { tries: 4, resets_at: expiresAt });
   const after = await snapshot();
-  assert.deepEqual(after.slice(0,before.length),before);
+  assert.deepEqual(after.slice(0,before.length),beforeInvoices.slice(0,before.length));
   assert.equal(after.at(-1)?.student_id,users[2]);
   assert.equal(after.at(-1)?.qr_token,'interim-qr');
   assert.equal(await verifySignoff(proofId),true);
@@ -69,6 +87,7 @@ it('migrates an existing campus and walk-in order history exactly once', async (
   assert.deepEqual(await db.all('SELECT workspace_id FROM staff_workspaces WHERE user_id=?',[staff]),[{workspace_id:1}]);
   const retail = await db.get<Workspace>("SELECT * FROM workspaces WHERE kind='RETAIL'");
   await inWorkspace(retail!, async () => {
+    assert.deepEqual(await db.all('SELECT id FROM activity WHERE id IN (?,?)', [campusAudit,interimCampusAudit]), []);
     const interimDetail = await orderForSign(interim);
     assert.equal(interimDetail.id_card_no, null);
     await correctOrder(staff,interim,2,4,'Reweighed at counter');

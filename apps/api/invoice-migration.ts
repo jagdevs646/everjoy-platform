@@ -1,4 +1,5 @@
 import { db } from './db.js';
+import { matchesOrderActivity } from './order-activity-migration.js';
 
 /** Walk-ins created by older campus clients during the workspace rollout. Keep the
  * original user/signoff rows so the signed audit fingerprint still verifies. */
@@ -21,9 +22,9 @@ async function moveLegacyGuests() {
     await db.run('UPDATE complaint_updates SET workspace_id=? WHERE complaint_id IN (SELECT id FROM complaints WHERE student_id=?)',[retail,guest.id]);
     await db.run('UPDATE complaints SET workspace_id=?,student_id=? WHERE student_id=?',[retail,owner,guest.id]);
     await db.run('UPDATE notifications SET workspace_id=?,user_id=? WHERE user_id=?',[retail,owner,guest.id]);
-    await db.run(`UPDATE activity SET workspace_id=? WHERE workspace_id=? AND ((entity='order' AND entity_id IN
-      (SELECT order_no FROM orders WHERE student_id=? UNION SELECT CAST(id AS TEXT) FROM orders WHERE student_id=?)) OR (entity='student' AND entity_id=?))`,
-      [retail,guest.workspace_id,guest.id,guest.id,guest.card]);
+    await db.run(`UPDATE activity SET workspace_id=? WHERE workspace_id=? AND (
+      EXISTS (SELECT 1 FROM orders o WHERE o.student_id=? AND o.workspace_id=activity.workspace_id AND ${matchesOrderActivity})
+      OR (entity='student' AND entity_id=?))`, [retail,guest.workspace_id,guest.id,guest.card]);
     await db.run(`UPDATE orders SET workspace_id=?,student_id=?,customer_type='NON_STUDENT',service_id=(
       SELECT dst.id FROM services src JOIN services dst ON lower(dst.name)=lower(src.name) AND dst.workspace_id=? WHERE src.id=orders.service_id)
       WHERE student_id=?`,[retail,owner,retail,guest.id]);
