@@ -1468,22 +1468,64 @@ describe('two-sided register: the student confirms with the code on their phone'
     expect((await post(admin, `/api/ops/orders/${o2.body.id}/dropoff-override`, { reason: 'again' })).status).toBe(409);
   });
 
-  it('five wrong codes cancel the request; a code from another order does not work', async () => {
+  it('does not accept a drop-off code from another order', async () => {
     const s = await newStudent();
     const a = await order(s.id, 2, 4);
     const b = await order(s.id, 2, 5);
-    const pa = await popup(s.agent, a.body.id, 'DROPOFF');
-    const codeA = await codeOf(pa!.key, a.body.id, 'DROPOFF');
-    const pb = await popup(s.agent, b.body.id, 'DROPOFF');
-    const codeB = await codeOf(pb!.key, b.body.id, 'DROPOFF');
-    if (codeA !== codeB) expect((await post(staff, `/api/ops/orders/${b.body.id}/confirm`, { kind: 'DROPOFF', code: codeA })).status).toBe(422);
-    for (let i = 0; i < 4; i++) await post(staff, `/api/ops/orders/${a.body.id}/confirm`, { kind: 'DROPOFF', code: wrong(codeA) });
-    expect((await post(staff, `/api/ops/orders/${a.body.id}/confirm`, { kind: 'DROPOFF', code: wrong(codeA) })).status).toBe(429);
-    expect((await post(staff, `/api/ops/orders/${a.body.id}/confirm`, { kind: 'DROPOFF', code: codeA })).status).toBe(409);
-    // Staff send a new code.
-    expect((await post(staff, `/api/ops/orders/${a.body.id}/confirm-request`, { kind: 'DROPOFF' })).status).toBe(200);
-    const again = await popup(s.agent, a.body.id, 'DROPOFF');
-    expect((await post(staff, `/api/ops/orders/${a.body.id}/confirm`, { kind: 'DROPOFF', code: await codeOf(again!.key, a.body.id, 'DROPOFF') })).status).toBe(200);
+    const codeA = await codeOf((await popup(s.agent, a.body.id, 'DROPOFF'))!.key, a.body.id, 'DROPOFF');
+    const { confirmCode } = await import('../apps/api/signoff.js');
+    const keyB = (await popup(s.agent, b.body.id, 'DROPOFF'))!.key;
+    const step = Math.floor(Date.now() / 1000 / 30);
+    // Independent six-digit codes can coincide, including the previous step accepted by the server.
+    if (![step - 1, step, step + 1].some(t => confirmCode(keyB, b.body.id, 'DROPOFF', t) === codeA)) {
+      expect((await post(staff, `/api/ops/orders/${b.body.id}/confirm`, { kind: 'DROPOFF', code: codeA })).status).toBe(422);
+    }
+  });
+
+  it.each(['DROPOFF', 'PICKUP'] as const)('%s retains the five-attempt limit across replacement and cancellation', async kind => {
+    const { confirmCode, CODE_STEP_SECONDS } = await import('../apps/api/signoff.js');
+    const { db } = await import('../apps/api/db.js');
+    const s = await newStudent();
+    const o = await order(s.id, 2, 4);
+    expect(o.status, o.body.error).toBe(201);
+    const id = o.body.id;
+    const url = `/api/ops/orders/${id}/confirm`;
+    const renew = () => post(staff, `${url}-request`, { kind });
+    const check = (code: string) => post(staff, url, { kind, code });
+    const wrongCode = (key: string) => {
+      const step = Math.floor(Date.now() / 1000 / CODE_STEP_SECONDS);
+      const valid = [step - 1, step, step + 1].map(t => confirmCode(key, id, kind, t));
+      return ['000000', '000001', '000002', '000003'].find(code => !valid.includes(code))!;
+    };
+
+    if (kind === 'PICKUP') expect((await renew()).status).toBe(200);
+    const first = (await popup(s.agent, id, kind))!;
+    expect((await check(wrongCode(first.key))).body.error).toContain('4 tries left');
+    expect((await renew()).status).toBe(200);
+    const replacement = (await popup(s.agent, id, kind))!;
+    expect(replacement.key).not.toBe(first.key);
+    expect((await check(wrongCode(replacement.key))).body.error).toContain('3 tries left');
+
+    expect((await staff.delete(`${url}-request?kind=${kind}`).set('x-ej', '1')).status).toBe(200);
+    expect((await renew()).status).toBe(200);
+    const afterCancel = (await popup(s.agent, id, kind))!;
+    const bad = wrongCode(afterCancel.key);
+    const attempts = await Promise.all(Array.from({ length: 4 }, () => check(bad)));
+    expect(attempts.map(r => r.status).sort()).toEqual([422, 422, 429, 429]);
+    expect(attempts.filter(r => r.status === 422).map(r => r.body.error.match(/\d tries left/)?.[0]).sort())
+      .toEqual(['1 tries left', '2 tries left']);
+    expect(await popup(s.agent, id, kind)).toBeUndefined();
+    // The cooldown is shared across employees and blocks even a correct code.
+    expect((await post(admin, url, { kind, code: await codeOf(afterCancel.key, id, kind) })).status).toBe(429);
+    expect((await post(admin, `${url}-request`, { kind })).status).toBe(429);
+
+    await db.run('UPDATE signoff_attempt_budgets SET resets_at = ? WHERE order_id = ? AND kind = ?', [new Date(0).toISOString(), id, kind]);
+    expect((await renew()).status).toBe(200);
+    const fresh = (await popup(s.agent, id, kind))!;
+    expect((await check(wrongCode(fresh.key))).body.error).toContain('4 tries left');
+    const done = await check(await codeOf(fresh.key, id, kind));
+    expect(done.status, done.body.error).toBe(200);
+    expect(done.body[kind === 'DROPOFF' ? 'dropoff_ack' : 'pickup_ack']).toBe('CODE');
   });
 
   it('pickup: no hand-over without the code; with it the clothes and any payment go out together', async () => {

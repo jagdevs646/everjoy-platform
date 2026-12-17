@@ -46,7 +46,13 @@ it('migrates an existing campus and walk-in order history exactly once', async (
   };
   const proofId = await recordSignoff({ o:interimOrder, kind:'DROPOFF', proof:{method:'COUNTER'}, staffId:staff, at:'2026-10-02', statement:'Interim counter receipt' });
   await migrateInvoices();
+  const active = before[0].id;
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  await db.run(`INSERT INTO confirm_requests (order_id, kind, staff_id, secret, tries, created_at, expires_at)
+    VALUES (?, 'DROPOFF', ?, 'fixture-secret', 4, ?, ?)`, [active, staff, new Date().toISOString(), expiresAt]);
   await migrate();
+  assert.deepEqual(await db.get('SELECT tries, resets_at FROM signoff_attempt_budgets WHERE order_id = ?', [active]),
+    { tries: 4, resets_at: expiresAt });
   const after = await snapshot();
   assert.deepEqual(after.slice(0,before.length),before);
   assert.equal(after.at(-1)?.student_id,users[2]);

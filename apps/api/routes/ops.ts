@@ -14,7 +14,7 @@ import { addEvent, cancelOrder, cardInUse, checkHandover, checkCard, isUniqueErr
 import { photoUpload, savePhoto } from '../files.js';
 import { checkStudentEmail } from '../otp.js';
 import { COMPLAINT_CATEGORIES } from './student.js';
-import { checkRequestCode, getRequest, isConfirmed, openRequest, orderForSign, recordSignoff, statementFor, type Origin, type Proof } from '../signoff.js';
+import { checkRequestCode, isConfirmed, openRequest, orderForSign, recordSignoff, statementFor, type Origin, type Proof } from '../signoff.js';
 import { announcementsFor, complaintDetail, findOrderByCode, listComplaints, listOrders, listStudents, matchingStudentSelection, orderDetail, studentProfile } from '../queries.js';
 import { addDays, awaitingSql, codeKey, dayKey, handle, HttpError, MAX_ID, nowIso, parse, startOfLocalDayIso, zDate, zId, zText } from '../util.js';
 import { normaliseLogin, zIdCard, zMobile, zRoom } from './public.js';
@@ -447,7 +447,10 @@ router.post('/ops/orders/:id/confirm-request', handle(async (req, res) => {
 router.delete('/ops/orders/:id/confirm-request', handle(async (req, res) => {
   const id = parse(zId, req.params.id);
   const kind = parse(zKind, req.query.kind);
-  await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [id, kind]);
+  await db.tx(async () => {
+    await db.lockRow('orders', id);
+    await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [id, kind]);
+  });
   res.json(await orderDetail(id));
 }));
 
@@ -455,12 +458,11 @@ router.delete('/ops/orders/:id/confirm-request', handle(async (req, res) => {
 router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
   const id = parse(zId, req.params.id);
   const b = parse(z.object({ kind: zKind, code: z.string().trim().regex(/^\d{6}$/, 'Type the 6-digit code from the student’s screen.') }), req.body);
-  const r = await checkRequestCode(id, b.kind, b.code);
   const me = actor(req);
-  await db.tx(async () => {
+  const error = await db.tx(async () => {
     await db.lockRow('orders', id);
-    const still = await getRequest(id, b.kind);
-    if (!still || still.created_at !== r.created_at) throw new HttpError(409, 'The request changed. Send the student a new code.');
+    const r = await checkRequestCode(id, b.kind, b.code);
+    if (r instanceof HttpError) return r;
     const at = nowIso();
     if (b.kind === 'DROPOFF') {
       const o = await orderForSign(id);
@@ -472,6 +474,7 @@ router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
       await deliverOrder(me.id, id, Number(r.returned_count), r.note ?? '', { method: 'CODE' }, origin(req));
     }
   });
+  if (error) throw error;
   res.json(await orderDetail(id));
 }));
 
