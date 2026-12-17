@@ -313,8 +313,11 @@ router.post('/ops/orders', handle(async (req, res) => {
   const created = await createOrder(actor(req).id, input, requestId);
   // The student confirms the drop-off with the code on their phone (not walk-ins: they have no app).
   if (!created.duplicate && (await getSettings()).sign_dropoff) {
-    const o = await orderForSign(created.id);
-    if (!(await isWalkIn(o.student_id))) await openRequest(o, 'DROPOFF', actor(req).id);
+    await db.tx(async () => {
+      await db.lockRow('orders', created.id);
+      const o = await orderForSign(created.id);
+      if (!(await isWalkIn(o.student_id))) await openRequest(o, 'DROPOFF', actor(req).id);
+    });
   }
   res.status(created.duplicate ? 200 : 201).json(await orderDetail(created.id));
 }));

@@ -1661,13 +1661,15 @@ describe('two-sided register: the student confirms with the code on their phone'
   it('dispute from the pop-up stops the counter and opens a complaint; a correction asks again', async () => {
     const s = await newStudent();
     const o = await order(s.id, 3, 8);
+    const pending = await popup(s.agent, o.body.id, 'DROPOFF');
+    const code = await codeOf(pending!.key, o.body.id, 'DROPOFF');
     expect((await post(s.agent, `/api/me/orders/${o.body.id}/dispute`, { kind: 'DROPOFF', reason: '' })).status).toBe(400);
     const no = await post(s.agent, `/api/me/orders/${o.body.id}/dispute`, { kind: 'DROPOFF', reason: 'I gave 9 clothes, not 8' });
     expect(no.status, no.body.error).toBe(200);
     const d = (await staff.get(`/api/ops/orders/${o.body.id}`)).body;
     expect(d.dropoff_ack).toBe('DISPUTED');
     expect(d.confirm_requests[0]).toMatchObject({ kind: 'DROPOFF', status: 'DISPUTED', reason: 'I gave 9 clothes, not 8' });
-    const blocked = await post(staff, `/api/ops/orders/${o.body.id}/confirm`, { kind: 'DROPOFF', code: '123456' });
+    const blocked = await post(staff, `/api/ops/orders/${o.body.id}/confirm`, { kind: 'DROPOFF', code });
     expect(blocked.status).toBe(409);
     expect(blocked.body.error).toContain('I gave 9 clothes');
     expect((await s.agent.get('/api/me/complaints')).body.rows.some((c: { description: string }) => c.description.includes('I gave 9 clothes'))).toBe(true);
@@ -1688,6 +1690,22 @@ describe('two-sided register: the student confirms with the code on their phone'
     await post(staff, `/api/ops/orders/${o2.body.id}/confirm-request`, { kind: 'PICKUP', returnedCount: 4 }).expect(200);
     expect((await post(staff, `/api/ops/orders/${o2.body.id}/cancel`, { reason: 'Student took the clothes back' })).status).toBe(200);
     expect(await popup(s.agent, o2.body.id, 'PICKUP')).toBeUndefined();
+  });
+
+  it('a disputed pickup code cannot save the pending payment or deliver the order', async () => {
+    await put(admin, '/api/admin/settings', { allow_paid_extra: true, extra_rate_per_kg: 20, pay_before_pickup: true });
+    const s = await newStudent();
+    const o = await order(s.id, 9, 10, { acceptExtra: true });
+    expect(o.body.payment_status).toBe('DUE');
+    const path = `/api/ops/orders/${o.body.id}`;
+    expect((await post(staff, `${path}/confirm-request`, { kind: 'PICKUP', returnedCount: 10, payMethod: 'UPI', payRef: 'UTR77' })).status).toBe(200);
+    const pending = await popup(s.agent, o.body.id, 'PICKUP');
+    const code = await codeOf(pending!.key, o.body.id, 'PICKUP');
+    expect((await post(s.agent, `/api/me/orders/${o.body.id}/dispute`, { kind: 'PICKUP', reason: 'One shirt is missing' })).status).toBe(200);
+    expect((await post(staff, `${path}/confirm`, { kind: 'PICKUP', code })).status).toBe(409);
+    const { body } = await staff.get(path);
+    expect(body).toMatchObject({ status: o.body.status, payment_status: 'DUE', pickup_ack: 'DISPUTED' });
+    expect(body.signoffs.filter((s: { kind: string }) => s.kind === 'PICKUP')).toMatchObject([{ status: 'DISPUTED' }]);
   });
 
   it('walk-ins hand over at the counter; only the admin can skip the code, with a reason; settings can turn it off', async () => {
