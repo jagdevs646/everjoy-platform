@@ -6,6 +6,7 @@ import { checkIntakeLocation } from '../workspaces.js';
 import { currentWorkspace, workspaceId } from '../workspace-context.js';
 import { handle, HttpError, nowIso, parse, zId, zText, dayKey, addDays, localDateTimeIso } from '../util.js';
 import { type AuthedRequest, requireRole } from '../auth.js';
+import { has } from '../access.js';
 import { getSettings, listServices } from '../rules.js';
 import { customerAccess, deliveryAllowed } from '../delivery.js';
 
@@ -182,6 +183,7 @@ router.route('/admin/delivery-access/:id').all(handle(async(req,res)=>{
   if(currentWorkspace().kind!=='RETAIL' || !await db.get("SELECT id FROM users WHERE id=? AND account_type='CUSTOMER'",[id]))
     throw new HttpError(404,'Registered customer not found.');
   if(req.method==='PUT'){
+    if(!has(actor(req),'delivery')) throw new HttpError(403,'You do not have permission to do this.');
     const {allowed}=parse(z.object({allowed:z.boolean()}),req.body);
     await db.tx(async()=>{
       await db.lockRow('workspaces',workspaceId());

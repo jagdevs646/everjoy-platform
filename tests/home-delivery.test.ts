@@ -73,6 +73,29 @@ it('applies workspace and individual permissions to every address and booking op
   await a.get(me).expect(403);
   await admin.put(path).set(retail).send({allowed:true}).expect(200);
 });
+it.each([false,true])('requires delivery permission for entitlement edits (granted: %s)',async(granted)=>{
+  const operator=request.agent(app);
+  const loginId='delivery-access-'+granted;
+  const email=loginId+'@everjoy.test';
+  const password='temporary-pass';
+  const {body:{id}}=await admin.post('/api/admin/staff').set(retail)
+    .send({name:'Delivery access test admin',loginId,email,password,role:'ADMIN',workspaces:[2]}).expect(201);
+  const permissions=['view','people','edit',...(granted?['delivery']:[])];
+  await admin.put('/api/admin/staff/'+id+'/access').set(retail).send({permissions,workspaces:[2]}).expect(200);
+  await signInAdmin(operator,email,password);
+  await operator.post('/api/auth/password').set(retail).send({current:password,next:'operator-pass-2026'}).expect(200);
+
+  // Use a fresh customer so the test covers an insert and does not depend on previous entitlement changes.
+  const customer=request.agent(app);
+  const mobile=granted?'9000000103':'9000000102';
+  const {body:{user}}=await customer.post('/api/auth/customer-signup').set(retail)
+    .send({...person,mobile,email:mobile+'@mail.test',password:'customer-123'}).expect(201);
+  const path='/api/admin/delivery-access/'+user.id;
+  const {body:before}=await operator.get(path).set(retail).expect(200);
+  await operator.put(path).set(retail).send({allowed:!before.allowed}).expect(granted?200:403);
+  const {body:after}=await operator.get(path).set(retail).expect(200);
+  expect(after.allowed).toBe(granted?!before.allowed:before.allowed);
+});
 it('protects saved addresses, snapshots each trip and handles cancellation, intake, dispatch and delivery',async()=>{
   const serviceId=(await a.get('/api/me/home')).body.services.find((s:any)=>s.unit==='KG').id;
   await a.post(me+'/addresses').set(h).send({...addr,lng:400}).expect(400);
