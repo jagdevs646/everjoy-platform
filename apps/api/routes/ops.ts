@@ -127,13 +127,21 @@ router.get('/ops/students/lookup', handle(async (req, res) => {
   res.json({ student: null, suggestions: raw.length >= 2 ? (await listStudents({ q: raw, limit: 8 })).rows : [] });
 }));
 
+// Bind the decision to the same profile snapshot the counter displays.
+function registrationFingerprint(s: Awaited<ReturnType<typeof studentProfile>>) {
+  return crypto.createHash('sha256').update(JSON.stringify([
+    workspaceId(), s.id, s.name, s.id_card_no, s.hostel_id, s.room_no, s.mobile, s.photo, s.reviewed_at,
+  ])).digest('hex');
+}
+
 async function counterCard(id: number) {
   const open = await db.all(`SELECT id, order_no, status, clothes_count, weight_kg, amount, payment_status, received_at, expected_at, service_name, tag_no, basket_cards FROM orders WHERE student_id = ? AND status IN ('RECEIVED','WASHING','READY') ORDER BY id`, [id]);
   const profile = await studentProfile(id);
   const usage = await monthUsage(id);
   const until = profile.active && profile.status === 'ACTIVE' ? await studentCooldownUntil(id, await getSettings()) : null;
   const cooldown = until ? { until, timezone: currentWorkspace().timezone } : null;
-  return { ...profile, cooldown, plan: planStatus({ kind: String(profile.kind), valid_until: (profile.valid_until as string | null) ?? null, valid_from: (profile.valid_from as string | null) ?? null }), usage, open };
+  return { ...profile, registration_fingerprint: profile.status === 'PENDING' ? registrationFingerprint(profile) : null,
+    cooldown, plan: planStatus({ kind: String(profile.kind), valid_until: (profile.valid_until as string | null) ?? null, valid_from: (profile.valid_from as string | null) ?? null }), usage, open };
 }
 
 router.get('/ops/students/semester-plans',handle(async(_req,res)=>{
@@ -196,11 +204,18 @@ router.post('/ops/students/:id/photo/review',handle(async(req,res)=>{
 
 router.post('/ops/students/:id/review', handle(async (req, res) => {
   const id = parse(zId, req.params.id);
-  const b = parse(z.object({ decision: z.enum(['APPROVE', 'REJECT']), note: z.string().trim().max(200).default('') }), req.body);
+  const b = parse(z.object({
+    decision: z.enum(['APPROVE', 'REJECT']),
+    registrationFingerprint: z.string().regex(/^[0-9a-f]{64}$/, 'Reload the student details before reviewing this registration.'),
+    note: z.string().trim().max(200).default(''),
+  }), req.body);
   await db.tx(async () => {
     await db.lockRow('users', id);   // two counters can't review the same registration at once
     const s = await studentProfile(id);
     if (s.status !== 'PENDING') throw new HttpError(409, `${s.name} is already ${s.status.toLowerCase()}.`);
+    if (b.registrationFingerprint !== registrationFingerprint(s)) {
+      throw new HttpError(409, 'Registration details changed. Reopen the student details and check them again.');
+    }
     if (b.decision === 'REJECT' && !b.note) throw new HttpError(400, 'Tell the student why (e.g. “ID no. does not match portal”).');
     const status = b.decision === 'APPROVE' ? 'ACTIVE' : 'REJECTED';
     await db.run(`UPDATE students SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ? WHERE workspace_id = ${workspaceId()} AND (user_id = ?)`, [status, b.note || null, actor(req).id, nowIso(), id]);
@@ -219,6 +234,7 @@ router.post('/ops/students/:id/status', requireRole('ADMIN'), handle(async (req,
   await db.tx(async () => {
     await db.lockRow('users', id);
     const s = await studentProfile(id);
+    if (s.status === 'PENDING') throw new HttpError(409, 'Review the pending registration first.');
     await db.run(`UPDATE students SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ? WHERE workspace_id = ${workspaceId()} AND (user_id = ?)`, [b.status, b.note || null, actor(req).id, nowIso(), id]);
     await notify(id, b.status === 'ACTIVE' ? 'Account active' : 'Account suspended', b.status === 'ACTIVE' ? 'You can use the laundry again.' : `Reason: ${b.note || 'contact the laundry office'}.`);
     await logActivity(actor(req).id, b.status === 'ACTIVE' ? 'STUDENT_REACTIVATED' : 'STUDENT_SUSPENDED', 'student', s.id_card_no, b.note);

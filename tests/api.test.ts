@@ -55,6 +55,11 @@ const retailPost = (path:string, body:object) => retailOperator.post('/api/'+pat
 let hostelId: number;
 let seq = 100;
 
+async function registrationFingerprint(id: number) {
+  const card = await staff.get(`/api/ops/students/${id}`).expect(200);
+  return card.body.registration_fingerprint as string;
+}
+
 /** Self sign-up, then the counter approves after checking the university portal. */
 async function newStudent(approve = true) {
   const idCardNo = `TST${++seq}`;
@@ -65,7 +70,7 @@ async function newStudent(approve = true) {
   const res = await post(a, '/api/auth/otp', { challenge: started.body.challenge, code: codeFor(email) });
   expect(res.status, res.body.error).toBe(201);
   const id = res.body.user.id as number;
-  if (approve) expect((await post(staff, `/api/ops/students/${id}/review`, { decision: 'APPROVE' })).status).toBe(200);
+  if (approve) await post(staff, `/api/ops/students/${id}/review`, { decision: 'APPROVE', registrationFingerprint: await registrationFingerprint(id) }).expect(200);
   return { agent: a, id, idCardNo, email };
 }
 const order = (studentId: number, weightKg = 4, clothesCount = 10, extra: object = {}) =>
@@ -138,16 +143,40 @@ describe('registration', () => {
     const lookup = await staff.get(`/api/ops/students/lookup?code=${s.idCardNo.toLowerCase()}`);
     expect(lookup.body.student.status).toBe('PENDING');
     expect((await order(s.id)).status).toBe(409);
-    await post(staff, `/api/ops/students/${s.id}/review`, { decision: 'APPROVE' });
+    await post(staff, `/api/ops/students/${s.id}/review`, { decision: 'APPROVE', registrationFingerprint: lookup.body.student.registration_fingerprint }).expect(200);
     expect((await order(s.id)).status).toBe(201);
+  });
+
+  it('requires a fresh registration snapshot before a pending student can be approved', async () => {
+    const s = await newStudent(false);
+    const path = `/api/ops/students/${s.id}`;
+    const before = await registrationFingerprint(s.id);
+    await s.agent.patch('/api/me/profile').set('x-ej', '1').send({
+      mobile: '9123456780', hostelId, roomNo: '12', name: 'Updated Student', idCardNo: s.idCardNo + 'B',
+    }).expect(200);
+
+    await post(staff, path + '/review', { decision: 'APPROVE' }).expect(400);
+    await post(staff, path + '/review', { decision: 'APPROVE', registrationFingerprint: before }).expect(409);
+    await post(staff, path + '/review', { decision: 'REJECT', registrationFingerprint: before, note: 'ID not on portal' }).expect(409);
+    await post(admin, path + '/status', { status: 'ACTIVE' }).expect(409);
+    await post(admin, path + '/status', { status: 'SUSPENDED' }).expect(409);
+    const updated = await staff.get(path).expect(200);
+    expect(updated.body).toMatchObject({ status: 'PENDING', name: 'Updated Student', room_no: '12', id_card_no: s.idCardNo + 'B' });
+    expect(await order(s.id)).toHaveProperty('status', 409);
+
+    const approved = await post(staff, path + '/review', {
+      decision: 'APPROVE', registrationFingerprint: updated.body.registration_fingerprint,
+    }).expect(200);
+    expect(approved.body.status).toBe('ACTIVE');
   });
 
   it('rejects duplicate ID cards and needs a reason to reject', async () => {
     const s = await newStudent(false);
     const dup = await post(request.agent(app), '/api/auth/signup', { idCardNo: s.idCardNo, name: 'Copy Cat', mobile: '9999988888', hostelId, roomNo: '1', password: 'secret12' });
     expect(dup.status).toBe(409);
-    expect((await post(staff, `/api/ops/students/${s.id}/review`, { decision: 'REJECT' })).status).toBe(400);
-    expect((await post(staff, `/api/ops/students/${s.id}/review`, { decision: 'REJECT', note: 'ID not on portal' })).status).toBe(200);
+    const fingerprint = await registrationFingerprint(s.id);
+    await post(staff, `/api/ops/students/${s.id}/review`, { decision: 'REJECT', registrationFingerprint: fingerprint }).expect(400);
+    await post(staff, `/api/ops/students/${s.id}/review`, { decision: 'REJECT', note: 'ID not on portal', registrationFingerprint: fingerprint }).expect(200);
     // Student fixes details → back to pending
     const fix = await s.agent.patch('/api/me/profile').set('x-ej', '1').send({ mobile: '9123456780', hostelId, roomNo: '12', name: 'Fixed Name' });
     expect(fix.body.status).toBe('PENDING');
@@ -885,7 +914,7 @@ describe('profile photo', () => {
     expect((await staff.get(`/api/files/${up.body.photo}`)).status).toBe(200);
     const other = await newStudent();
     expect((await other.agent.get(`/api/files/${up.body.photo}`)).status).toBe(403);
-    await post(staff, `/api/ops/students/${s.id}/review`, { decision: 'APPROVE' });
+    await post(staff, `/api/ops/students/${s.id}/review`, { decision: 'APPROVE', registrationFingerprint: await registrationFingerprint(s.id) }).expect(200);
     expect((await s.agent.post('/api/me/photo').set('x-ej', '1').attach('photo', jpeg, { filename: 'me.jpg', contentType: 'image/jpeg' })).status).toBe(403);
     const byStaff = await staff.post(`/api/ops/students/${s.id}/photo`).set('x-ej', '1').attach('photo', jpeg, { filename: 'c.jpg', contentType: 'image/jpeg' });
     expect(byStaff.status, byStaff.body.error).toBe(200);
