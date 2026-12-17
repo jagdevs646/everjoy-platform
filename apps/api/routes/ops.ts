@@ -460,7 +460,7 @@ router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
   await db.tx(async () => {
     await db.lockRow('orders', id);
     const still = await getRequest(id, b.kind);
-    if (!still || still.created_at !== r.created_at) throw new HttpError(409, 'The request changed. Send the student a new code.');
+    if (!still || still.secret !== r.secret || still.status !== 'WAITING') throw new HttpError(409, 'The request changed. Send the student a new code.');
     const at = nowIso();
     if (b.kind === 'DROPOFF') {
       const o = await orderForSign(id);
@@ -541,11 +541,12 @@ router.patch('/ops/orders/:id/card', handle(async (req, res) => {
     await db.lockRow('workspaces', workspaceId());
     const o = await getOrderRow(id);
     if (!['RECEIVED', 'WASHING', 'READY'].includes(o.status)) throw new HttpError(409, `${o.order_no} is ${o.status.toLowerCase()}; its card can't be changed.`);
-    const lines = await db.all<{ line_no: number }>('SELECT line_no FROM invoice_items WHERE order_id = ? ORDER BY line_no', [id]);
+    const lines = await db.all<{ line_no: number; tag_no: string | null }>('SELECT line_no, tag_no FROM invoice_items WHERE order_id = ? ORDER BY line_no', [id]);
     if (b.lineCards && b.lineCards.length !== lines.length) throw new HttpError(400, 'Enter one basket assignment per service line.');
     if (!b.lineCards && o.basket_cards) throw new HttpError(409, 'Update the basket cards by service on the latest counter screen.');
     const raw = b.lineCards ?? Array.from({ length: Math.max(1, lines.length) }, () => b.tagNo ?? '');
     const { tagNos, tag_no: card, basket_cards: basketCards } = await invoiceCards(await getSettings(), raw, id);
+    const changed = card !== o.tag_no || basketCards !== o.basket_cards || lines.some((line, index) => line.tag_no !== tagNos[index]);
     await db.run(`UPDATE orders SET tag_no = ?, tag_key = ?, basket_cards = ?, updated_at = ? WHERE workspace_id = ${workspaceId()} AND id = ?`,
       [card, card ? codeKey(card) : null, basketCards, nowIso(), id]).catch((e: unknown) => {
       if (isUniqueError(e)) throw new HttpError(409, `Card ${card} was just given to another basket. Use another card.`, { code: 'CARD_IN_USE' });
@@ -556,6 +557,8 @@ router.patch('/ops/orders/:id/card', handle(async (req, res) => {
       await db.run('UPDATE invoice_items SET tag_no = ?, tag_key = ? WHERE workspace_id = ? AND order_id = ? AND line_no = ?',
         [tag, tag ? codeKey(tag) : null, workspaceId(), id, line.line_no]);
     }
+    // Codes issued for the previous basket assignment must not confirm the updated order.
+    if (changed) await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND status = 'WAITING')`, [id]);
     const assignment = basketCards ?? card;
     await addEvent(id, 'CARD', assignment ? `Basket cards assigned: ${assignment}` : 'Basket card removed', actor(req).id);
     await logActivity(actor(req).id, 'ORDER_CARD', 'order', o.order_no, assignment ?? 'removed');

@@ -766,7 +766,7 @@ export async function addEvent(orderId: number, type: string, note: string | nul
   await db.run(`INSERT INTO order_events (workspace_id, order_id, type, note, by_user, at) VALUES (${workspaceId()}, ?,?,?,?,?)`, [orderId, type, note, byUser, nowIso()]);
 }
 
-type OrderRow = { id: number; order_no: string; student_id: number; status: string; payment_status: string; amount: number; clothes_count: number; ready_at: string | null; basket_cards: string | null };
+type OrderRow = { id: number; order_no: string; student_id: number; status: string; payment_status: string; amount: number; clothes_count: number; ready_at: string | null; tag_no: string | null; basket_cards: string | null };
 export async function getOrderRow(id: number) {
   const o = await db.get<OrderRow>('SELECT * FROM orders WHERE id = ?', [id]);
   if (!o) throw new HttpError(404, 'Order not found.');
