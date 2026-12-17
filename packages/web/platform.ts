@@ -93,6 +93,8 @@ export async function setServer(url: string) {
 
 /** Remove saved slips and the remembered user (they belong to one server and one session). */
 export function clearOfflineCopies() {
+  // Invalidate pending writes even when the shell detects sign-out without a token change.
+  bumpSession();
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
