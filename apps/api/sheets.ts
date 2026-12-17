@@ -2,7 +2,10 @@
  * Spreadsheet in and out (register export, import templates, student/staff import).
  * Uses exceljs; the old `xlsx` package on npm has unfixed parsing advisories.
  */
+import { promisify } from 'node:util';
+import { inflateRaw } from 'node:zlib';
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import { HttpError } from './util.js';
 
 export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -59,44 +62,92 @@ export async function readUpload(buf: Buffer, csv: boolean, maxRows = 5000): Pro
 
 type Grid = { row: number; cells: string[] }[];
 
-/**
- * Total unpacked size of a zip, read from its central directory without unpacking anything.
- * Returns null when the file isn't a plain zip (e.g. damaged or ZIP64, which our sheets never need).
- */
-export function zipUnpackedSize(buf: Buffer): number | null {
-  const min = Math.max(0, buf.length - 65_557);
-  let eocd = -1;
-  for (let i = buf.length - 22; i >= min; i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
-  if (eocd < 0) return null;
-  const entries = buf.readUInt16LE(eocd + 10);
-  let at = buf.readUInt32LE(eocd + 16);
-  if (entries === 0xffff || at === 0xffffffff) return null;
-  let total = 0;
-  for (let n = 0; n < entries; n++) {
-    if (at + 46 > buf.length || buf.readUInt32LE(at) !== 0x02014b50) return null;
-    const size = buf.readUInt32LE(at + 24);
-    if (size === 0xffffffff) return null;
-    total += size;
-    at += 46 + buf.readUInt16LE(at + 28) + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
-  }
-  return total;
-}
+const END_OF_DIRECTORY = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+const inflate = promisify(inflateRaw);
 
 /** 5000 rows of the template unpack to about 2 MB; anything far bigger is not a student list. */
 const MAX_UNPACKED = 12 * 1024 * 1024;
 
+function unreadable() {
+  return new HttpError(400, 'That file could not be read. Use the template from this page.');
+}
+
+/** Walk exactly the directory described by a plain, single-disk ZIP footer. */
+function zipEntries(buf: Buffer) {
+  const min = Math.max(0, buf.length - 65_557);
+  let end = buf.length - 22;
+  for (; end >= min; end--) {
+    if (buf.readUInt32LE(end) === 0x06054b50 && end + 22 + buf.readUInt16LE(end + 20) === buf.length) break;
+  }
+  if (end < min) throw unreadable();
+  const count = buf.readUInt16LE(end + 10);
+  const start = buf.readUInt32LE(end + 16);
+  if (count === 0xffff || buf.readUInt32LE(end + 4) !== 0 || buf.readUInt16LE(end + 8) !== count ||
+      start + buf.readUInt32LE(end + 12) !== end) throw unreadable();
+
+  const entries: { name: string; size: number; method: number; data: Buffer }[] = [];
+  let at = start;
+  for (let n = 0; n < count; n++) {
+    if (at + 46 > end || buf.readUInt32LE(at) !== 0x02014b50) throw unreadable();
+    const flags = buf.readUInt16LE(at + 8);
+    const method = buf.readUInt16LE(at + 10);
+    const compressed = buf.readUInt32LE(at + 20);
+    const size = buf.readUInt32LE(at + 24);
+    const nameLength = buf.readUInt16LE(at + 28);
+    const local = buf.readUInt32LE(at + 42);
+    const next = at + 46 + nameLength + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
+    if (next > end || !nameLength || buf.readUInt16LE(at + 34) !== 0 ||
+        size === 0xffffffff || (flags & 0x41) || (method !== 0 && method !== 8) ||
+        local + 30 > start || buf.readUInt32LE(local) !== 0x04034b50 ||
+        buf.readUInt16LE(local + 6) !== flags || buf.readUInt16LE(local + 8) !== method ||
+        buf.readUInt16LE(local + 26) !== nameLength) throw unreadable();
+    const name = buf.subarray(at + 46, at + 46 + nameLength);
+    const data = local + 30 + nameLength + buf.readUInt16LE(local + 28);
+    // Use the central sizes so ZIPs with a data descriptor also work.
+    if (data + compressed > start || !name.equals(buf.subarray(local + 30, local + 30 + nameLength))) throw unreadable();
+    entries.push({ name: name.toString('utf8'), size, method, data: buf.subarray(data, data + compressed) });
+    at = next;
+  }
+  if (at !== end) throw unreadable();
+  return entries;
+}
+
+async function boundedWorkbook(buf: Buffer, maxRows: number): Promise<Buffer> {
+  const tooBig = () => new HttpError(400, `This file is too big to import. Up to ${maxRows} rows per upload; split it into smaller files.`);
+  const zip = new JSZip();
+  let remaining = MAX_UNPACKED;
+  for (const { name, size, method, data } of zipEntries(buf)) {
+    let output = data;
+    if (method === 8) {
+      try {
+        // Node stops accumulating output at this cap. It requires a positive limit;
+        // for an empty entry or exhausted budget, check the returned length below.
+        output = await inflate(data, { maxOutputLength: Math.max(1, Math.min(size, remaining)) });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE' && remaining <= size) throw tooBig();
+        throw unreadable();
+      }
+    }
+    if (output.length > remaining) throw tooBig();
+    if (output.length !== size) throw unreadable();
+    remaining -= output.length;
+    zip.file(name, output, { createFolders: false });
+  }
+  // ExcelJS only sees a ZIP we generated from the checked bytes, with no deflate streams.
+  const archive = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+  if (archive.lastIndexOf(END_OF_DIRECTORY) !== archive.length - 22) throw unreadable();
+  return archive;
+}
+
 async function readXlsxGrid(buf: Buffer, maxRows: number): Promise<Grid> {
   // An .xlsx file is a zip: check the signature so other files get a clear message.
   if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) throw new HttpError(400, 'That file is not an .xlsx file. In Excel use File → Save As → Excel Workbook (.xlsx), or upload a .csv.');
-  // Check the unpacked size first, so a small file that unzips to millions of rows can't fill the server's memory.
-  const unpacked = zipUnpackedSize(buf);
-  if (unpacked === null) throw new HttpError(400, 'That file could not be read. Use the template from this page.');
-  if (unpacked > MAX_UNPACKED) throw new HttpError(400, `This file is too big to import. Up to ${maxRows} rows per upload; split it into smaller files.`);
+  const bounded = await boundedWorkbook(buf, maxRows);
   const wb = new ExcelJS.Workbook();
   try {
-    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    await wb.xlsx.load(bounded as unknown as ArrayBuffer);
   } catch {
-    throw new HttpError(400, 'That file could not be read. Use the template from this page.');
+    throw unreadable();
   }
   const ws = wb.worksheets[0];
   if (!ws) return [];
