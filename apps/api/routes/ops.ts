@@ -9,6 +9,7 @@ import { invoiceCards } from '../invoices.js';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { db, insertId, logActivity, notify } from '../db.js';
+import { has } from '../access.js';
 import { AuthedRequest, requireRole } from '../auth.js';
 import { addEvent, cancelOrder, cardInUse, checkHandover, checkCard, isUniqueError, nextFreeCard, correctOrder, createOrder, deliverOrder, getOrderRow, getService, getSettings, listServices, monthUsage, orderInput, planStatus, quote, recordPayment, setStatus, studentCooldownUntil } from '../rules.js';
 import { photoUpload, savePhoto } from '../files.js';
