@@ -10,6 +10,7 @@ import { translate, uiLocale } from '../../packages/web/i18n';
 import { LanguagePicker } from '../../packages/web/language-picker';
 import { OfficeStudentForm, type ClaimCode } from '../../packages/web/add-student';
 import { StudentCodeEmails } from '../../packages/web/student-code-actions';
+import { claimCodeClipboardText } from './claim-code-export';
 import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Announcement, api, ApiError, blobUrl, Complaint, download, saveDownload, Hostel, Order, Service, Student, User } from '../../packages/web/api';
 import { ManagerStats } from '../../packages/web/manager-stats';
@@ -1893,7 +1894,7 @@ function CodeList({ codes }: { codes: ClaimCode[] }) {
     <p>{translate("Give each student their own code privately. Save this list before closing.")}</p>
     <div className="ledger-wrap claim-codes"><AdminTable className="mini-table" headers={<>{rows[0].map(col => <th key={col}>{col}</th>)}</>}>{codes.map(c => <tr key={c.idCardNo}><td>{c.idCardNo}</td><td>{c.name}</td><td>{c.code}</td><td>{when(c.expires, 'date')}</td></tr>)}</AdminTable></div>
     <div className="btn-pair">
-      <Button onClick={() => run(() => navigator.clipboard.writeText(tsv), translate("Copied"))}>{translate("Copy")}</Button>
+      <Button onClick={() => run(() => navigator.clipboard.writeText(claimCodeClipboardText(rows)), translate("Copied"))}>{translate("Copy")}</Button>
       {codes.length === 1 && (navigator.share
         ? <Button onClick={() => run(() => navigator.share({ text: tsv }))}>{translate("Share")}</Button>
         : <a href={`mailto:?subject=${encodeURIComponent('Your Everjoy claim code')}&body=${encodeURIComponent(tsv)}`}>{translate("Share by email")}</a>)}
