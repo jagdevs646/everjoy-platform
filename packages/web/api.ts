@@ -6,7 +6,7 @@ export type AccountTag = 'campus' | 'retail' | 'walk_in';
 export type User = {
   employee?:{role_name:string; permissions:string[]; status:'ACTIVE'|'SUSPENDED'|'INACTIVE'; email:string|null};
   account_tag?: AccountTag;
-  id: number; role: Role; account_type?: 'MEMBER' | 'CUSTOMER'; name: string; login_id: string; must_change_password: boolean; complete_profile?: boolean; student_status?: string };
+  id: number; workspace_id: number; role: Role; account_type?: 'MEMBER' | 'CUSTOMER'; name: string; login_id: string; must_change_password: boolean; complete_profile?: boolean; student_status?: string };
 export type OrderStatus = 'RECEIVED' | 'WASHING' | 'READY' | 'DELIVERED' | 'CANCELLED';
 export type LaundryOffice = { id: number; name: string; location: string };
 export type Order = {

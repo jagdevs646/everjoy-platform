@@ -94,7 +94,7 @@ router.get('/me/home', handle(async (req, res) => {
   const orders = (open as Record<string,unknown>[]).map(withSlipKey);
   const shared = {
     home_delivery: await deliveryAllowed(user,s),
-    profile, open: retail ? orders.map(customerOrder) : orders, server_time:Date.now(), due, unread,
+    workspace_id: workspaceId(), profile, open: retail ? orders.map(customerOrder) : orders, server_time:Date.now(), due, unread,
     open_complaints:openComplaints, announcements, pending:await pendingFor(user.id),
   };
   const info = {counter_hours:s.counter_hours,upi_id:s.upi_id,upi_name:s.upi_name,pay_before_pickup:s.pay_before_pickup,

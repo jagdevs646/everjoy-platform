@@ -15,12 +15,13 @@ import { Announcement, api, Complaint, Hostel, LaundryOffice, Notice, OtpStart, 
 import { ackLabel, isConfirmed, SignatureImage, useRotatingCode } from '../../packages/web/signoff';
 import { ChangePassword } from '../../packages/web/change-password';
 import { OtpStep } from '../../packages/web/auth';
-import { isApp, serverAddress } from '../../packages/web/platform';
+import { isApp, serverAddress, sessionGeneration } from '../../packages/web/platform';
 import { ago, back, firstName, go, kg, noteServerTime, plural, rupees, shrinkPhoto, toast, useAction, useFormAction, useLoad, useRoute, useScrollTop, when } from '../../packages/web/lib';
 import { Avatar, Brand, Button, Empty, ErrorNote, Field, Icon, IconButton, IconName, Loading, PayPill, Photo, Progress, QrImage, Sheet, SlipQr, isAwaiting, StatusPill, UpiQr, useNoScreenshots } from '../../packages/web/ui';
 
 type StudentHome = {
   home_delivery?:boolean;
+  workspace_id?: number;
   profile: Student; plan?: Plan; services?: Service[]; usage: Usage; open: Order[]; due: number; unread: number; open_complaints: number; announcements: Announcement[];
   pending?: Pending;
   laundry_office?: LaundryOffice | null; laundry_offices_enabled?: boolean;
@@ -51,12 +52,25 @@ const cacheKey = (id: number) => `ej-home-${id}`;
 function readCache(id: number): Home | undefined { try { return JSON.parse(localStorage.getItem(cacheKey(id)) || 'null') ?? undefined; } catch { return undefined; } }
 function writeCache(id: number, h: Home) { try { localStorage.setItem(cacheKey(id), JSON.stringify({...h,home_delivery:false})); } catch { /* storage full or blocked */ } }
 
-export function StudentApp({ user, onSignOut, onUser }: { user: User; onSignOut: () => void; onUser: (u: User) => void }) {
+export function StudentApp({ user, onSignOut, onUser, onSessionChange }: { user: User; onSignOut: () => void; onUser: (u: User) => void; onSessionChange: () => void }) {
   usePhoneNotificationActions();
   const parts = useRoute();
   // Home is polled so "Ready for pickup" shows up without a refresh. The last copy is kept
   // on the phone, so the slip QR still opens with weak network at the counter.
-  const home = useLoad(async () => { const h = await api<Home & { server_time?: number }>('/me/home'); noteServerTime(h.server_time); writeCache(user.id, h); return h; }, [user.id], { every: 30_000 });
+  const home = useLoad(async () => {
+    const generation = sessionGeneration();
+    const h = await api<Home & { server_time?: number }>('/me/home');
+    if (generation !== sessionGeneration()) throw new Error('Your account changed.');
+    if (h.profile.id !== user.id || (h.workspace_id !== undefined && h.workspace_id !== user.workspace_id)) {
+      onSessionChange();
+      throw new Error('Your account changed.');
+    }
+    noteServerTime(h.server_time);
+    writeCache(user.id, h);
+    return h;
+  }, [user.id, user.workspace_id], { every: 30_000 });
+  // Cached Home data and older servers without a workspace ID can still show slips.
+  const paymentScope = home.data?.workspace_id !== undefined && !home.error ? user : undefined;
   const data = home.data ?? readCache(user.id);
   const offline = !home.data && !!data && !!home.error;
 
@@ -113,7 +127,7 @@ export function StudentApp({ user, onSignOut, onUser }: { user: User; onSignOut:
           tab === 'services' ? <Prices home={data}/> :
           tab === 'help' ? <Help home={data} /> :
           tab === 'me' ? <Profile home={data} onSaved={home.reload} onSignOut={signOut} user={user} onUser={onUser} /> :
-          <HomePage home={data} pending={pending ?? data.pending} onOpenCodes={() => setDismissed([])} />}
+          <HomePage home={data} paymentScope={paymentScope} pending={pending ?? data.pending} onOpenCodes={() => setDismissed([])} />}
       </main>
       <nav className="st-tabs" aria-label={translate("Main")}>
         <Tab to="" icon="home" label={translate("Home")} on={tab === 'home'} />
@@ -148,7 +162,9 @@ function Tab({ to, icon, label, on, badge }: { to: string; icon: IconName; label
 
 /* ------------------------------------------------------------------- home */
 
-function HomePage({ home, pending, onOpenCodes }: { home: Home; pending?: Pending; onOpenCodes: () => void }) {
+type CampusPaymentScope = Pick<User, 'id' | 'workspace_id'>;
+
+function HomePage({ home, paymentScope, pending, onOpenCodes }: { home: Home; paymentScope?: CampusPaymentScope; pending?: Pending; onOpenCodes: () => void }) {
   const { open, info } = home;
   const p = home.profile;
   const customer = isCustomerHome(home);
@@ -208,7 +224,7 @@ function HomePage({ home, pending, onOpenCodes }: { home: Home; pending?: Pendin
               </Empty>
             ) : <p className="student-no-orders"><Icon name="shirt" size={20} /><span>{translate("Nothing at the counter")}</span></p>}
           </section>
-          {!customer && home.due > 0 && <PayDue amount={home.due} info={info} orders={open.filter(o => o.payment_status === 'DUE')} />}
+          {!customer && home.due > 0 && <PayDue amount={home.due} info={info} paymentScope={paymentScope} orders={open.filter(o => o.payment_status === 'DUE')} />}
         </>}
       </div>
 
@@ -348,10 +364,10 @@ function RetailPayments(){
     </section>)}</>;
 }
 
-function PayDue({ amount, info, orders }: { amount: number; info: Home['info']; orders: Order[] }) {
+function PayDue({ amount, info, orders, paymentScope }: { amount: number; info: Home['info']; orders: Order[]; paymentScope?: CampusPaymentScope }) {
   const [qr, setQr] = useState(false);
   const note = orders.map(o => o.order_no).join(' ');
-  const canUpi = !!info.upi_id || !!info.has_upi_qr;
+  const canUpi = paymentScope && (!!info.upi_id || !!info.has_upi_qr);
   return (
     <section className="pay-card">
       <div>
@@ -360,7 +376,7 @@ function PayDue({ amount, info, orders }: { amount: number; info: Home['info']; 
           {info.pay_before_pickup ? translate(" Pay before you collect.") : ''}</p>
       </div>
       {canUpi && (qr
-        ? <UpiQr amount={amount} note={note} size={200} showButton />
+        ? <UpiQr paymentScope={paymentScope} amount={amount} note={note} size={200} showButton />
         : <Button tone="primary" icon="qr" onClick={() => setQr(true)}>{translate("Pay by UPI")}</Button>)}
       <small>{canUpi ? translate("After paying, show the payment screen at the counter. Staff mark it paid. ") : ''}{translate("Cash is also fine at the counter.")}</small>
     </section>
