@@ -9,6 +9,7 @@ import { invoiceCards } from '../invoices.js';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { db, insertId, logActivity, notify } from '../db.js';
+import { has } from '../access.js';
 import { AuthedRequest, requireRole } from '../auth.js';
 import { addEvent, cancelOrder, cardInUse, checkHandover, checkCard, isUniqueError, nextFreeCard, correctOrder, createOrder, deliverOrder, getOrderRow, getService, getSettings, listServices, monthUsage, orderInput, planStatus, quote, recordPayment, setStatus, studentCooldownUntil } from '../rules.js';
 import { photoUpload, savePhoto } from '../files.js';
@@ -460,7 +461,7 @@ router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
   await db.tx(async () => {
     await db.lockRow('orders', id);
     const still = await getRequest(id, b.kind);
-    if (!still || still.created_at !== r.created_at) throw new HttpError(409, 'The request changed. Send the student a new code.');
+    if (!still || still.secret !== r.secret) throw new HttpError(409, 'The request changed. Send the student a new code.');
     const at = nowIso();
     if (b.kind === 'DROPOFF') {
       const o = await orderForSign(id);
@@ -468,8 +469,11 @@ router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
       await recordSignoff({ o, kind: 'DROPOFF', proof: { method: 'CODE' }, staffId: me.id, at, statement: statementFor('DROPOFF', o, at), origin: origin(req) });
       await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [id, 'DROPOFF']);
     } else {
-      if (r.pay_method && (await getOrderRow(id)).payment_status === 'DUE') await recordPayment(me.id, id, r.pay_method, r.pay_ref ?? '');
-      await deliverOrder(me.id, id, Number(r.returned_count), r.note ?? '', { method: 'CODE' }, origin(req));
+      if (still.pay_method && (await getOrderRow(id)).payment_status === 'DUE') {
+        if (!has(me, 'billing')) throw new HttpError(403, 'You need billing permission to record this payment.');
+        await recordPayment(me.id, id, still.pay_method, still.pay_ref ?? '');
+      }
+      await deliverOrder(me.id, id, Number(still.returned_count), still.note ?? '', { method: 'CODE' }, origin(req));
     }
   });
   res.json(await orderDetail(id));
