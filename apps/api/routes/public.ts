@@ -11,6 +11,7 @@ import { AuthedRequest, clearLimit, clearSessionCookie, hit, isAppClient, isTrus
 import { checkStudentEmail, resendChallenge, startChallenge, studentOtpOn, useChallenge } from '../otp.js';
 import { getSettings } from '../rules.js';
 import { studentProfile } from '../queries.js';
+import { zPassword } from '../password.js';
 import { HttpError, handle, nowIso, parse, zText } from '../util.js';
 
 export const router = Router();
@@ -20,7 +21,6 @@ export const zIdCard = z.string().transform(normaliseLogin).pipe(z.string().min(
   .refine(v => !v.startsWith('WALKIN-'), 'That is not a valid ID card no.'));
 export const zMobile = z.string().transform(v => v.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '')).pipe(z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit mobile number'));
 export const zRoom = z.string().trim().toUpperCase().min(1, 'Enter your room no.').max(12, 'Room no. is too long');
-export const zPassword = (min: number) => z.string().min(min, `Password must be at least ${min} characters`).max(100);
 
 function requireCustomerClient(req: Request) {
   if (isAppClient(req) && req.get('x-ej-customer') !== '1') {
@@ -388,7 +388,10 @@ router.post('/auth/password', handle(async (req, res) => {
     await db.lockRow('users', user.id);   // two password changes at once must not hand out the same token version
     const u = (await db.get<{ password_hash: string; token_version: number }>('SELECT password_hash, token_version FROM users WHERE id = ?', [user.id]))!;
     if (!(await bcrypt.compare(b.current, u.password_hash))) throw new HttpError(400, 'Current password is wrong.');
-    if (b.current === b.next) throw new HttpError(400, 'Choose a new password that is different from the current one.');
+    // A legacy password may have been truncated when it was first saved.
+    if (b.current === b.next || await bcrypt.compare(b.next, u.password_hash)) {
+      throw new HttpError(400, 'Choose a new password that is different from the current one.');
+    }
     await db.run(`UPDATE users SET password_hash = ?, must_change_password = 0, password_expires_at = NULL, token_version = token_version + 1 WHERE id IN (SELECT id FROM users) AND (id = ?)`, [await bcrypt.hash(b.next, 10), user.id]);
     await logActivity(user.id, 'PASSWORD_CHANGED', 'user', user.login_id);
     return u.token_version + 1;

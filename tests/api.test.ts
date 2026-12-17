@@ -1,10 +1,12 @@
 import { signInAdmin, signInStaff } from './sign-in.js';
 import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import ExcelJS from 'exceljs';
 import QRCode from 'qrcode';
 import { createApp } from '../apps/api/app.js';
+import { db } from '../apps/api/db.js';
 import { outbox } from '../apps/api/mail.js';
 
 // Keep one listener alive while concurrent Supertest requests share a signed-in agent.
@@ -117,6 +119,26 @@ describe('security', () => {
     expect((await a.agent.get(`/api/me/orders/${o.body.id}`)).body.qr_key).toBeTruthy();
     expect((await b.agent.get(`/api/me/orders/${o.body.id}`)).status).toBe(404);
     expect((await staff.get(`/api/ops/orders/${o.body.id}`)).body.qr_token).toBeUndefined();
+  });
+
+  it('rejects a replacement that preserves a legacy password and allows a real change', async () => {
+    const s = await newStudent();
+    const effective = 'é'.repeat(36); // 72 UTF-8 bytes
+    const current = effective + 'legacy suffix';
+    const hash = await bcrypt.hash(current, 4);
+    await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hash, s.id]);
+    const change = (next: string) => post(s.agent, '/api/auth/password', { current, next });
+
+    const tooLong = await change(effective + 'x').expect(400);
+    expect(tooLong.body.error).toContain('72 bytes');
+    const unchanged = await change(effective).expect(400);
+    expect(unchanged.body.error).toContain('different from the current one');
+    expect(await db.get('SELECT password_hash FROM users WHERE id = ?', [s.id])).toEqual({ password_hash: hash });
+
+    const next = 'ñ'.repeat(36);
+    await change(next).expect(200);
+    await post(request.agent(app), '/api/auth/login', { loginId: s.idCardNo, password: current }).expect(401);
+    await signIn(s.idCardNo, next);
   });
 
   it('a password reset signs the student out everywhere and forces a new password', async () => {

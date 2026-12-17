@@ -7,6 +7,7 @@ import { limited, loadUser, startSession } from './auth.js';
 import { customerMobile } from './customer-accounts.js';
 import { db } from './db.js';
 import { mailUsable, sendMail } from './mail.js';
+import { zPassword } from './password.js';
 import { smsUsable, sendSms } from './sms.js';
 import { handle, HttpError, nowIso, parse } from './util.js';
 import { outsideWorkspace } from './workspace-context.js';
@@ -204,7 +205,7 @@ employeeLoginRouter.post('/auth/employee/login', handle((req, res) => outsideWor
 
 const verifySchema = z.object({
   challenge: z.string().length(43), code: z.string().regex(/^\d{6}$/, 'Enter the six-digit code.'),
-  newPassword: z.string().min(8).max(72).refine(p => Buffer.byteLength(p) <= 72, 'Password exceeds 72 bytes.').optional(),
+  newPassword: zPassword(8).optional(),
 });
 
 employeeLoginRouter.post('/auth/employee/verify', handle((req, res) => outsideWorkspace(async () => {
