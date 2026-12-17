@@ -1,7 +1,7 @@
 import { signInAdmin, signInStaff } from './sign-in.js';
 import crypto from 'node:crypto';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import ExcelJS from 'exceljs';
 import QRCode from 'qrcode';
 import { createApp } from '../apps/api/app.js';
@@ -1047,20 +1047,46 @@ describe('round 2 review fixes', () => {
     expect((await post(fresh, '/api/auth/otp', { challenge: first.body.challenge, code: codeFor(s.email) })).status).toBe(429);   // 5 tries used up
   });
 
-  it('a student adds their email only by typing the code sent to it', async () => {
+  it.each([
+    { revoked: false, idCardNo: 'NOMAIL1', mobile: '9811199001', email: 'no.mail@uni.test' },
+    { revoked: true, idCardNo: 'NOMAIL2', mobile: '9811199002', email: 'revoked.mail@uni.test' },
+  ])('verifies a student email only with a current challenge (revoked: $revoked)', async ({ revoked, idCardNo, mobile, email }) => {
     const up = await admin.post('/api/admin/import/students').set('x-ej', '1').attach('file', await xlsx([
-      { 'ID Card No': 'NOMAIL1', 'Full Name': 'No Mail', 'Mobile': '9811199001', 'Hostel': 'Test Hostel', 'Room': '4' },
+      { 'ID Card No': idCardNo, 'Full Name': 'No Mail', 'Mobile': mobile, 'Hostel': 'Test Hostel', 'Room': '4' },
     ]), { filename: 's.xlsx' });
     const code = up.body.codes[0].code;
     const a = request.agent(app);
-    const claimed = await post(a, '/api/auth/signup', { idCardNo: 'NOMAIL1', name: 'No Mail', mobile: '9811199001', hostelId, roomNo: '4', password: 'nomail12', claimCode: code });
+    const claimed = await post(a, '/api/auth/signup', { idCardNo, name: 'No Mail', mobile, hostelId, roomNo: '4', password: 'nomail12', claimCode: code });
     expect(claimed.status, claimed.body.error).toBe(200);
-    const asked = await a.put('/api/me/email').set('x-ej', '1').send({ email: 'no.mail@uni.test' });
+    const asked = await put(a, '/api/me/email', { email });
     expect(asked.status, asked.body.error).toBe(202);
-    expect((await a.get('/api/auth/me')).body.profile.email).toBeNull();   // not saved yet
-    const done = await post(a, '/api/auth/otp', { challenge: asked.body.challenge, code: codeFor('no.mail@uni.test') });
-    expect(done.status, done.body.error).toBe(200);
-    expect((await a.get('/api/auth/me')).body.profile).toMatchObject({ email: 'no.mail@uni.test' });
+    expect((await a.get('/api/auth/me')).body.profile.email).toBeNull();
+
+    const { db } = await import('../apps/api/db.js');
+    const userId = claimed.body.user.id;
+    const confirm = () => post(a, '/api/auth/otp', { challenge: asked.body.challenge, code: codeFor(email) });
+    if (revoked) {
+      const tx = db.tx.bind(db);
+      const beforeWrite = vi.spyOn(db, 'tx').mockImplementationOnce(async fn => {
+        // Simulate revocation committing after the initial challenge check, before the write transaction.
+        await db.run('UPDATE users SET token_version = token_version + 1 WHERE id = ?', [userId]);
+        return tx(fn);
+      });
+      try {
+        const done = await confirm();
+        expect(done.status, done.body.error).toBe(410);
+        expect(done.body.token).toBeUndefined();
+        expect(await db.get('SELECT email, email_verified_at FROM students WHERE user_id = ?', [userId]))
+          .toEqual({ email: null, email_verified_at: null });
+      } finally {
+        beforeWrite.mockRestore();
+      }
+    } else {
+      const done = await confirm();
+      expect(done.status, done.body.error).toBe(200);
+      expect((await a.get('/api/auth/me')).body.profile)
+        .toMatchObject({ email, email_verified_at: expect.any(String) });
+    }
   });
 
   it('A012 and A12 are the same card; digits that match both a card and an order are not guessed', async () => {

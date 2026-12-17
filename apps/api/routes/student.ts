@@ -306,6 +306,7 @@ router.put('/me/email', handle(async (req, res) => {
   if (p.email) throw new HttpError(403, 'To change your email, ask at the counter.');
   await checkStudentEmail(b.email);
   if (await db.get('SELECT 1 AS ok FROM students WHERE lower(email) = ? AND user_id != ?', [b.email, user.id])) throw new HttpError(409, 'This email is already used by another account.');
-  const tv = (await db.get<{ token_version: number }>('SELECT token_version FROM users WHERE id = ?', [user.id]))!.token_version;
-  res.status(202).json(await startChallenge('EMAIL', b.email, user.id, { email: b.email, v: tv }));
+  const version = (req as AuthedRequest).sessionVersion;
+  if (version === undefined) throw new HttpError(401, 'Please sign in.');
+  res.status(202).json(await startChallenge('EMAIL', b.email, user.id, { email: b.email, v: version }));
 }));

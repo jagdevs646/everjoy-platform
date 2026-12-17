@@ -329,11 +329,18 @@ router.post('/auth/otp', handle(async (req, res) => {
   }
   if (c.purpose === 'EMAIL') {
     const email = String((c.payload as { email: string }).email);
-    if (await db.get('SELECT 1 AS ok FROM students WHERE lower(email) = ? AND user_id != ?', [email, u.id])) throw new HttpError(409, 'This email is already used by another account.');
-    const r = await db.run(`UPDATE students SET email = ?, email_verified_at = ? WHERE workspace_id = ${workspaceId()} AND (user_id = ? AND email IS NULL)`, [email, nowIso(), u.id]);
-    if (r.changes !== 1) throw new HttpError(409, 'An email is already on your account. Ask at the counter to change it.');
-    await logActivity(u.id, 'EMAIL_ADDED', 'student', u.login_id, email);
-    return signedIn(req, res, u.id, u.token_version, { trust: true });
+    const version = await db.tx(async () => {
+      // Serialize adding a recovery address with changes that revoke the challenge.
+      await db.lockRow('users', u.id);
+      const current = await findCustomer(u.id);
+      if (!current?.active || current.token_version !== v) throw new HttpError(410, 'This code is no longer valid. Start again.');
+      if (await db.get('SELECT 1 AS ok FROM students WHERE lower(email) = ? AND user_id != ?', [email, u.id])) throw new HttpError(409, 'This email is already used by another account.');
+      const r = await db.run(`UPDATE students SET email = ?, email_verified_at = ? WHERE workspace_id = ${workspaceId()} AND (user_id = ? AND email IS NULL)`, [email, nowIso(), u.id]);
+      if (r.changes !== 1) throw new HttpError(409, 'An email is already on your account. Ask at the counter to change it.');
+      await logActivity(u.id, 'EMAIL_ADDED', 'student', current.login_id, email);
+      return current.token_version;
+    });
+    return signedIn(req, res, u.id, version, { trust: true });
   }
   if (c.purpose === 'CLAIM') {
     const version = await claimAccount(u.id, String((c.payload as { passwordHash: string }).passwordHash), u.login_id, true, undefined, undefined, u.token_version);
