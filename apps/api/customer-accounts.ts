@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { slipKey } from './auth.js';
 import { db, insertId, logActivity } from './db.js';
 import { HttpError, nowIso } from './util.js';
 import { currentWorkspace, workspaceId } from './workspace-context.js';
@@ -12,6 +13,41 @@ export function customerMobile(login: string) {
   if (!/^[+\d()\s-]+$/.test(login)) return null;
   const digits = login.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
   return /^[6-9]\d{9}$/.test(digits) ? digits : null;
+}
+
+// The displayed QR proves account control at the counter; it does not verify the mobile.
+const qrMinute = () => Math.floor(Date.now()/60000);
+export const customerQr = (id:number, minute=qrMinute()) =>
+  `EJC:${id}:${minute}:${slipKey('customer:'+workspaceId()+':'+id+':'+minute)}`;
+
+function matchesProof(proof:string, expected:string) {
+  const supplied=Buffer.from(proof), wanted=Buffer.from(expected);
+  return supplied.length===wanted.length && crypto.timingSafeEqual(supplied,wanted);
+}
+
+export function scanCustomerQr(code:string) {
+  const [,raw,time]=code.split(':');
+  const id=Number(raw), minute=Number(time), current=qrMinute();
+  if(!Number.isInteger(id)||id<1||id>2147483647||![current,current-1].includes(minute)||!matchesProof(code,customerQr(id,minute)))
+    throw new HttpError(400,'Scan the current customer ID QR. Order slips are for pickup.');
+  return id;
+}
+
+const intakeSignature = (id:number, operator:number, expires:number) =>
+  slipKey(`customer-intake:${workspaceId()}:${id}:${operator}:${expires}`);
+
+// A staff scan stays usable while the operator prepares the invoice.
+export function customerIntakeProof(id:number, operator:number) {
+  const expires=Date.now()+15*60_000;
+  return `${expires}:${intakeSignature(id,operator,expires)}`;
+}
+
+export function requireCustomerIntakeProof(id:number, operator:number, proof?:string) {
+  const [raw]=proof?.split(':')??[];
+  const expires=Number(raw);
+  if(!proof||!Number.isSafeInteger(expires)||expires<=Date.now()||
+     !matchesProof(proof,`${expires}:${intakeSignature(id,operator,expires)}`))
+    throw new HttpError(409,'Scan the customer’s current Everjoy ID before taking this order.',{code:'CUSTOMER_SCAN_REQUIRED'});
 }
 
 const digest = (code: string) => crypto.createHash('sha256').update(code.trim().toUpperCase().replace(/[\s-]/g,'')).digest('hex');
@@ -70,6 +106,7 @@ export async function registerCustomer(d:CustomerRegistration, verified:boolean)
         await db.run(`UPDATE users SET account_type='CUSTOMER',login_id=?,name=?,mobile=?,password_hash=?,active=1,token_version=token_version+1,
           must_change_password=0,password_expires_at=NULL WHERE workspace_id=? AND id=?`,[d.mobile,d.name,d.mobile,d.passwordHash,workspaceId(),id]);
       } else {
+        // This mobile is a login identifier only. Counter intake requires separate proof.
         if (await byMobile(d.mobile)) throw claimRequired();
         id=await insertId(`INSERT INTO users (workspace_id,account_type,role,login_id,name,mobile,password_hash,created_at)
           VALUES (?,'CUSTOMER','STUDENT',?,?,?,?,?)`,[workspaceId(),d.mobile,d.name,d.mobile,d.passwordHash,at]);

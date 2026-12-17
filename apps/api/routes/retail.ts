@@ -2,7 +2,7 @@ import {gstNumber,stateCode,saveRetailBill,windowEnd} from '../billing.js';
 import { removeFile } from '../file-records.js';
 import { tempPassword, tempPasswordExpiry } from './ops.js';
 import bcrypt from 'bcryptjs';
-import { slipKey } from '../auth.js';
+import { customerQr, scanCustomerQr, customerIntakeProof, requireCustomerIntakeProof } from '../customer-accounts.js';
 import { linkBooking } from '../delivery.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -21,7 +21,7 @@ export const router = Router();
 const profileInput = z.object({ name:zText(2,80), mobile:zMobile, address:zText(2,300) });
 const itemFields = invoiceItemInput.shape;
 const intake = profileInput.extend({
-  bookingId:zId.optional(),
+  bookingId:zId.optional(), customerProof:z.string().max(100).optional(),
   paymentAt:z.enum(['BOOKING','PICKUP']).optional(),
   place:stateCode.default(''), buyerGstin:gstNumber.default(''),
   billingName:z.string().trim().max(120).default(''),billingAddress:z.string().trim().max(300).default(''),
@@ -189,24 +189,17 @@ router.post('/ops/retail/orders',handle(async (req,res)=>{
   res.status(result.duplicate?200:201).json(await orderDetail(result.id));
 }));
 
-// A counter lookup token cannot be used as a login or as a handover slip.
-const customerQr=(id:number,slot:number)=>`EJC:${id}:${slot}:${slipKey('customer:'+workspaceId()+':'+id+':'+slot)}`;
-const slot=()=>Math.floor(Date.now()/60000);
 router.use('/me/retail',requireRole('STUDENT'),(req,_res,next)=>{
   if(currentWorkspace().kind!=='RETAIL'||(req as AuthedRequest).user.account_type!=='CUSTOMER')
     return next(new HttpError(403,'Registered customers only.'));
   next();
 });
-router.get('/me/retail/qr',handle(async(req,res)=>res.json({code:customerQr(actor(req),slot())})));
+router.get('/me/retail/qr',handle(async(req,res)=>res.set('Cache-Control','no-store').json({code:customerQr(actor(req))})));
 router.post('/ops/retail/scan',handle(async(req,res)=>{
-  const code=parse(zText(1,200),req.body.code);
-  const [,raw,time]=code.split(':');
-  const id=Number(raw), minute=Number(time);
-  if(!Number.isSafeInteger(id)||id<1||id>2147483647||![slot(),slot()-1].includes(minute)||code!==customerQr(id,minute))
-    throw new HttpError(400,'Scan the current customer ID QR. Order slips are for pickup.');
+  const id=scanCustomerQr(parse(zText(1,200),req.body.code));
   const c=await db.get<Customer>(customerSql+" WHERE c.user_id=? AND u.account_type='CUSTOMER'",[id]);
   if(!c?.active) throw new HttpError(409,'Account unavailable or on hold.');
-  res.json(c);
+  res.set('Cache-Control','no-store').json({...c,customerProof:customerIntakeProof(id,actor(req))});
 }));
 router.get('/me/retail/unrated',handle(async(req,res)=>{
   const order=req.query.order===undefined?undefined:parse(zId,req.query.order);
