@@ -13,7 +13,7 @@ export type OpsSettings = { max_kg_per_order: number; express_enabled: boolean; 
   allow_paid_extra: boolean; extra_rate_per_kg: number; upi_id: string; upi_name: string; has_upi_qr: boolean;
   card_required?: boolean; card_series?: { prefix: string; suffix?: string; from: number; to: number; pad?: number }[]; semester_start?: string; semester_end?: string;
   sign_dropoff?: boolean; sign_pickup?: boolean };
-export type CounterStudent = Student & { usage: Usage; open: Order[]; orders?: Order[]; plan: Plan; cooldown?: { until: string; timezone: string } | null };
+export type CounterStudent = Student & { registration_fingerprint: string | null; usage: Usage; open: Order[]; orders?: Order[]; plan: Plan; cooldown?: { until: string; timezone: string } | null };
 export type { Service };
 
 /** “Wash & fold”, “Ironing only (6 pcs)”: what was done, in a few words. */
@@ -374,7 +374,12 @@ export function StudentSheet({ id, close, onChanged, isAdmin, onOpenOrder }: { i
   const [temp, setTemp] = useState('');
   const { busy, run } = useAction();
   const done = (s?: CounterStudent) => { if (s) d.set({ ...d.data!, ...s }); setMode('view'); onChanged?.(); };
-  const approve = async () => done(await run(() => api<CounterStudent>(`/ops/students/${id}/review`, { body: { decision: 'APPROVE' } }), translate("Student approved")));
+  const approve = async (student: CounterStudent) => {
+    const reviewed = await run(() => api<CounterStudent>(`/ops/students/${student.id}/review`, {
+      body: { decision: 'APPROVE', registrationFingerprint: student.registration_fingerprint },
+    }), translate("Student approved"));
+    if (reviewed) done(reviewed);
+  };
   const approveRoom = async () => done(await run(() => api<CounterStudent>(`/ops/students/${id}/room-change`, { body: { decision: 'APPROVE' } }), translate("Room change approved")));
   const reactivate = async () => done(await run(() => api<CounterStudent>(`/ops/students/${id}/status`, { body: { status: 'ACTIVE' } }), translate("Account active again")));
   const reset = async () => {
@@ -399,7 +404,7 @@ export function StudentSheet({ id, close, onChanged, isAdmin, onOpenOrder }: { i
             <div className="approve-box">
               <p>{translate("Check this ID card no. and name on the university portal, and look at the student’s physical ID card.")}</p>
               <div className="btn-pair">
-                <Button tone="good" size="lg" icon="check" busy={busy} onClick={approve}>{translate("Approve")}</Button>
+                <Button tone="good" size="lg" icon="check" busy={busy} onClick={() => approve(s)}>{translate("Approve")}</Button>
                 <Button tone="danger" size="lg" icon="x" onClick={() => setMode('reject')}>{translate("Reject")}</Button>
               </div>
             </div>
@@ -532,7 +537,7 @@ function StudentReason({ s, kind, onDone, onCancel }: { s: CounterStudent; kind:
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const r = await submit(() => kind === 'reject'
-      ? api<CounterStudent>(`/ops/students/${s.id}/review`, { body: { decision: 'REJECT', note } })
+      ? api<CounterStudent>(`/ops/students/${s.id}/review`, { body: { decision: 'REJECT', note, registrationFingerprint: s.registration_fingerprint } })
       : api<CounterStudent>(`/ops/students/${s.id}/status`, { body: { status: 'SUSPENDED', note } }), kind === 'reject' ? translate("Registration rejected. The student can fix and resubmit.") : translate("Account put on hold"));
     if (r) onDone(r);
   };

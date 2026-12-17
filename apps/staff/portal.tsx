@@ -421,7 +421,9 @@ function OrderForm({ booking, student, officeId, settings, services, onChangeStu
     if (o) { rid.current = requestId(); onCreated(o); }
   };
   const approveNow = async () => {
-    const r = await approve.run(() => api<CounterStudent>(`/ops/students/${student.id}/review`, { body: { decision: 'APPROVE' } }), translate("{value1} approved", { value1: student.name }));
+    const r = await approve.run(() => api<CounterStudent>(`/ops/students/${student.id}/review`, {
+      body: { decision: 'APPROVE', registrationFingerprint: student.registration_fingerprint },
+    }), translate("{value1} approved", { value1: student.name }));
     if (r) onStudent(r);
   };
   const keepWithin = () => { if (!over) return; setItems(items.map((line,i)=>i===over.lineIndex ? {...line,weightKg:over.keep_kg} : line)); setError(''); };
