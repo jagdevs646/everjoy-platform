@@ -145,7 +145,7 @@ async function readXlsxGrid(buf: Buffer, maxRows: number): Promise<Grid> {
   const bounded = await boundedWorkbook(buf, maxRows);
   const wb = new ExcelJS.Workbook();
   try {
-    await wb.xlsx.load(bounded as unknown as ArrayBuffer);
+    await wb.xlsx.load(bounded as unknown as ArrayBuffer, { ignoreNodes: ['mergeCells'] });
   } catch {
     throw unreadable();
   }

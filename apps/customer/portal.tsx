@@ -1,5 +1,5 @@
 import { eventLabel } from '../../packages/web/order-events';
-import {apiUrl, sessionGeneration} from '../../packages/web/platform';
+import {apiUrl} from '../../packages/web/platform';
 import {ThemePicker} from '../../packages/web/theme-picker';
 import {CustomerInvoice} from '../../packages/web/customer-invoice';
 import {CustomerId,ServiceRating} from '../../packages/web/customer-service';
@@ -61,7 +61,7 @@ export function StudentApp({ user, onSignOut, onUser, onSessionChange }: { user:
   const home = useLoad(async () => {
     const generation = sessionGeneration();
     const h = await api<Home & { server_time?: number }>('/me/home');
-    if (generation !== sessionGeneration()) throw new Error('Your account changed.');
+    if (signingOut.current || generation !== sessionGeneration()) throw new Error('Your account changed.');
     if (h.profile.id !== user.id || (h.workspace_id !== undefined && h.workspace_id !== user.workspace_id)) {
       onSessionChange();
       throw new Error('Your account changed.');

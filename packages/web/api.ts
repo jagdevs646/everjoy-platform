@@ -79,7 +79,7 @@ export const onSignedOut = (fn: () => void) => { listeners.add(fn); return () =>
 
 const noServer = () => new ApiError(0, 'This app has no laundry server address yet. Set it on the sign-in screen, or ask the laundry office.');
 
-export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; form?: FormData; as?: 'blob'; workspace?: string } = {}): Promise<T> {
+export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; form?: FormData; as?: 'blob'|'no-content'; workspace?: string } = {}): Promise<T> {
   const destination = serverAddress();
   if (isApp && !destination) throw noServer();
   const url = apiUrl(path);
@@ -160,10 +160,16 @@ function markBrowserSignOut(pending: boolean) {
 
 /** Sign out: the website waits for server confirmation; the app forgets its token and shared files. */
 export async function signOutRequest() {
+  if (!isApp) {
+    markBrowserSignOut(true);
+    bumpSession();
+    await api('/auth/logout', { method:'POST', as:'no-content' });
+    markBrowserSignOut(false);
+    return;
+  }
   const logout = api('/auth/logout', { method: 'POST' }).catch(() => {});
   // Dispatch with the current token, then invalidate native sign-ins without waiting for the network.
-  if (!isApp) await logout;
-  await setCredentials(null);
+  await setCredentials(null, null);
   clearExportsFolder();
   await logout;
 }

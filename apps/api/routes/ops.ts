@@ -494,6 +494,7 @@ router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
       const note = r.note ?? '';
       if (r.pay_method) {
         const { o } = await checkHandover(id, returned, note, true);
+        if (o.payment_status === 'DUE' && !has(me,'billing')) throw new HttpError(403, 'You need billing permission to record this payment.');
         if (o.payment_status === 'DUE') await recordPayment(me.id, id, r.pay_method, r.pay_ref ?? '');
       }
       await deliverOrder(me.id, id, returned, note, { method: 'CODE' }, origin(req));

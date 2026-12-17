@@ -153,7 +153,7 @@ export function authHeaders(): Record<string, string> {
     h['x-ej-customer'] = '1';
     const { token, deviceToken } = credentialsForServer() ?? {};
     if (token) h.Authorization = `Bearer ${token}`;
-    if (device?.server === server) h['x-ej-device'] = device.token;
+    if (deviceToken) h['x-ej-device'] = deviceToken;
   }
   return h;
 }

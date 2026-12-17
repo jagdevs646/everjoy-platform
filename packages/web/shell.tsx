@@ -115,8 +115,9 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
   const sessionCheck = useRef(0);
   const checkSession = useCallback(() => {
     const request = ++sessionCheck.current;
+    if (hasPendingBrowserSignOut()) { void signOut(); return; }
     const generation = sessionGeneration();
-    const current = () => request === sessionCheck.current && (isApp || generation === sessionGeneration());
+    const current = () => request === sessionCheck.current && (!hasPendingBrowserSignOut() && generation === sessionGeneration());
     api<{ user: User | null }>('/auth/me')
       .then(r => {
         if (!current()) return;

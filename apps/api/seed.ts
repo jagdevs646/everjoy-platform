@@ -10,9 +10,9 @@ import { dayKey, monthKey, nowIso } from './util.js';
  */
 export async function ensureAdmin(demo: boolean) {
   if (await db.get(`SELECT 1 AS one FROM users WHERE role = 'ADMIN' LIMIT 1`)) return;
-  const fromEnv = process.env.ADMIN_PASSWORD;
-  const generated = !fromEnv && process.env.NODE_ENV === 'production';
-  const password = fromEnv || (generated ? crypto.randomBytes(9).toString('base64url') : DEMO_PASSWORD);
+  const fromEnv = process.env.ADMIN_PASSWORD || (demo ? process.env.DEMO_PASSWORD : undefined);
+  const generated = !fromEnv;
+  const password = fromEnv || crypto.randomBytes(9).toString('base64url');
   if (bcrypt.truncates(password)) throw new Error('ADMIN_PASSWORD exceeds 72 bytes.');
   await db.run(`INSERT INTO users (role, login_id, name, password_hash, must_change_password, created_at) VALUES ('ADMIN','ADMIN',?,?,?,?)`,
     // Only a local demo skips the forced change; any real server makes the admin choose a password.

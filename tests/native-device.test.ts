@@ -97,7 +97,7 @@ it('ignores credentials from a verification reply that arrives after switching s
   const verification = app.api('/auth/otp', { body: {} });
   await app.setServer(next);
   resolve(signedIn());
-  await verification;
+  await expect(verification).rejects.toMatchObject({ status: 409 });
   expect(app.authHeaders()['x-ej-device']).toBeUndefined();
   expect(app.getToken()).toBeNull();
   expect(secure.has('ej-device')).toBe(false);

@@ -171,6 +171,8 @@ router.post('/ops/retail/orders',handle(async (req,res)=>{
       }
     }
     const {customer}=await saveCustomer(input,user);
+    if(customer.account_type==='CUSTOMER' && input.bookingId===undefined)
+      requireCustomerIntakeProof(customer.user_id,operator,input.customerProof);
     const quote=await retailQuote(input,customer);
     checkQuotedAmount(input.quotedAmount, quote.amount);
     const created=await persistQuotedOrder(operator,quote,input.note||null,input.requestId);

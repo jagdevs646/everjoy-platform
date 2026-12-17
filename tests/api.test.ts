@@ -73,7 +73,8 @@ async function newStudent(approve = true) {
   expect(res.status, res.body.error).toBe(201);
   const id = res.body.user.id as number;
   if (approve) await post(staff, `/api/ops/students/${id}/review`, { decision: 'APPROVE', registrationFingerprint: await registrationFingerprint(id) }).expect(200);
-  return { agent: a, id, idCardNo, email };
+  const cookies = res.headers['set-cookie'] as unknown as string[] | undefined;
+  return { agent: a, id, idCardNo, email, sessionCookie: cookies?.find(c => c.startsWith('ej_session='))?.split(';')[0] };
 }
 const order = (studentId: number, weightKg = 4, clothesCount = 10, extra: object = {}) =>
   post(staff, '/api/ops/orders', { studentId, weightKg, clothesCount, service: 'REGULAR', ...extra });
@@ -369,7 +370,7 @@ describe('complaints, announcements, export', () => {
     const response = await agent.post('/api/me/complaints').set('x-ej', '1')
       .field('category', 'Other').field('description', 'Blue shirt missing').field('extra[0]', 'sample')
       .expect(400);
-    expect(response.body.error).toBe('Nested upload fields are not allowed.');
+    expect(response.body.error).toBe('Nested form fields are not allowed.');
   });
 
   it('student raises a complaint on their own order and sees the reply', async () => {
@@ -1488,24 +1489,26 @@ describe('two-sided register: the student confirms with the code on their phone'
     const path = `/api/ops/orders/${id}`;
     const edit = (body: object) => staff.patch(`${path}/card`).set('x-ej', '1').send(body);
     const pickup = { kind: 'PICKUP', returnedCount: 4 };
-    await post(staff, `${path}/confirm-request`, pickup).expect(200);
-    const kinds = ['DROPOFF', 'PICKUP'] as const;
-    const before = await Promise.all(kinds.map(kind => popup(s.agent, id, kind)));
-    before.forEach(p => expect(p?.statement).toContain(legacy ? 'BIN710' : 'BIN710, BIN720'));
-    const unchanged = await edit(original).expect(200);
-    expect(unchanged.body.confirm_requests).toHaveLength(2);
-
-    const edited = await edit(replacement).expect(200);
-    expect(edited.body).toMatchObject({ confirm_requests: [], signoffs: [], status: 'RECEIVED' });
-    for (const [index, kind] of kinds.entries()) {
+    for (const kind of ['DROPOFF','PICKUP'] as const) {
+      if (kind==='PICKUP') {
+        await edit(original).expect(200);
+        await post(staff, `${path}/confirm-request`, pickup).expect(200);
+      }
+      const before = await popup(s.agent, id, kind);
+      expect(before?.statement).toContain(legacy ? 'BIN710' : 'BIN710, BIN720');
+      const unchanged = await edit(original).expect(200);
+      expect(unchanged.body.confirm_requests).toHaveLength(1);
+      const edited = await edit(replacement).expect(200);
+      expect(edited.body.confirm_requests).toEqual([]);
+      expect(edited.body.signoffs).toHaveLength(kind==='PICKUP'?1:0);
       expect(await popup(s.agent, id, kind)).toBeUndefined();
       await post(staff, `${path}/confirm`, { kind, code: '000000' }).expect(409);
       await post(staff, `${path}/confirm-request`, kind === 'DROPOFF' ? { kind } : pickup).expect(200);
       const fresh = await popup(s.agent, id, kind);
-      expect(fresh!.key).not.toBe(before[index]!.key);
+      expect(fresh!.key).not.toBe(before!.key);
       expect(fresh!.statement).toContain(legacy ? 'BIN730' : 'BIN710, BIN730');
       const confirmed = await post(staff, `${path}/confirm`, { kind, code: await codeOf(fresh!.key, id, kind) }).expect(200);
-      expect(confirmed.body.signoffs[0]).toMatchObject({ kind, method: 'CODE', statement: expect.stringContaining('BIN730') });
+      expect(confirmed.body.signoffs.find((row:{kind:string})=>row.kind===kind)).toMatchObject({ kind, method: 'CODE', statement: expect.stringContaining('BIN730') });
     }
   });
 
@@ -1613,7 +1616,7 @@ describe('two-sided register: the student confirms with the code on their phone'
       return ['000000', '000001', '000002', '000003'].find(code => !valid.includes(code))!;
     };
 
-    if (kind === 'PICKUP') expect((await renew()).status).toBe(200);
+    if (kind === 'PICKUP') { await confirmDropoff(s.agent,id); await renew().expect(200); }
     const first = (await popup(s.agent, id, kind))!;
     expect((await check(wrongCode(first.key))).body.error).toContain('4 tries left');
     expect((await renew()).status).toBe(200);
@@ -1671,6 +1674,15 @@ describe('two-sided register: the student confirms with the code on their phone'
     await post(staff, `/api/ops/orders/${paid.body.id}/confirm-request`, { kind: 'PICKUP', returnedCount: 10, payMethod: 'UPI', payRef: 'UTR77' });
     const pp = await popup(t.agent, paid.body.id, 'PICKUP');
     expect(pp!.amount).toBe(paid.body.amount);
+    const {body:operator} = await post(admin, '/api/admin/staff', {
+      name:'Pickup operator', loginId:'PICKONLY', password:'pickup-temporary', workspaces:[1],
+    }).expect(201);
+    await put(admin, '/api/admin/staff/'+operator.id+'/access', {
+      workspaces:[1], permissions:['view','edit','people','orders','counter'],
+    }).expect(200);
+    const noBilling=await firstSignIn('PICKONLY','pickup-temporary','pickup-password-1');
+    const denied=await post(noBilling, `/api/ops/orders/${paid.body.id}/confirm`, { kind:'PICKUP',code:await codeOf(pp!.key,paid.body.id,'PICKUP') }).expect(403);
+    expect(denied.body.error).toContain('billing');
     const ok = await post(staff, `/api/ops/orders/${paid.body.id}/confirm`, { kind: 'PICKUP', code: await codeOf(pp!.key, paid.body.id, 'PICKUP') });
     expect(ok.body).toMatchObject({ status: 'DELIVERED', payment_status: 'PAID', paid_method: 'UPI', pickup_ack: 'CODE' });
   });
@@ -1746,6 +1758,7 @@ describe('two-sided register: the student confirms with the code on their phone'
     const s = await newStudent();
     const o = await order(s.id, 9, 10, { acceptExtra: true });
     expect(o.body.payment_status).toBe('DUE');
+    await confirmDropoff(s.agent,o.body.id);
     const path = `/api/ops/orders/${o.body.id}`;
     expect((await post(staff, `${path}/confirm-request`, { kind: 'PICKUP', returnedCount: 10, payMethod: 'UPI', payRef: 'UTR77' })).status).toBe(200);
     const pending = await popup(s.agent, o.body.id, 'PICKUP');
