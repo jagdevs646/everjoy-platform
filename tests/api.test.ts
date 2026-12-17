@@ -364,6 +364,14 @@ describe('corrections and cancellations', () => {
 });
 
 describe('complaints, announcements, export', () => {
+  it('rejects nested fields in multipart complaints', async () => {
+    const { agent } = await newStudent();
+    const response = await agent.post('/api/me/complaints').set('x-ej', '1')
+      .field('category', 'Other').field('description', 'Blue shirt missing').field('extra[0]', 'sample')
+      .expect(400);
+    expect(response.body.error).toBe('Nested upload fields are not allowed.');
+  });
+
   it('student raises a complaint on their own order and sees the reply', async () => {
     const s = await newStudent();
     const o = await order(s.id);
