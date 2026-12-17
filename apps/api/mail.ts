@@ -6,8 +6,8 @@
  *   MAIL_FROM        a sender address verified in Brevo → Senders (e.g. laundry@youruniversity.edu)
  *   MAIL_FROM_NAME   optional, defaults to "Everjoy Laundry"
  *
- * Without BREVO_API_KEY nothing is sent: on a local/test server the code is printed to the console
- * (or kept in `outbox` for tests); on a production server email sign-in simply stays off.
+ * Without both required settings, local runs print codes to the console and tests use `outbox`.
+ * In production, attempts to send email fail.
  */
 
 type Mail = { to: string; subject: string; text: string; html?: string };
