@@ -11,6 +11,7 @@ import { HttpError, handle, codeKey, dayKey, nowIso, parse, zDate, zId } from '.
 import { aggregateScopes, currentWorkspace, inWorkspace, outsideWorkspace, type Workspace } from './workspace-context.js';
 
 const publicColumns = 'id,code,name,kind,status,timezone,address';
+const registrationPaused = 'Registration is paused for this location.';
 
 export async function visibleWorkspaces(user: AuthedRequest['user'] | undefined): Promise<Workspace[]> {
   if (!user) return db.all(`SELECT ${publicColumns} FROM workspaces WHERE deleted_at IS NULL ORDER BY CASE WHEN kind='CAMPUS' THEN 0 ELSE 1 END,id`);
@@ -52,7 +53,7 @@ export async function selectWorkspace(req: Request, _res: Response, next: NextFu
       if (!chosen) throw new HttpError(400, 'Choose your university or store.', { code:'CHOOSE_CAMPUS' });
       if (user && (user.role !== 'STUDENT' || user.workspace_id !== chosen.id)) throw new HttpError(403,'Sign out before switching accounts.');
       if (chosen.status === 'PAUSED' && ['/auth/signup','/auth/customer-signup','/auth/claim','/auth/claim/password'].includes(path))
-        throw new HttpError(409,'Registration is paused for this location.');
+        throw new HttpError(409,registrationPaused);
       return inWorkspace(chosen,next);
     }
     if (['/auth/otp','/auth/otp/resend'].includes(path) && typeof req.body?.challenge === 'string') {
@@ -67,6 +68,15 @@ export async function selectWorkspace(req: Request, _res: Response, next: NextFu
     if (!chosen) throw new HttpError(403, user ? 'No access here. Ask the admin.' : 'Choose a university.');
     return inWorkspace(chosen, next);
   } catch (error) { next(error); }
+}
+
+// Call inside the registration transaction so a pause cannot commit between this check and the account write.
+export async function checkRegistrationLocation() {
+  // Preserve the workspace lock shared with retail intake. SQLite transactions use BEGIN IMMEDIATE.
+  const lock = db.dialect === 'postgres' ? ' FOR NO KEY UPDATE' : '';
+  const workspace = await db.get<Pick<Workspace, 'status'>>('SELECT status FROM workspaces WHERE id=? AND deleted_at IS NULL'+lock, [currentWorkspace().id]);
+  if (!workspace) throw new HttpError(409, 'This workspace is no longer available.');
+  if (workspace.status !== 'ACTIVE') throw new HttpError(409, registrationPaused);
 }
 
 // Recheck after acquiring the lock in case intake was queued during deletion.

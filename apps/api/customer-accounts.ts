@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { db, insertId, logActivity } from './db.js';
 import { HttpError, nowIso } from './util.js';
 import { currentWorkspace, workspaceId } from './workspace-context.js';
+import { checkRegistrationLocation } from './workspaces.js';
 
 export function requireRetail() {
   if (currentWorkspace().kind !== 'RETAIL') throw new HttpError(403, 'Choose the customers workspace.');
@@ -54,7 +55,7 @@ export async function registerCustomer(d:CustomerRegistration, verified:boolean)
     return await db.tx(async () => {
       // Retail intake takes the same lock before looking up a mobile. Keep guest
       // lookups, proof redemption, and order confirmation in a consistent order.
-      if (db.dialect === 'postgres') await db.run('SELECT id FROM workspaces WHERE id=? FOR NO KEY UPDATE', [workspaceId()]);
+      await checkRegistrationLocation();
       const at = nowIso();
       let id: number;
       if (d.claim) {
