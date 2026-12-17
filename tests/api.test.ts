@@ -97,6 +97,33 @@ beforeAll(async () => {
 });
 
 describe('security', () => {
+  it('keeps employee reset failures indistinguishable until the delivered code is verified', async () => {
+    const login = 'RESETTEST';
+    const email = 'employee-reset@everjoy.test';
+    await post(admin, '/api/admin/staff', { name: 'Reset Test', loginId: login, email, password: 'old-password' }).expect(201);
+    const browser = request.agent(app);
+    const start = (login: string) => post(browser, '/api/auth/employee/login', { portal: 'staff', login, mode: 'reset' }).expect(200);
+    const verify = (challenge: string, code: string, newPassword?: string) =>
+      post(browser, '/api/auth/employee/verify', { challenge, code, newPassword });
+    const { body: absent } = await start('MISSINGEMPLOYEE');
+    const { body: stored } = await start(login);
+    const deliveredCode = () => outbox.filter(mail => mail.to === email).at(-1)!.text.match(/\b\d{6}\b/)![0];
+    const code = deliveredCode();
+    const wrong = code === '000000' ? '000001' : '000000';
+    const failure = (await verify(absent.challenge, wrong).expect(410)).body;
+    for (const password of [undefined, 'new-password', undefined, undefined, undefined]) {
+      await verify(stored.challenge, wrong, password).expect(410, failure);
+    }
+    await verify(stored.challenge, code, 'new-password').expect(410, failure);
+
+    const { body: fresh } = await start(login);
+    await verify(fresh.challenge, deliveredCode()).expect(400, { error: 'Check your password reset details.' });
+    const reset = await verify(fresh.challenge, deliveredCode(), 'new-password').expect(200, { reset: true });
+    expect(reset.headers['set-cookie']).toBeUndefined();
+    await verify(fresh.challenge, deliveredCode(), 'other-password').expect(410, failure);
+    await signInStaff(browser, login, 'new-password');
+  });
+
   it('blocks state changes without the CSRF header', async () => {
     const res = await request(app).post('/api/auth/employee/login').send({ portal: 'admin', login: 'admin@everjoy.test', password: 'Admin-pass-2026' });
     expect(res.status).toBe(403);

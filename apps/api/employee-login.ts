@@ -122,11 +122,11 @@ const unavailable = () => new HttpError(503, 'Code delivery is unavailable. Cont
 const windowMs = 15 * 60_000;
 
 // Per-account protection persists across restarts. IP caps also cover unknown accounts.
-async function checkFailures(id: number) {
+async function checkFailures(id: number, failure = blocked) {
   const count = await db.get<{ n: number }>(
     "SELECT COUNT(*) AS n FROM employee_login_events WHERE user_id=? AND outcome='FAILED' AND created_at>?",
     [id, new Date(Date.now() - windowMs).toISOString()]);
-  if (Number(count?.n) >= 10) throw blocked();
+  if (Number(count?.n) >= 10) throw failure();
 }
 
 async function challenge(id: string, u: Employee, portal: Portal, method: Method, verifier: string) {
@@ -217,11 +217,14 @@ employeeLoginRouter.post('/auth/employee/verify', handle((req, res) => outsideWo
     await db.lockRow('users', pending.user_id);
     const c = await db.get<Challenge>('SELECT * FROM employee_challenges WHERE id=?', [id]);
     if (!c || c.expires_at <= nowIso()) throw stale();
-    if (c.attempts >= 5) throw blocked();
+    const isReset = c.method === 'RESET';
+    // Reset IDs are also issued without a stored challenge. Hide reset failures before factor proof.
+    const limitError = isReset ? stale : blocked;
+    if (c.attempts >= 5) throw limitError();
     const u = await db.get<Employee>(memberSelect + ' AND u.id=?', [c.user_id]);
     if (!u?.active || u.token_version !== c.token_version || !(await canUsePortal(u.id, c.portal))) throw stale();
-    if ((c.method === 'RESET') !== !!newPassword) throw new HttpError(400, 'Check your password reset details.');
-    await checkFailures(u.id);
+    if (!isReset && newPassword) throw new HttpError(400, 'Check your password reset details.');
+    await checkFailures(u.id, limitError);
     let valid = false;
     if (c.method === 'ENROL' || c.method === 'TOTP') {
       if (u.role !== 'ADMIN' || expired(u)) throw stale();
@@ -245,10 +248,11 @@ employeeLoginRouter.post('/auth/employee/verify', handle((req, res) => outsideWo
       // Commit failed attempts as well, so parallel guesses cannot share a try.
       await db.run('UPDATE employee_challenges SET attempts=attempts+1 WHERE id=?', [id]);
       await log(u.id, c.portal, c.method, 'FAILED');
-      return null;
+      return isReset ? stale() : new HttpError(400, 'Code incorrect or already used. Try a fresh code.');
     }
+    if (isReset && !newPassword) throw new HttpError(400, 'Check your password reset details.');
     await db.run('DELETE FROM employee_challenges WHERE id=?', [id]);
-    if (c.method === 'RESET') {
+    if (isReset) {
       // A reset never signs in the employee or clears their enrolled authenticator.
       await db.run(`UPDATE users SET password_hash=?,must_change_password=0,password_expires_at=NULL,
         token_version=token_version+1 WHERE id=?`, [await bcrypt.hash(newPassword!, 10), u.id]);
@@ -257,7 +261,7 @@ employeeLoginRouter.post('/auth/employee/verify', handle((req, res) => outsideWo
     await log(u.id, c.portal, c.method, 'SUCCESS');
     return c;
   });
-  if (!result) throw new HttpError(400, 'Code incorrect or already used. Try a fresh code.');
+  if (result instanceof HttpError) throw result;
   if (result.method === 'RESET') return res.json({ reset: true });
   await signedIn(req, res, result.user_id, result.token_version);
 })));
