@@ -93,6 +93,7 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   if (init.form) body = init.form;
   else if (init.body !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(init.body); }
   let res: Response;
+  // Native credential headers must stay on the selected server.
   try {
     res = await fetch(url, { method: init.method || (body ? 'POST' : 'GET'), headers, body, credentials: isApp ? 'omit' : 'same-origin', redirect: isApp ? 'error' : 'follow' });
   } catch {
