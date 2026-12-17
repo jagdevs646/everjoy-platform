@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { has } from './access.js';
+import { loadUser } from './auth.js';
 import { db, logActivity } from './db.js';
 import { checkStudentEmailDomain } from './otp.js';
 import { getSettings } from './rules.js';
@@ -7,7 +9,7 @@ import { zIdCard, zMobile, zRoom } from './routes/public.js';
 import { readUpload } from './sheets.js';
 import { batches, issueStudentCode, placeholders, usableStudentCode, valueRows } from './student-codes.js';
 import { HttpError, nowIso, zDate, zText } from './util.js';
-import { workspaceId } from './workspace-context.js';
+import { outsideWorkspace, workspaceId } from './workspace-context.js';
 
 type Existing = { user_id: number; id_card_no: string; name: string; claimable: number; claimed_at: string | null;
   status: string; email: string | null; left_at: string | null; kind: string; active: number;
@@ -86,6 +88,14 @@ export async function importStudents(file: Buffer, csv: boolean, actorId: number
       const previous = existing.get(row.idCardNo);
       if (previous && !lockedIds.has(previous.user_id)) throw new HttpError(409, 'A student was added while the import was running. Upload the sheet again.');
       if (!previous) otherCards.push(row.idCardNo);
+    }
+    // Jobs may run after submission; use current grants and the locked roster state.
+    const restorable = rows.filter(row => existing.get(row.idCardNo)?.left_at);
+    if (restorable.length) {
+      const actor = await outsideWorkspace(() => loadUser(actorId));
+      if (actor?.role !== 'ADMIN' || !has(actor, 'approve')) {
+        for (const row of restorable) errors.push({ row: row.row, message: 'Approval permission is required to restore a departed student.' });
+      }
     }
     const clashes = new Set<string>();
     for (const batch of batches(otherCards)) {

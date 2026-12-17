@@ -598,6 +598,45 @@ describe('Excel import', () => {
     expect((await upload('staff', sheet([{ 'Full Name': 'Again', 'Username': 'IMPSTAFF', 'Mobile': '', 'Role': 'STAFF' }]))).status).toBe(422);
   });
 
+  it('requires approval for departed students in both import paths while allowing ordinary imports', async () => {
+    const email = 'roster-importer@everjoy.test';
+    const { body: { id } } = await post(admin, '/api/admin/staff', {
+      name: 'Roster Importer', loginId: 'ROSTERIMPORT', email, password: 'roster-temporary', role: 'ADMIN',
+    }).expect(201);
+    await put(admin, `/api/admin/staff/${id}/access`, {
+      role_name: 'CAMPUS_MANAGER', permissions: ['view', 'people', 'create', 'edit'], workspaces: [1],
+    }).expect(200);
+    const importer = await firstSignIn(email, 'roster-temporary', 'roster-password');
+    const returning = await newStudent();
+    await post(admin, '/api/admin/students/leave', { ids: [returning.id] }).expect(200);
+    await post(importer, `/api/admin/students/${returning.id}/restore`).expect(403);
+
+    const makeRow = (idCardNo: string, room: string) => ({
+      'ID Card No': idCardNo, 'Full Name': 'Roster Student', Mobile: '9811100123', Hostel: 'Test Hostel', Room: room,
+    });
+    const send = (file: Buffer, queued = false) => importer.post(`/api/admin/import/students${queued ? '/jobs' : ''}`)
+      .set('x-ej', '1').attach('file', file, { filename: 'roster.xlsx' });
+
+    const ordinary = makeRow('IMP-ORDINARY', '21');
+    expect((await send(await sheet([ordinary])).expect(200)).body).toMatchObject({ created: 1, restored: 0 });
+    const mixed = await sheet([{ ...ordinary, Room: '22' }, makeRow(returning.idCardNo, '23'), makeRow('IMP-NOT-SAVED', '24')]);
+    const rowErrors = [{ row: 3, message: expect.stringContaining('Approval permission') }];
+    const sync = await send(mixed).expect(422);
+    expect(sync.body.details.errors).toEqual(rowErrors);
+
+    const queued = await send(mixed, true).expect(202);
+    await expect.poll(async () => {
+      const status = await importer.get(`/api/admin/import/students/jobs/${queued.body.id}`).expect(200);
+      return status.body;
+    }, { timeout: 5000 }).toMatchObject({ phase: 'FAILED', errors: rowErrors });
+
+    const list = (q: string, status?: string) => admin.get('/api/ops/students').query({ q, ...(status ? { status } : {}) }).expect(200);
+    expect((await list(returning.idCardNo, 'LEFT')).body.rows[0]).toMatchObject({ id: returning.id, active: 0, left_at: expect.any(String) });
+    expect((await list('IMP-ORDINARY')).body.rows[0]).toMatchObject({ room_no: '21' });
+    expect((await list('IMP-NOT-SAVED')).body.total).toBe(0);
+    expect((await send(await sheet([{ ...ordinary, Room: '22' }])).expect(200)).body).toMatchObject({ updated: 1, restored: 0 });
+  });
+
   it('reconciles a roster without recreating accounts or changing registered sign-ins', async () => {
     const staying = await newStudent();
     const returning = await newStudent();
