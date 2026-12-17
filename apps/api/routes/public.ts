@@ -318,6 +318,11 @@ router.post('/auth/otp', handle(async (req, res) => {
     if (!b.newPassword) throw new HttpError(400, 'Choose a new password.');
     const hash = await bcrypt.hash(b.newPassword, 10);
     const version = await db.tx(async () => {
+      // Profile edits take the same lock. Recheck the destination after hashing.
+      await db.lockRow('users', u.id);
+      const current = await findCustomer(u.id);
+      if (!current || current.token_version !== u.token_version || await otpDestination(current) !== c.email)
+        throw new HttpError(410, 'This code is no longer valid. Start again.');
       const updated = await db.run(`UPDATE users SET password_hash = ?, must_change_password = 0, password_expires_at = NULL,
         token_version = token_version + 1 WHERE id IN (SELECT id FROM users) AND id = ? AND token_version = ?`,
         [hash, u.id, u.token_version]);

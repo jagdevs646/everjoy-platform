@@ -107,4 +107,10 @@ it('sends SMS only to the registered number and refuses a changed number',async(
   const second = JSON.parse(String(relay.mock.calls[1][1]?.body));
   await db.run('UPDATE users SET mobile=? WHERE id=?',['9000000012',accountIds.get(1)!]);
   await auth('otp',1,{challenge:next.body.challenge,code:second.code,newPassword:'reject-this'}).expect(410);
+  await login(1,same.idCardNo,'pass-for-1').expect(200);
+  const fresh = await auth('forgot',1,{loginId:same.idCardNo}).expect(200);
+  const latest = JSON.parse(String(relay.mock.calls[2][1]?.body));
+  expect(latest.mobile).toBe('9000000012');
+  await auth('otp',1,{challenge:fresh.body.challenge,code:latest.code,newPassword:'fresh-pass'}).expect(200);
+  await login(1,same.idCardNo,'fresh-pass').expect(200);
 });
