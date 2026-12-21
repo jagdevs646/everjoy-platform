@@ -12,7 +12,7 @@ export const roleLabels = {
 export type EmployeeRole = keyof typeof roleLabels;
 export type Permission = keyof typeof permissionLabels;
 export type EmployeeAccess = {
-  role_name: EmployeeRole; permissions: string[]; status:'ACTIVE'|'SUSPENDED'|'INACTIVE'; email:string|null;
+  role_name: EmployeeRole; permissions: string[]; status:'ACTIVE'|'SUSPENDED'|'INACTIVE'; email:string|null; custom_role_name?:string|null;
 };
 export function employeePortalRole(role:EmployeeRole) {
   return (['STORE_STAFF','LAUNDRY_STAFF','DELIVERY_STAFF'].includes(role) ? 'STAFF' : 'ADMIN') as 'STAFF'|'ADMIN';
@@ -26,3 +26,17 @@ export const roleDefaults: Record<EmployeeRole,string[]> = {
   LAUNDRY_STAFF:['view','edit','orders','counter'],
   DELIVERY_STAFF:['view','edit','delivery','counter'],
 };
+
+export type CustomRole = {
+  id: number;
+  name: string;
+  base_role: Exclude<EmployeeRole, 'SUPER_ADMIN'>;
+  permissions: Permission[];
+  assigned: number;
+};
+
+export function permissionsAvailableTo(role: EmployeeRole): Permission[] {
+  return role === 'DELIVERY_STAFF'
+    ? ['view', 'edit', 'delivery', 'counter', 'billing']
+    : Object.keys(permissionLabels) as Permission[];
+}

@@ -1,7 +1,9 @@
+import { CustomRolesSheet } from './custom-roles';
+import { ServiceImport } from './service-import';
 import {BillingSettings} from '../../packages/web/billing-settings';
 import {blankBilling,type BillingProfile} from '../../packages/shared/billing';
 import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
-import {roleLabels,roleDefaults,permissionLabels,type EmployeeRole} from '../../packages/shared/access';
+import {employeePortalRole,roleLabels,roleDefaults,permissionLabels,type CustomRole,type EmployeeRole} from '../../packages/shared/access';
 import {ThemePicker} from '../../packages/web/theme-picker';
 import {weekdays,type Hours} from '../../packages/shared/store-hours';
 import { AdminTable, PageCheck } from '../../packages/web/admin-table';
@@ -150,7 +152,7 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
   const [pw, setPw] = useState(false);
   useEffect(() => setDrawer(false), [page]);
   const subpath = useRoute().slice(3).join('/');
-  const editorTitle = subpath && (current.key==='services' ? (subpath==='new'?'Add service':'Edit service')
+  const editorTitle = subpath && (current.key==='services' ? (subpath==='new'?'Add service':subpath==='import'?'Import services':'Edit service')
     : current.key==='payments' ? 'Payment settings' : '');
   useScrollTop(current.key + '/' + subpath);
   const mainRef = useRef<HTMLElement>(null);
@@ -309,12 +311,7 @@ function OverviewPage({ place, onPassword, version }: { place: Place; onPassword
             <div><dt>{translate("Paid on these orders")}</dt><dd>{rupees(o.month.revenue)}</dd></div>
           </dl>
           {place.kind !== 'RETAIL' && o.hostels.length > 0 && (
-            <AdminTable className="hostel-bars" caption={translate("By hostel")} headers={<><th colSpan={2}>{translate("Hostel")}</th><th>{translate("Orders")}</th><th>{translate("Kg")}</th></>}>
-                {o.hostels.map(h => {
-                  const max = Math.max(...o.hostels.map(x => x.orders));
-                  return <tr key={h.name}><th scope="row">{h.name}</th><td><span className="hbar" style={{ width: `${(h.orders / max) * 100}%` }} /></td><td className="num">{h.orders} {h.orders === 1 ? translate("order") : translate("orders")}</td><td className="num muted">{kg(h.kg)}</td></tr>;
-                })}
-              </AdminTable>
+            <HostelBreakdown hostels={o.hostels} />
           )}
         </section>
         <section className="ad-card">
@@ -327,6 +324,26 @@ function OverviewPage({ place, onPassword, version }: { place: Place; onPassword
       </div>
     </div>
   );
+}
+
+function HostelBreakdown({ hostels }: { hostels: Overview['hostels'] }) {
+  const maxOrders = Math.max(1, ...hostels.map(hostel => hostel.orders));
+  return <table className="hostel-bars">
+    <caption>{translate("By hostel")}</caption>
+    <thead><tr>
+      <th colSpan={2}>{translate("Hostel")}</th>
+      <th scope="col" className="num">{translate("Orders")}</th>
+      <th scope="col" className="num">{translate("Kg")}</th>
+    </tr></thead>
+    <tbody>
+      {hostels.map(hostel => <tr key={hostel.name}>
+        <th scope="row">{hostel.name}</th>
+        <td className="hostel-bar" aria-hidden="true"><span className="hbar" style={{ width: `${hostel.orders / maxOrders * 100}%` }} /></td>
+        <td className="num">{plural(hostel.orders, 'order')}</td>
+        <td className="num muted">{kg(hostel.kg)}</td>
+      </tr>)}
+    </tbody>
+  </table>;
 }
 
 /** Single-series bar chart. One hue; the title names the series; hover or focus a bar for its numbers. */
@@ -843,7 +860,7 @@ function StudentAccessCode({ student, close }: { student: Student; close: () => 
 
 /* ------------------------------------------------------------------ staff */
 
-type StaffRow = { email:string|null;role_name:EmployeeRole; permissions:string;status:string; id: number; name: string; login_id: string; mobile: string | null; role: 'STAFF' | 'ADMIN'; active: number; created_at: string; month_received: number; month_delivered: number; month_collected: number; last_active: string | null };
+type StaffRow = { email:string|null;custom_role_id?:number|null;custom_role_name?:string|null;role_name:EmployeeRole; permissions:string;status:string; id: number; name: string; login_id: string; mobile: string | null; role: 'STAFF' | 'ADMIN'; active: number; created_at: string; month_received: number; month_delivered: number; month_collected: number; last_active: string | null };
 
 const STAFF_COLUMNS = [
   { key: 'name', label: 'Name' },
@@ -864,10 +881,14 @@ const STAFF_COLUMN_KEYS = STAFF_COLUMNS.map(column => column.key);
 function Staff({ me, readOnly, places }: { me: User; readOnly:boolean; places:Place[] }) {
   const list = useLoad(() => api<{ rows: StaffRow[] }>('/admin/staff'), []);
   const access = useLoad(()=>api<{rows:{user_id:number;workspace_id:number;can_enrol_students?:number}[]}>('/admin/staff/access'),[]);
+  const superAdmin = me.employee?.role_name === 'SUPER_ADMIN';
+  const roleList = useLoad(()=>superAdmin ? api<{rows:CustomRole[]}>('/admin/staff/roles') : Promise.resolve({rows:[]}),[superAdmin]);
+  const roles = roleList.data?.rows ?? [];
+  const [managingRoles,setManagingRoles] = useState(false);
   const [editingAccess,setEditingAccess] = useState<StaffRow|null>(null);
   const assigned=(id:number)=>access.data?.rows.filter(a=>a.user_id===id).map(a=>a.workspace_id) || [];
   const workspacesFor = (s: StaffRow) => {
-    if (s.role === 'ADMIN') return translate("All workspaces");
+    if (s.role_name === 'SUPER_ADMIN') return translate("All workspaces");
     if (!access.data) return '–';
     const ids = assigned(s.id);
     return places.filter(w => ids.includes(w.id)).map(w => w.name).join(', ') || translate("No access yet");
@@ -893,7 +914,10 @@ function Staff({ me, readOnly, places }: { me: User; readOnly:boolean; places:Pl
   };
   return (
     <div className="stack">
-      <div className="row-between"><p className="muted">{translate("People who can sign in to the counter or this office. Switch someone off when they leave; their history stays.")}</p>{!readOnly && <div className="btn-pair"><Button icon="download" onClick={() => setImporting(true)}>{translate("Add from Excel")}</Button><Button tone="primary" icon="plus" onClick={() => setAdding(true)}>{translate("Add staff")}</Button></div>}</div>
+      <div className="row-between"><p className="muted">{translate("People who can sign in to the counter or this office. Switch someone off when they leave; their history stays.")}</p><div className="btn-pair">
+        {superAdmin && <Button icon="edit" onClick={()=>setManagingRoles(true)}>Custom roles</Button>}
+        {!readOnly && <><Button icon="download" onClick={() => setImporting(true)}>{translate("Add from Excel")}</Button><Button tone="primary" icon="plus" onClick={() => setAdding(true)}>{translate("Add staff")}</Button></>}
+      </div></div>
       {!list.data ? <Loading /> : (
         <GridFrame grid={grid} total={list.data.rows.length} shown={staffRows.length}>
           <AdminTable className="ledger fit staff-directory" total={list.data.rows.length} offset={grid.offset} headers={<>
@@ -904,7 +928,7 @@ function Staff({ me, readOnly, places }: { me: User; readOnly:boolean; places:Pl
                   <td><b>{s.name}</b>{s.id === me.id && <small>{translate("You")}</small>}</td>
                   <td className="ord">{s.login_id}</td>
                   <td>{s.mobile || <span className="muted">–</span>}</td>
-                  <td>{s.role === 'ADMIN' ? translate("Admin") : translate("Counter staff")}</td>
+                  <td>{s.custom_role_name ?? roleLabels[s.role_name] ?? s.role}</td>
                   <td>{workspacesFor(s)}</td>
                   <td>{when(s.created_at, 'date')}</td>
                   <td className="num">{s.month_received}</td>
@@ -925,7 +949,7 @@ function Staff({ me, readOnly, places }: { me: User; readOnly:boolean; places:Pl
           <dl className="facts">
             <div><dt>{translate("Username")}</dt><dd>{selected.login_id}</dd></div>
             <div><dt>{translate("Mobile phone")}</dt><dd>{selected.mobile || '–'}</dd></div>
-            <div><dt>{translate("Role")}</dt><dd>{selected.role === 'ADMIN' ? translate("Admin") : translate("Counter staff")}</dd></div>
+            <div><dt>{translate("Role")}</dt><dd>{selected.custom_role_name ?? roleLabels[selected.role_name] ?? selected.role}</dd></div>
             <div><dt>{translate("Workspaces")}</dt><dd>{workspacesFor(selected)}</dd></div>
             <div><dt>{translate("Account created date")}</dt><dd>{when(selected.created_at, 'date')}</dd></div>
             <div><dt>{translate("Status")}</dt><dd><StaffStatus person={selected} /></dd></div>
@@ -936,16 +960,21 @@ function Staff({ me, readOnly, places }: { me: User; readOnly:boolean; places:Pl
           </div>}
           <div className="staff-detail-actions">
             <Button icon="chart" onClick={() => setWork(selected)}>{translate("Work")}</Button>
-            {selected.id!==me.id && access.data && <Button icon="edit" onClick={() => setEditingAccess(selected)}>{translate("Edit access")}</Button>}
+            {superAdmin && selected.id!==me.id && access.data && <Button icon="edit" onClick={() => setEditingAccess(selected)}>{translate("Edit access")}</Button>}
             {!readOnly && <Button icon="lock" busy={busy} onClick={() => reset(selected)}>{translate("Reset password")}</Button>}
             {!readOnly && selected.id !== me.id && <Button busy={busy} tone={selected.active ? 'danger' : 'quiet'} onClick={() => toggle(selected)}>{selected.active ? translate("Switch off") : translate("Switch on")}</Button>}
           </div>
         </div>
       </Sheet>}
-      {editingAccess && <AccessForm person={editingAccess} places={places} initial={assigned(editingAccess.id)}
+      {editingAccess && <AccessForm person={editingAccess} places={places} roles={roles} initial={assigned(editingAccess.id)}
         initialEnrolment={access.data?.rows.filter(row=>row.user_id===editingAccess.id && row.can_enrol_students).map(row=>row.workspace_id) ?? []} close={()=>setEditingAccess(null)} done={()=>{setEditingAccess(null);void access.reload();void list.reload();}}/>}
-      {adding && <AddStaff places={places} close={() => setAdding(false)} onDone={() => { setAdding(false); void list.reload(); void access.reload(); }} />}
+      {adding && <AddStaff places={places} roles={roles} close={() => setAdding(false)} onDone={() => { setAdding(false); void list.reload(); void access.reload(); }} />}
       {importing && <ImportSheet type="staff" close={() => setImporting(false)} onDone={() => void list.reload()} />}
+      {managingRoles && (roleList.data ? <CustomRolesSheet roles={roles} close={()=>setManagingRoles(false)}
+        changed={()=>{void roleList.reload();void list.reload();}}/> :
+        <Sheet title="Custom roles" onClose={()=>setManagingRoles(false)}>
+          {roleList.error ? <ErrorNote error={roleList.error} retry={roleList.reload}/> : <Loading/>}
+        </Sheet>)}
       {work && <StaffWork id={work.id} name={work.name} close={() => setWork(null)} />}
     </div>
   );
@@ -960,11 +989,14 @@ function WorkspaceChecks({places, ids, set}: {places:Place[]; ids:number[]; set:
     <input type="checkbox" checked={ids.includes(w.id)} onChange={e=>set(e.target.checked?[...ids,w.id]:ids.filter(id=>id!==w.id))}/>{w.name}
   </label>)}</fieldset>;
 }
-function AccessForm({person,places,initial,initialEnrolment,close,done}: {
-  person:StaffRow; places:Place[]; initial:number[]; initialEnrolment:number[]; close:()=>void; done:()=>void;
+function AccessForm({person,places,roles,initial,initialEnrolment,close,done}: {
+  person:StaffRow; places:Place[]; roles:CustomRole[]; initial:number[]; initialEnrolment:number[]; close:()=>void; done:()=>void;
 }) {
   const [ids,setIds]=useState(initial);
-  const [role,setRole]=useState(person.role_name);
+  const [selectedRole,setSelectedRole] = useState(person.custom_role_id ? 'custom:'+person.custom_role_id : person.role_name as string);
+  const customRole = roles.find(role=>'custom:'+role.id===selectedRole);
+  const role = customRole?.base_role ?? (selectedRole.startsWith('custom:') ? person.role_name : selectedRole as EmployeeRole);
+  const isCustom = selectedRole.startsWith('custom:');
   const [permissions,setPermissions]=useState<string[]>(()=>JSON.parse(person.permissions));
   const [email,setEmail]=useState(person.email||'');
   const [status,setStatus]=useState(person.status);
@@ -974,12 +1006,22 @@ function AccessForm({person,places,initial,initialEnrolment,close,done}: {
   const campuses=places.filter(w=>w.kind==='CAMPUS' && ids.includes(w.id));
   return <Sheet title={'Access for '+person.name} onClose={close}><form className="stack" onSubmit={async e=>{
     e.preventDefault();
-    if(await submit(()=>api('/admin/staff/'+person.id+'/access',{method:'PUT',body:{workspaces:ids,enrolment,role_name:role,permissions,email,status}}),translate("Access saved"))) done();
+    if(await submit(()=>api('/admin/staff/'+person.id+'/access',{method:'PUT',body:{workspaces:ids,enrolment,role_name:role,custom_role_id:isCustom ? Number(selectedRole.slice(7)) : null,permissions,email,status}}),translate("Access saved"))) done();
   }}>
-    <Field label="Role"><select value={role} onChange={e=>{const r=e.target.value as EmployeeRole;setRole(r);setPermissions(roleDefaults[r]);}}>{Object.entries(roleLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></Field>
+    <Field label="Role"><select aria-label="Role" value={selectedRole} onChange={event=>{
+      const value = event.target.value;
+      const custom = roles.find(item=>'custom:'+item.id===value);
+      setSelectedRole(value);
+      setPermissions(custom?.permissions ?? roleDefaults[value as EmployeeRole]);
+    }}>
+      <optgroup label="Built-in roles">{Object.entries(roleLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</optgroup>
+      {roles.length>0 && <optgroup label="Custom roles">{roles.map(item=><option key={item.id} value={'custom:'+item.id}>{item.name}</option>)}</optgroup>}
+      {isCustom && !customRole && <option value={selectedRole}>{person.custom_role_name ?? 'Custom role'}</option>}
+    </select></Field>
     <Field label="Email"><input type="email" value={email} onChange={e=>setEmail(e.target.value)}/></Field>
     <Field label="Status"><select value={status} onChange={e=>setStatus(e.target.value)}>{['ACTIVE','SUSPENDED','INACTIVE'].map(v=><option key={v}>{v}</option>)}</select></Field>
-    <fieldset className="workspace-checks"><legend>Permissions</legend>{Object.entries(permissionLabels).map(([k,v])=><label key={k}><input type="checkbox" disabled={role==='SUPER_ADMIN'} checked={permissions.includes(k)} onChange={e=>setPermissions(e.target.checked?[...permissions,k]:permissions.filter(p=>p!==k))}/>{v}</label>)}</fieldset>
+    <fieldset className="workspace-checks"><legend>Permissions</legend>{Object.entries(permissionLabels).map(([k,v])=><label key={k}><input type="checkbox" disabled={role==='SUPER_ADMIN' || isCustom} checked={(customRole?.permissions ?? permissions).includes(k)} onChange={e=>setPermissions(e.target.checked?[...permissions,k]:permissions.filter(p=>p!==k))}/>{v}</label>)}</fieldset>
+    {isCustom && <p className="muted small">Edit these permissions in Custom roles.</p>}
     <details><summary>Recent sign-ins</summary>{history.data?.rows.map((r,i)=><p key={i}>{when(r.created_at)} · {r.method} · {r.outcome}</p>)}</details>
     <Button type="button" onClick={()=>submit(()=>api('/admin/staff/'+person.id+'/revoke',{method:'POST'}),'Sessions revoked')}>Sign out all devices</Button>
     <WorkspaceChecks places={places} ids={ids} set={next=>{setIds(next);setEnrolment(prev=>prev.filter(id=>next.includes(id)));}}/>
@@ -992,17 +1034,19 @@ function AccessForm({person,places,initial,initialEnrolment,close,done}: {
       </label>)}
     </fieldset>}
     {error && <ErrorNote error={error}/>}
-    <Button type="submit" tone="primary" busy={busy} disabled={!ids.length}>{translate("Save access")}</Button>
+    <Button type="submit" tone="primary" busy={busy} disabled={role!=='SUPER_ADMIN' && !ids.length}>{translate("Save access")}</Button>
   </form></Sheet>;
 }
 
-function AddStaff({ close, onDone, places }: { places:Place[]; close: () => void; onDone: () => void }) {
-  const [ids,setIds]=useState([Number(selectedWorkspace()) || places[0].id]);
+function AddStaff({ close, onDone, places, roles }: { places:Place[]; roles:CustomRole[]; close: () => void; onDone: () => void }) {
+  const [ids,setIds]=useState(()=>places.filter(place=>String(place.id)===selectedWorkspace()).map(place=>place.id));
+  const [customId,setCustomId]=useState<number>();
+  const customRole=roles.find(role=>role.id===customId);
   const [f, setF] = useState({ name: '', loginId: '', mobile: '', email:'', password: '', role: 'STAFF' as 'STAFF' | 'ADMIN' });
   const { busy, error, submit } = useFormAction();
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    if (await submit(() => api('/admin/staff', { body: {...f,workspaces:ids} }), translate("Account created for {value1}", { value1: f.name }))) onDone();
+    if (await submit(() => api('/admin/staff', { body: {...f,custom_role_id:customId,workspaces:ids} }), translate("Account created for {value1}", { value1: f.name }))) onDone();
   };
   return (
     <Sheet title={translate("Add staff")} onClose={close} size="sm">
@@ -1011,11 +1055,26 @@ function AddStaff({ close, onDone, places }: { places:Place[]; close: () => void
         <Field label={translate("Username")} hint={translate("They sign in with this, e.g. RAMESH")}><input value={f.loginId} onChange={e => setF({ ...f, loginId: e.target.value })} autoCapitalize="characters" required /></Field>
         <Field label={translate("Mobile (optional)")}><input value={f.mobile} onChange={e => setF({ ...f, mobile: e.target.value })} inputMode="tel" /></Field>
         <Field label={translate("First password")} hint={translate("At least 8 characters. They must change it on first sign-in.")}><input value={f.password} onChange={e => setF({ ...f, password: e.target.value })} required /></Field>
-        <Segmented label={translate("Role")} value={f.role} onChange={role => setF({ ...f, role })} options={[{ value: 'STAFF', label: 'Counter staff' }, { value: 'ADMIN', label: 'Admin' }]} />
-        <Field label="Employee email"><input type="email" required={f.role==='ADMIN'} value={f.email} onChange={e=>setF({...f,email:e.target.value})}/></Field>
-        <WorkspaceChecks places={places} ids={ids} set={setIds}/>
+        <Field label={translate("Role")}><select aria-label={translate("Role")} value={customId ? 'custom:'+customId : f.role} onChange={event=>{
+          const next = event.target.value;
+          const custom = roles.find(role=>'custom:'+role.id===next);
+          setCustomId(custom?.id);
+          setF({ ...f, role:custom ? employeePortalRole(custom.base_role) : next as 'STAFF'|'ADMIN' });
+          if (custom?.base_role==='CAMPUS_MANAGER' || custom?.base_role==='STORE_MANAGER') {
+            const kind = custom.base_role==='CAMPUS_MANAGER' ? 'CAMPUS' : 'RETAIL';
+            setIds(current=>current.filter(id=>places.some(place=>place.id===id && place.kind===kind)));
+          }
+        }}>
+          <optgroup label="Built-in roles"><option value="STAFF">Counter staff</option><option value="ADMIN">Admin</option></optgroup>
+          {!!roles.length && <optgroup label="Custom roles">
+            {roles.map(role=><option key={role.id} value={'custom:'+role.id}>{role.name}</option>)}
+          </optgroup>}
+        </select></Field>
+        <Field label="Employee email"><input type="email" required={(customRole ? employeePortalRole(customRole.base_role) : f.role)==='ADMIN'} value={f.email} onChange={e=>setF({...f,email:e.target.value})}/></Field>
+        <WorkspaceChecks places={places.filter(place=>customRole?.base_role==='CAMPUS_MANAGER' ? place.kind==='CAMPUS'
+          : customRole?.base_role==='STORE_MANAGER' ? place.kind==='RETAIL' : true)} ids={ids} set={setIds}/>
         {error && <ErrorNote error={error} />}
-        <Button tone="primary" block busy={busy}>{translate("Create account")}</Button>
+        <Button tone="primary" block busy={busy} disabled={!ids.length}>{translate("Create account")}</Button>
       </form>
     </Sheet>
   );
@@ -1679,7 +1738,11 @@ function Master({payments,base,subpath}:{payments:boolean;base:string;subpath:st
   if(data.error) return <ErrorNote error={data.error} retry={data.reload}/>;
   if(!data.data) return <Loading/>;
   if(subpath){
-    if(!payments && subpath==='new' && can('create','edit')) return <ServiceForm group={null} rows={rows} close={close} onDone={done}/>;
+    if (!payments && subpath==='import' && can('create','edit')) return <ServiceImport close={close} onDone={done}/>;
+    if (!payments && subpath==='new' && can('create','edit')) return <div className="stack">
+      <div><Button icon="download" onClick={()=>{window.location.hash=base+'/import';}}>Import services</Button></div>
+      <ServiceForm group={null} rows={rows} close={close} onDone={done}/>
+    </div>;
     const payment=payments && rows.find(r=>subpath==='edit/'+r.place.id);
     if(payment && can('edit')) return <MasterPayment row={payment} places={places} done={done} close={close}/>;
     const group=services.find(g=>subpath==='edit/'+g.service.id);
@@ -1688,7 +1751,10 @@ function Master({payments,base,subpath}:{payments:boolean;base:string;subpath:st
   }
   return <section className="ad-card stack master">
     <div className="row-between"><p className="muted">{payments?'Apply GST, UPI and collection rules to one or more locations.':'Matching services and rates are grouped across your workspaces.'}</p>
-      {!payments && can('create','edit') && <Button icon="plus" tone="primary" onClick={()=>{window.location.hash=base+'/new';}}>Add service</Button>}
+      {!payments && can('create','edit') && <div className="btn-pair">
+        <Button icon="download" onClick={()=>{window.location.hash=base+'/import';}}>Import services</Button>
+        <Button icon="plus" tone="primary" onClick={()=>{window.location.hash=base+'/new';}}>Add service</Button>
+      </div>}
     </div>
     <input className="filter-input" type="search" aria-label="Search master list" value={search} onChange={e=>setSearch(e.target.value)} placeholder={payments?'Search location or UPI ID':'Search service or location'}/>
     <div>

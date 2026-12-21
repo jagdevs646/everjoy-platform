@@ -78,9 +78,9 @@ export function startSession(req: Request, res: Response, userId: number, tokenV
 const APP_ORIGINS = new Set((process.env.APP_ORIGINS || 'https://localhost,capacitor://localhost,http://localhost').split(',').map(s => s.trim()).filter(Boolean));
 export function appCors(req: Request, res: Response, next: NextFunction) {
   const origin = req.headers.origin;
+  res.vary('Origin');
   if (origin && APP_ORIGINS.has(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-ej, x-ej-client, x-ej-device, x-ej-workspace, x-ej-customer');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
@@ -94,7 +94,10 @@ function readCookie(req: Request, name: string) {
   const header = req.headers.cookie || '';
   for (const part of header.split(';')) {
     const [k, ...v] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
+    if (k === name) {
+      try { return decodeURIComponent(v.join('=')); }
+      catch { return null; }
+    }
   }
   return null;
 }

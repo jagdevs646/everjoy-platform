@@ -31,7 +31,7 @@ export async function selectWorkspace(req: Request, _res: Response, next: NextFu
       if (user && isSuper(user) && path.startsWith('/admin/master/')) return next();
       if (!user || !isSuper(user)) throw new HttpError(403, 'No access here.');
       if (path === '/auth/me' || path === '/auth/password') return next();
-      if (path.startsWith('/admin/workspaces') || /^\/admin\/staff\/\d+\/(logins|revoke)$/.test(path) || /^\/admin\/staff(?:\/\d+)?\/access$/.test(path)) return next();
+      if (/^\/admin\/staff\/roles(?:\/\d+)?$/.test(path) || path.startsWith('/admin/workspaces') || /^\/admin\/staff\/\d+\/(logins|revoke)$/.test(path) || /^\/admin\/staff(?:\/\d+)?\/access$/.test(path)) return next();
       if ((path === '/admin/saved-views' && ['GET','POST'].includes(req.method))
         || (/^\/admin\/saved-views\/\d+$/.test(path) && req.method === 'DELETE')) return inWorkspace(aggregate, next);
       if ((path === '/admin/data-exports' && ['GET','POST'].includes(req.method))
@@ -288,7 +288,7 @@ workspaceRouter.put('/admin/staff/:id/access', requireRole('ADMIN'), handle(asyn
     await validateLocations(role,body.workspaces);
     if(role==='SUPER_ADMIN') await db.run('DELETE FROM staff_workspaces WHERE user_id=?',[id]);
     else await assignStaff(id,body.workspaces,body.enrolment);
-    await db.run("INSERT INTO activity(workspace_id,actor_id,action,entity,entity_id,detail,created_at) VALUES (NULL,?,'STAFF_ACCESS_CHANGED','user',?,?,?)",[(req as AuthedRequest).user.id,String(id),JSON.stringify({role,status:body.status,permissions:body.permissions,workspaces:body.workspaces,enrolment:body.enrolment}),nowIso()]);
+    await db.run("INSERT INTO activity(workspace_id,actor_id,action,entity,entity_id,detail,created_at) VALUES (NULL,?,'STAFF_ACCESS_CHANGED','user',?,?,?)",[(req as AuthedRequest).user.id,String(id),JSON.stringify({role,customRoleId:body.custom_role_id,status:body.status,permissions:body.permissions,workspaces:body.workspaces,enrolment:body.enrolment}),nowIso()]);
   }));
   res.json({ok:true});
 }));

@@ -1,5 +1,6 @@
+import { employeePortalRole } from '../../../packages/shared/access.js';
 import {checkWindow} from '../billing.js';
-import {insertEmployee,checkIdentity,employeeEmail,validateLocations,updateEmployee} from '../access.js';
+import {insertEmployee,lockRoleChanges,readCustomRole,checkIdentity,employeeEmail,validateLocations,updateEmployee} from '../access.js';
 import { canEnrolStudents } from '../staff-permissions.js';
 import { cancelDataExport, exportDatasets, listDataExports, queueDataExport, sendDataExport } from '../data-exports.js';
 import { downloadLegacyBackup } from '../legacy-backup.js';
@@ -188,12 +189,12 @@ router.patch('/admin/hostels/:id', handle(async (req, res) => {
 
 router.get('/admin/staff', handle(async (_req, res) => {
   const month = dayKey().slice(0, 7);
-  res.json({ rows: await db.all(`SELECT e.email,e.permissions,e.role_name,e.status,u.id, u.name, u.login_id, u.mobile, u.role, u.active, u.created_at,
+  res.json({ rows: await db.all(`SELECT e.email,e.permissions,e.role_name,e.status,e.custom_role_id,r.name AS custom_role_name,u.id, u.name, u.login_id, u.mobile, u.role, u.active, u.created_at,
       (SELECT COUNT(*) FROM orders o WHERE o.received_by = u.id AND o.month_key = ?) AS month_received,
       (SELECT COUNT(*) FROM orders o WHERE o.delivered_by = u.id AND substr(o.delivered_at,1,7) = ?) AS month_delivered,
       (SELECT COALESCE(SUM(o.amount),0) FROM orders o WHERE o.paid_by = u.id AND o.payment_status = 'PAID' AND substr(o.paid_at,1,7) = ?) AS month_collected,
       (SELECT MAX(a.created_at) FROM activity a WHERE a.actor_id = u.id) AS last_active
-    FROM users u LEFT JOIN employee_access e ON e.user_id=u.id WHERE u.role IN ('STAFF','ADMIN') ORDER BY u.active DESC, u.role, u.name`, [month, month, month]) });
+    FROM users u LEFT JOIN employee_access e ON e.user_id=u.id LEFT JOIN employee_custom_roles r ON r.id=e.custom_role_id WHERE u.role IN ('STAFF','ADMIN') ORDER BY u.active DESC, u.role, u.name`, [month, month, month]) });
 }));
 router.post('/admin/staff', handle(async (req, res) => {
   const b = parse(z.object({
@@ -203,15 +204,19 @@ router.post('/admin/staff', handle(async (req, res) => {
     password: zPassword(8),
     role: z.enum(['STAFF', 'ADMIN']).default('STAFF'),
     workspaces:z.array(zId).min(1).max(500).optional(),
+    custom_role_id:zId.optional(),
   }), req.body);
   if (await outsideWorkspace(() => db.get('SELECT 1 FROM users WHERE login_id = ?', [b.loginId]))) throw new HttpError(409, 'This username is taken (it may be a student ID card no.).');
   const id = await db.tx(async () => {
-    await checkIdentity(b.loginId,b.mobile||null,b.email||null,b.role);
+    if (b.custom_role_id) await outsideWorkspace(() => lockRoleChanges(actor(req).id));
+    const customRole = b.custom_role_id ? await readCustomRole(b.custom_role_id) : undefined;
+    const role = customRole?.base_role ?? (b.role==='STAFF'?'STORE_STAFF':'ADMIN');
+    const portal = employeePortalRole(role);
+    await checkIdentity(b.loginId,b.mobile||null,b.email||null,portal);
     const id = await insertId(`INSERT INTO users (workspace_id, role, login_id, name, mobile, password_hash, must_change_password, created_at) VALUES (${workspaceId()}, ?,?,?,?,?,1,?)`,
-      [b.role, b.loginId, b.name, b.mobile || null, bcrypt.hashSync(b.password, 10), nowIso()]);
-    await logActivity(actor(req).id, 'STAFF_CREATED', 'user', b.loginId, `${b.name} · ${b.role}`);
-    const role=b.role==='STAFF'?'STORE_STAFF':'ADMIN';
-    await insertEmployee(id,role,b.email);
+      [portal, b.loginId, b.name, b.mobile || null, bcrypt.hashSync(b.password, 10), nowIso()]);
+    await logActivity(actor(req).id, 'STAFF_CREATED', 'user', b.loginId, `${b.name} · ${customRole?.name ?? role}`);
+    await insertEmployee(id,role,b.email,customRole?.permissions,customRole?.id);
     const places=b.workspaces??[workspaceId()];
     await validateLocations(role,places);
     await assignStaff(id,places);

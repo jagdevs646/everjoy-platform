@@ -65,7 +65,7 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
 }) {
   const parts = useRoute();
   const { employee, driver, can } = useEmployee();
-  const title = employee ? roleLabels[employee.role_name as EmployeeRole] : translate('Staff');
+  const title = employee ? (employee.custom_role_name ?? roleLabels[employee.role_name as EmployeeRole]) : translate('Staff');
   const canBook = can('delivery');
   const canReceive = !driver && can('create','orders','people');
   const canHandOver = !driver && can('orders','edit','billing');

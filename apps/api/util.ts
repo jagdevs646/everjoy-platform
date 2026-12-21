@@ -73,12 +73,13 @@ export function handle<Req extends Request = Request>(fn: (req: Req, res: Respon
   };
 }
 
-export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
+export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...(err.details ? { details: err.details } : {}) });
   const e = err as { code?: string; message?: string; type?: string };
   if (e?.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'Photo must be smaller than 5 MB.' });
   if (e?.code === 'LIMIT_FIELD_NESTING') return res.status(400).json({ error: 'Nested form fields are not allowed.' });
   if (e?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid request body.' });
+  if (e?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large.' });
   // Database constraint and input errors are the caller's problem, not a server crash.
   // Postgres: 23505 unique_violation, class 22 data exceptions (bad number, NUL byte, out of range).
   // SQLite: SQLITE_CONSTRAINT_UNIQUE, SQLITE_MISMATCH.
@@ -89,11 +90,17 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return res.status(400).json({ error: 'Some of the information sent is not valid.' });
   }
   // Database unreachable (Neon waking up, network blip): ask the client to retry instead of signing out.
-  if (['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', '57P01', '57P03', '08006', '08001', '08003'].includes(String(e?.code)) || /timeout exceeded|Connection terminated/i.test(String(e?.message))) {
+  const temporarilyUnavailable = ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', '57P01', '57P03', '08006', '08001', '08003'].includes(String(e?.code)) || /timeout exceeded|Connection terminated/i.test(String(e?.message));
+  if (process.env.NODE_ENV === 'production') {
+    const code = typeof e?.code === 'string' && /^[A-Z0-9_]{1,32}$/.test(e.code) ? e.code : undefined;
+    // Driver errors can contain SQL values or request data. Keep those out of hosted logs.
+    console.error('API request failed', { method: req.method, status: temporarilyUnavailable ? 503 : 500, code });
+  } else {
     console.error(err);
+  }
+  if (temporarilyUnavailable) {
     return res.status(503).json({ error: 'The laundry server is busy. Please try again in a moment.' });
   }
-  console.error(err);
   res.status(500).json({ error: 'Something went wrong on the server. Please try again.' });
 }
 

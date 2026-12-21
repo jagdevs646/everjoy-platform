@@ -26,7 +26,10 @@
   display: flex; gap: 6px; align-items: center; color: var(--accent-text);
   font-size: .825rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin-bottom: -8px;
 }
-.employee-login .employee-code { font-size: 1.35rem; font-variant-numeric: tabular-nums; letter-spacing: .25em; text-align: center; }
+.employee-login .employee-code { border: 0; margin: 0; padding: 0; min-width: 0; }
+.employee-code legend { font-weight: 600; margin-bottom: .5rem; }
+.employee-code-digits { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: clamp(4px, 2vw, 10px); max-width: 360px; }
+.employee-login .employee-code-digits input { min-width: 0; width: 100%; padding: .65rem 0; min-height: 46px; font-size: 1.35rem; font-variant-numeric: tabular-nums; text-align: center; }
 .employee-login .qr-img { margin: auto; padding: 8px; height: auto; }
 .employee-login summary, .employee-links button { cursor: pointer; color: var(--accent-text); font-weight: 650; font-size: .925rem; }
 .employee-login code { display: block; margin-top: 8px; overflow-wrap: anywhere; user-select: all; }

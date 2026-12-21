@@ -1,6 +1,6 @@
 import {LoginScene} from './login-scene';
 import {GetApps} from './app-downloads';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api, type SignedIn, type User } from './api';
 import { useFormAction } from './lib';
 import { translate as t } from './i18n';
@@ -20,7 +20,10 @@ export function InternalLogin({ portal, onSignedIn }: Props) {
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
   const [challenge, setChallenge] = useState<Challenge>();
-  const [code, setCode] = useState('');
+  const [digits, setDigits] = useState(() => Array<string>(6).fill(''));
+  const code = digits.join('');
+  const codeInputs = useRef<Array<HTMLInputElement | null>>([]);
+  const verifying = useRef(false);
   const [saved, setSaved] = useState(false);
   const { busy, error, setError, submit } = useFormAction();
   const reset = mode === 'reset';
@@ -30,7 +33,7 @@ export function InternalLogin({ portal, onSignedIn }: Props) {
     setMode(next);
     setPassword('');
     setRepeat('');
-    setCode('');
+    setDigits(Array<string>(6).fill(''));
     setError('');
     setChallenge(undefined);
     setSaved(false);
@@ -50,14 +53,36 @@ export function InternalLogin({ portal, onSignedIn }: Props) {
       setChallenge(response);
       return;
     }
+    await verify(code);
+  }
+
+  async function verify(value: string) {
+    if (!challenge || verifying.current || value.length !== 6) return;
     if (reset && password !== repeat) return setError(t('The two passwords do not match.'));
+    verifying.current = true;
     const response = await submit(() => api<SignedIn | { reset: true }>('/auth/employee/verify', {
-      workspace: '', body: { challenge: challenge.challenge, code, ...(reset ? { newPassword: password } : {}) },
+      workspace: '', body: { challenge: challenge.challenge, code: value, ...(reset ? { newPassword: password } : {}) },
     }));
+    verifying.current = false;
     if (!response) return;
     if ('user' in response) return onSignedIn(response.user);
     changeMode('password');
     setSaved(true);
+  }
+
+  function enterDigits(index: number, value: string) {
+    if (busy || verifying.current) return;
+    const incoming = value.replace(/\D/g, '').slice(0, 6);
+    const start = incoming.length === 6 ? 0 : index;
+    const next = digits.slice();
+    if (!incoming) next[index] = '';
+    else incoming.split('').slice(0, 6 - start).forEach((digit, offset) => { next[start + offset] = digit; });
+    setDigits(next);
+    if (!incoming) return;
+    const nextIndex = Math.min(start + incoming.length, 5);
+    codeInputs.current[nextIndex]?.focus();
+    codeInputs.current[nextIndex]?.select();
+    if (!reset && next.every(Boolean)) void verify(next.join(''));
   }
 
   const title = setup ? 'Set up an authenticator' : challenge?.mfa ? 'Verify your sign-in'
@@ -97,10 +122,35 @@ export function InternalLogin({ portal, onSignedIn }: Props) {
             </> : challenge.mfa
               ? <p>{t('Enter the current six-digit code from your authenticator app.')}</p>
               : <p>{t('Check your registered mobile number or email. The code expires in five minutes. If it doesn’t arrive, contact your administrator.')}</p>}
-            <Field label={t(challenge.mfa ? 'Authenticator code' : 'One-time code')}>
-              <input className="employee-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" autoFocus={!setup}
-                value={code} required onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} />
-            </Field>
+            <fieldset className="employee-code">
+              <legend>{t(challenge.mfa ? 'Authenticator code' : 'One-time code')}</legend>
+              <div className="employee-code-digits">
+                {digits.map((digit, index) => <input key={index}
+                  ref={input => { codeInputs.current[index] = input; }}
+                  aria-label={t('Digit {value1} of 6', { value1: index + 1 })}
+                  inputMode="numeric" autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                  autoFocus={index === 0 && !setup} value={digit} readOnly={busy}
+                  onFocus={event => event.currentTarget.select()}
+                  onChange={event => enterDigits(index, event.target.value)}
+                  onPaste={event => {
+                    event.preventDefault();
+                    enterDigits(index, event.clipboardData.getData('text'));
+                  }}
+                  onKeyDown={event => {
+                    if (busy) return;
+                    if (event.key === 'Backspace' && !digit && index > 0) {
+                      event.preventDefault();
+                      enterDigits(index - 1, '');
+                      codeInputs.current[index - 1]?.focus();
+                    }
+                    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                      event.preventDefault();
+                      codeInputs.current[index + (event.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+                    }
+                  }}
+                />)}
+              </div>
+            </fieldset>
             {reset && <>
               <Field label={t('New password')} hint={t('At least 8 characters')}>
                 <input type="password" required minLength={8} maxLength={72} autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} />

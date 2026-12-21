@@ -72,7 +72,6 @@ export const serveFile = handle(async (req, res) => {
   if (user.role === 'STUDENT' && ownerId !== user.id) throw new HttpError(403, 'You do not have access to this file.');
   const row = await readFileRecord(name);
   if (row) {
-    res.setHeader('Cache-Control', 'private, max-age=3600');
     const thumbnail = profile && req.query.variant === 'thumbnail' && await profileThumbnail(name, Buffer.from(row.data));
     if (thumbnail) { res.type('image/webp').send(thumbnail); return; }
     res.type(row.mime).send(Buffer.from(row.data));
@@ -81,6 +80,5 @@ export const serveFile = handle(async (req, res) => {
   // Photos from older local installs were saved to disk.
   const legacy = path.join(uploadDir, name);
   if (!(await onDisk(legacy))) throw new HttpError(404, 'File not found.');
-  res.setHeader('Cache-Control', 'private, max-age=3600');
-  res.sendFile(legacy);
+  res.sendFile(legacy, { cacheControl: false });
 });

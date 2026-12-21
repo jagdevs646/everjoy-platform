@@ -497,7 +497,7 @@ describe('hosting-safe storage and concurrency', () => {
     expect(c.status, c.body.error).toBe(201);
     const name = c.body.photo as string;
     expect(name).toMatch(/^[0-9a-f]{32}\.png$/);
-    const mine = await owner.agent.get(`/api/files/${name}`);
+    const mine = await owner.agent.get(`/api/files/${name}`).expect('Cache-Control', 'no-store');
     expect(mine.status).toBe(200);
     expect(Buffer.compare(mine.body as Buffer, png)).toBe(0);
     expect((await other.agent.get(`/api/files/${name}`)).status).toBe(403);
@@ -966,6 +966,18 @@ describe('security audit fixes', () => {
     const r = await request(app).get('/api/health');
     expect(r.headers['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(r.headers['content-security-policy']).toContain("script-src 'self'");
+  });
+
+  it('keeps API errors private and returns a clear response for oversized forms', async () => {
+    await request(app).post('/api/auth/login').send({}).expect(403).expect('Cache-Control', 'no-store');
+    await request(app).post('/api/auth/login').set('x-ej', '1').send({ name: 'a'.repeat(110 * 1024) })
+      .expect(413).expect('Cache-Control', 'no-store');
+  });
+
+  it('treats an unreadable session cookie as signed out', async () => {
+    const { body } = await request(app).get('/api/auth/me').set('Cookie', 'ej_session=%')
+      .expect(200).expect('Cache-Control', 'no-store');
+    expect(body.user).toBeNull();
   });
 
   it('keeps the original production APK off the demonstration server', async () => {

@@ -1,3 +1,4 @@
+import { customRoles } from './routes/custom-roles.js';
 import {master} from './routes/master.js';
 import { migrateAccess, ensureEmployeeAccess, authorizeEmployee } from './access.js';
 import { employeeLoginRouter, migrateEmployeeLogin } from './employee-login.js';
@@ -25,6 +26,12 @@ import { router as adminRoutes } from './routes/admin.js';
 /** Open the database (SQLite or Postgres), create tables, load the signing secret, and seed. */
 export async function createApp({ demo = false } = {}) {
   if (demo && !process.env.DEMO_PASSWORD) throw new Error('Set DEMO_PASSWORD before starting demo mode.');
+  // On Render use the documented hop count. Trusting every hop would accept
+  // caller-supplied addresses for login and recovery rate limits.
+  const tp = process.env.TRUST_PROXY;
+  if (process.env.NODE_ENV === 'production' && tp === 'true') {
+    throw new Error('Set TRUST_PROXY to the trusted proxy addresses or the verified number of proxy hops.');
+  }
   await db.open();
   await migrate();
   await initAuthSecret();
@@ -38,7 +45,6 @@ export async function createApp({ demo = false } = {}) {
   app.disable('x-powered-by');
   // Which proxies may set X-Forwarded-For. Default: only a proxy on this machine (Nginx/Caddy), so a
   // client talking to Node directly can't fake its IP to dodge rate limits. On Render/Railway set TRUST_PROXY=1.
-  const tp = process.env.TRUST_PROXY;
   app.set('trust proxy', tp === undefined ? 'loopback' : /^\d+$/.test(tp) ? Number(tp) : tp === 'true' ? true : tp === 'false' ? false : tp);
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -55,8 +61,6 @@ export async function createApp({ demo = false } = {}) {
     if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     next();
   });
-  app.use(express.json({ limit: '100kb' }));
-
   // Release assets live outside the Android bundle so the same library serves both apps.
   const library=path.resolve('stage-gifs');
   const stages=Object.fromEntries(['received','washing','ready','collected'].map(stage=>{
@@ -66,15 +70,15 @@ export async function createApp({ demo = false } = {}) {
   }));
   app.use('/api/stage-gifs',express.static(library,{index:false,redirect:false,maxAge:0}));
   const api = express.Router();
-  api.use(appCors, session, csrf, mustChangePassword, selectWorkspace, authorizeEmployee);   // appCors answers the app's preflight before anything else
+  api.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  api.use(appCors, csrf, express.json({ limit: '100kb' }), session, mustChangePassword, selectWorkspace, authorizeEmployee);
   // Signed-in requests also move orders along (washing / ready) on time, at most once a minute.
   if (process.env.NODE_ENV !== 'test') api.use((req, _res, next) => { if ((req as { user?: unknown }).user) maybeAutoAdvance(); next(); });
-  api.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
   api.get('/access/workspaces', async (req, res) => { res.json({ rows: await workingLocations((req as AuthedRequest).user) }); });
   api.get('/me/stages', (_req,res)=>res.json(stages));
   api.get('/health', (_req, res) => res.json({ ok: true }));
   api.get('/files/:name', serveFile);
-  api.use(employeeLoginRouter, master, workspaceRouter, publicRoutes, studentRoutes, retailRoutes, deliveryRouter, pushRouter, opsRoutes, adminRoutes, shiftRouter, officeWorkflowRouter);
+  api.use(employeeLoginRouter, master, customRoles, workspaceRouter, publicRoutes, studentRoutes, retailRoutes, deliveryRouter, pushRouter, opsRoutes, adminRoutes, shiftRouter, officeWorkflowRouter);
   api.use((_req, _res, next) => next(new HttpError(404, 'Not found.')));
   app.use('/api', api);
 

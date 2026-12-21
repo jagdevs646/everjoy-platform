@@ -4,7 +4,7 @@ import { apiUrl, authHeaders, bumpSession, clearExportsFolder, EXPORTS_DIR, getT
 export type Role = 'ADMIN' | 'STAFF' | 'STUDENT';
 export type AccountTag = 'campus' | 'retail' | 'walk_in';
 export type User = {
-  employee?:{role_name:string; permissions:string[]; status:'ACTIVE'|'SUSPENDED'|'INACTIVE'; email:string|null};
+  employee?:{role_name:string; permissions:string[]; status:'ACTIVE'|'SUSPENDED'|'INACTIVE'; email:string|null; custom_role_name?:string|null};
   account_tag?: AccountTag;
   id: number; workspace_id: number; role: Role; account_type?: 'MEMBER' | 'CUSTOMER'; name: string; login_id: string; must_change_password: boolean; complete_profile?: boolean; student_status?: string };
 export type OrderStatus = 'RECEIVED' | 'WASHING' | 'READY' | 'DELIVERED' | 'CANCELLED';
