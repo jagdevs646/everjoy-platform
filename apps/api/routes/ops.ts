@@ -1,3 +1,4 @@
+import { staffDashboard } from '../staff-dashboard.js';
 import {photoDecision,resetPhotoReview,reviewPhoto} from '../photo-review.js';
 import { removeFile } from '../file-records.js';
 import { dropoffOffice, laundryOffices } from '../campus-laundries.js';
@@ -38,6 +39,13 @@ export function tempPassword() {
 }
 /** A temporary password works for 7 days; after that the counter gives a new one. */
 export const tempPasswordExpiry = () => new Date(Date.now() + 7 * 86400_000).toISOString();
+
+router.get('/ops/order-dashboard', handle(async (req,res) => {
+  const user = actor(req);
+  if (!has(user,'orders') || !has(user,'view') || user.employee?.role_name==='DELIVERY_STAFF')
+    throw new HttpError(403,'You do not have access to the order dashboard.');
+  res.json({ rows:await staffDashboard(user) });
+}));
 
 router.get('/ops/summary', handle(async (_req, res) => {
   const today = dayKey();
@@ -326,10 +334,14 @@ const orderFilters = z.object({
   account_tag:z.enum(['','campus','retail','walk_in']).optional(), 
   customerType:z.enum(['STUDENT','NON_STUDENT']).optional(), customerId:zId.optional(),
   status: z.string().optional(), q: z.string().optional(), from: z.string().optional(), to: z.string().optional(),
+  laundryOffice: z.coerce.number().int().min(0).max(MAX_ID).optional(),
   hostel: z.string().optional(), payment: z.string().optional(), limit: z.coerce.number().int().optional(), offset: z.coerce.number().int().min(0).optional(),
 });
 router.get('/ops/orders', handle(async (req, res) => {
   const f = parse(orderFilters, req.query);
+  const user = actor(req);
+  if (f.status==='MESSAGES' && (!has(user,'people') || user.employee?.role_name==='LAUNDRY_STAFF'))
+    throw new HttpError(403,'You do not have access to order messages.');
   res.json(await listOrders(Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '' && v !== undefined))));
 }));
 

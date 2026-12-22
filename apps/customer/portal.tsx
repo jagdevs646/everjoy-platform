@@ -1,3 +1,4 @@
+import { OrderChat } from '../../packages/web/order-chat';
 import { eventLabel } from '../../packages/web/order-events';
 import {apiUrl} from '../../packages/web/platform';
 import {ThemePicker} from '../../packages/web/theme-picker';
@@ -149,7 +150,11 @@ export function StudentApp({ user, onSignOut, onUser, onSessionChange }: { user:
         )}
       </nav>
       {overlay==='invoice' && arg && data && isCustomerHome(data) && <CustomerInvoice key={arg} id={Number(arg)} store={data.workspace_name||'Everjoy Laundry'} name={data.profile.name} close={closeOverlay}/>}
-      {overlay === 'slip' && arg && <Slip customer={user.account_type==='CUSTOMER'} id={Number(arg)} cached={data?.open} close={closeOverlay} />}
+      {overlay === 'slip' && arg && <Slip customer={user.account_type==='CUSTOMER'} id={Number(arg)} cached={data?.open} close={closeOverlay}
+        onChat={id=>go(`${base ? base+'/' : ''}chat/${id}`)}/>}
+      {overlay==='chat' && arg && <Sheet title="Order messages" onClose={closeOverlay}>
+        <OrderChat key={arg} id={Number(arg)}/>
+      </Sheet>}
       {overlay === 'inbox' && <Inbox close={() => { closeOverlay(); void home.reload(); }} />}
       {overlay === 'myqr' && data && !isCustomerHome(data) && <MyQr profile={data.profile} close={closeOverlay} />}
       {openReq && <CodePopup key={openKey} r={openReq} onClose={closeCode} onDone={answered} />}
@@ -447,7 +452,7 @@ function MonthUsage({ usage, info }: { usage: Usage; info: StudentHome['info'] }
 
 /* ------------------------------------------------------------------ slip */
 
-function Slip({ id, cached, close, customer }: { customer:boolean; id: number; cached?: Order[]; close: () => void }) {
+function Slip({ id, cached, close, customer, onChat }: { customer:boolean; id: number; cached?: Order[]; close: () => void; onChat:(id:number)=>void }) {
   const o = useLoad(async () => { const r = await api<Order & { server_time?: number; items?: InvoiceItem[] }>(`/me/orders/${id}`); noteServerTime(r.server_time); return r; }, [id], { every: 20_000 });
   const order = o.data ?? cached?.find(x => x.id === id);
   const garmentNotes = o.data?.items?.filter(item => item.condition_note || item.care_note);
@@ -457,6 +462,7 @@ function Slip({ id, cached, close, customer }: { customer:boolean; id: number; c
     <Sheet title={translate("Laundry slip")} onClose={close} size="sm" className="slip-sheet">
       {!order ? (o.error ? <ErrorNote error={o.error} retry={o.reload} /> : <Loading />) : (
         <>
+          {o.data && <Button block onClick={()=>onChat(order.id)}>Order messages</Button>}
           <article className={`slip s-${order.status.toLowerCase()}`}>
             <span className="slip-hole" aria-hidden="true" />
             <header>
@@ -867,7 +873,7 @@ function Inbox({ close }: { close: () => void }) {
         <ul className="inbox">
           {list.data.rows.map(n => (
             <li key={n.id} className={n.read_at ? '' : 'unread'}>
-              <button onClick={() => n.order_id && go(`slip/${n.order_id}`)} disabled={!n.order_id}>
+              <button onClick={() => n.order_id && go(`${n.title==='Order message'?'chat':'slip'}/${n.order_id}`)} disabled={!n.order_id}>
                 <b>{n.title}</b><p>{n.body}</p><small>{ago(n.created_at)}</small>
               </button>
             </li>

@@ -999,6 +999,7 @@ async function deleteRemovedStudent(id: number, actorId: number) {
   await db.run(`DELETE FROM students WHERE workspace_id = ${wid} AND user_id = ?`, [id]);
   await db.run(`DELETE FROM login_challenges WHERE workspace_id = ${wid} AND user_id = ?`, [id]);
   await db.run(`DELETE FROM notifications WHERE workspace_id = ${wid} AND user_id = ?`, [id]);
+  await db.run('DELETE FROM order_messages WHERE workspace_id=? AND order_id IN (SELECT id FROM orders WHERE workspace_id=? AND student_id=?)',[wid,wid,id]);
   if (student.photo) await removeFile(student.photo);
   await db.run(`UPDATE orders SET mobile = NULL, room_no = '' WHERE workspace_id = ${wid} AND student_id = ?`, [id]);
   // Accounting history still references this row. Retain its ID and remove profile and credentials.

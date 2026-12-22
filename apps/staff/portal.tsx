@@ -1,3 +1,4 @@
+import { OrderDashboard, dashboardLanes, type DashboardLane } from './order-dashboard';
 import {FirstDropoff} from './photo-review';
 import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
 import { roleLabels, type EmployeeRole } from '../../packages/shared/access';
@@ -34,25 +35,32 @@ export function StaffApp({ user, onSignOut, onUser, onAdmin }: { user: User; onS
   const places = useLoad(() => api<{rows: {id:number; name:string; kind:'RETAIL'|'CAMPUS'; pending:number; can_enrol_students?:boolean}[]}>('/access/workspaces'), [], {every:15_000});
   const rows = places.data?.rows;
   const current = rows?.find(w => String(w.id) === location);
-  const choose = (id:number) => {
+  const dashboardAccess = user.employee?.role_name!=='DELIVERY_STAFF' &&
+    (user.employee?.role_name==='SUPER_ADMIN' || !!user.employee?.permissions.includes('orders'));
+  const choose = (id:number, path='') => {
     const next=String(id);
     selectWorkspace(next);
     setLocation(next);
-    window.location.hash='/';
+    go(path);
   };
   useEffect(() => {
     if (!rows || current) return;
-    if (rows.length===1) { selectWorkspace(String(rows[0].id)); setLocation(String(rows[0].id)); }
+    if (rows.length===1 || dashboardAccess && rows.length>0) {
+      selectWorkspace(String(rows[0].id));
+      setLocation(String(rows[0].id));
+    }
     else if (location) { selectWorkspace(''); setLocation(''); }
-  }, [rows,current,location]);
+  }, [rows,current,location,dashboardAccess]);
   if (!rows) return places.error ? <ErrorNote error={places.error} retry={places.reload}/> : <Loading/>;
+  if (!current && rows.length && dashboardAccess) return <Loading/>;
   if (!current) return <main className="sf-page workspace-chooser">
     <Brand sub={translate("Counter")}/><h1>{rows.length?translate("Where are you working?"):translate("No access yet")}</h1>
     {!rows.length && <p>{translate("Ask the admin to assign you a workspace.")}</p>}
-    {rows.map(w=><Button key={w.id} block onClick={()=>choose(w.id)}>{w.name}{w.pending>0 && ' · '+w.pending+' pending'}</Button>)}
+    {rows.map(w=><Button key={w.id} block onClick={()=>choose(w.id,'counter')}>{w.name}{w.pending>0 && ' · '+w.pending+' pending'}</Button>)}
     <Button onClick={onSignOut}>{translate("Sign out")}</Button>
   </main>;
-  return <EmployeeProvider value={user.employee}><CounterWorkspace key={current.id} {...{user,onSignOut,onUser,onAdmin}} retail={current.kind==='RETAIL'} canEnrol={user.role==='ADMIN' || !!current.can_enrol_students} locationPicker={
+  return <EmployeeProvider value={user.employee}><CounterWorkspace key={current.id} {...{user,onSignOut,onUser,onAdmin}} retail={current.kind==='RETAIL'} canEnrol={user.role==='ADMIN' || !!current.can_enrol_students} onQueue={(workspace,lane,office)=>choose(workspace,
+      'orders/'+lane+(office===undefined?'':'/'+office))} locationPicker={
     <label className="counter-location">{translate("Working at")}{rows.length===1 ? <b>{current.name}</b> : <select value={current.id} onChange={e=>choose(Number(e.target.value))}>
         {rows.map(w=><option value={w.id} key={w.id}>{w.name}{w.pending>0?' · '+w.pending+' pending':''}</option>)}
       </select>}
@@ -60,8 +68,8 @@ export function StaffApp({ user, onSignOut, onUser, onAdmin }: { user: User; onS
   }/></EmployeeProvider>;
 }
 
-function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, retail, canEnrol }: {
-  user: User; onSignOut: () => void; onUser: (u: User) => void; onAdmin?: () => void; locationPicker: React.ReactNode; retail:boolean; canEnrol:boolean;
+function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, retail, canEnrol, onQueue }: {
+  user: User; onSignOut: () => void; onUser: (u: User) => void; onAdmin?: () => void; locationPicker: React.ReactNode; retail:boolean; canEnrol:boolean; onQueue:(workspace:number,lane:DashboardLane,office?:number)=>void;
 }) {
   const parts = useRoute();
   const { employee, driver, can } = useEmployee();
@@ -71,9 +79,11 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
   const canHandOver = !driver && can('orders','edit','billing');
   const canProcess = !driver && can('orders');
   const canSupport = !driver && can('people');
+  const canChat = canProcess && canSupport && employee?.role_name!=='LAUNDRY_STAFF';
   const trips=useLoad(()=>canBook ? api<{pending:number;latest:number;enabled:boolean}>('/ops/delivery/summary') :
     Promise.resolve({pending:0,latest:0,enabled:false}),[canBook],{every:10000});
   const pages = [
+    canProcess && 'dashboard',
     canReceive && 'counter',
     canBook && (driver || trips.data?.enabled) && 'bookings',
     canHandOver && 'pickup',
@@ -81,7 +91,7 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
     canSupport && 'students',
     canSupport && 'issues',
   ].filter(Boolean);
-  const request = parts[0] || 'counter';
+  const request = parts[0] || (canProcess ? 'dashboard' : 'counter');
   const page = pages.includes(request) ? request : pages[0];
   const seen=useRef<number|null>(null);
   const [notice,setNotice]=useState(false);
@@ -131,6 +141,8 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
           {canBook && trips.loading ? <Loading/> : trips.error ? <ErrorNote error={trips.error} retry={trips.reload}/> :
             <Empty icon="lock" title="No tasks available">Ask your administrator to check your access for this location.</Empty>}
         </section>}
+        {page === 'dashboard' && <OrderDashboard canChat={canChat} onQueue={onQueue}
+          newOrder={canReceive ? ()=>go('counter') : undefined}/>}
         {bookings && !canReceive && <section className="sf-page">
           <h1>{driver ? 'My pickups and deliveries' : 'Bookings'}</h1>
           <DeliveryQueue openOrder={setOrderId}/>
@@ -142,7 +154,8 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
           onCreated={refresh} openOrder={setOrderId} openStudent={setStudentId} pending={s.pending_students} notices={s.announcements} />
           : <div className="sf-page"><h1>{translate("New order")}</h1>{sum.error ? <ErrorNote error={sum.error} retry={sum.reload} /> : <Loading />}</div>)}
         {page === 'pickup' && <Pickup retail={retail} settings={s?.settings} onDone={refresh} openOrder={setOrderId} isAdmin={isAdmin} />}
-        {page === 'orders' && <Orders retail={retail} summary={s} onChanged={refresh} openOrder={setOrderId} />}
+        {page === 'orders' && <Orders key={parts.slice(1).join('/')} retail={retail} summary={s} onChanged={refresh} openOrder={setOrderId}
+          initialLane={parts[1]} office={/^\d+$/.test(parts[2] ?? '') ? Number(parts[2]) : undefined} canChat={canChat} revision={issueVersion}/>}
         {page === 'students' && retail && <div className="sf-page"><CustomersList openOrder={setOrderId}/></div>}
         {page === 'students' && !retail && <Students canEnrol={can('create') && canEnrol} openStudent={setStudentId} pending={s?.pending_students ?? 0} roomChanges={s?.room_changes ?? 0} />}
         {page === 'issues' && <div className="sf-page">
@@ -158,7 +171,8 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
         </div>}
       </main>
       <nav className="sf-tabs" aria-label={translate("Counter")}>
-        {canReceive && <Tab to="" icon="plus" label={translate("New order")} on={page === 'counter'} />}
+        {canProcess && <Tab to="" icon="home" label="Dashboard" on={page==='dashboard'}/>}
+        {canReceive && <Tab to="counter" icon="plus" label={translate("New order")} on={page === 'counter'} />}
         {pages.includes("bookings") && <Tab to="bookings" icon="home" label={driver?"My trips":"Bookings"} on={bookings} badge={trips.data?.pending} alert/>}
         {canHandOver && <Tab to="pickup"  icon="scan" label={translate("Pickup")} on={page === 'pickup'} badge={s?.open.ready} />}
         {canProcess && <Tab to="orders" icon="washer" label={translate("Orders")} on={page === 'orders'} badge={s?.open.late} alert />}
@@ -644,23 +658,21 @@ function OrderRow({ o, onOpen, selectable, selected, onSelect }: { o: Order; onO
 
 /* ----------------------------------------------------------------- orders */
 
-const LANES = [
-  { key: 'RECEIVED', label: 'Received' },
-  { key: 'WASHING', label: 'Washing' },
-  { key: 'READY', label: 'Ready' },
-  { key: 'LATE', label: 'Late' },
-] as const;
-type Lane = typeof LANES[number]['key'];
-
-function Orders({ retail, summary, onChanged, openOrder }: { retail:boolean; summary?: Summary; onChanged: () => void; openOrder: (id: number) => void }) {
+function Orders({ retail, summary, onChanged, openOrder, initialLane, office, canChat, revision }: {
+  retail:boolean; summary?: Summary; onChanged: () => void; openOrder: (id:number)=>void;
+  initialLane?:string; office?:number; canChat:boolean; revision:number;
+}) {
   const {can} = useEmployee();
-  const [lane, setLane] = useState<Lane>('RECEIVED');
+  const lanes = dashboardLanes.filter(lane=>canChat || lane.key!=='MESSAGES');
+  const [lane, setLane] = useState<DashboardLane>(()=>lanes.find(item=>item.key===initialLane)?.key ?? 'RECEIVED');
   const [q, setQ] = useState('');
   const [sel, setSel] = useState<Set<number>>(new Set());
-  const list = useLoad(() => api<{ rows: Order[]; total: number }>(`/ops/orders?status=${lane}&limit=300${q ? `&q=${encodeURIComponent(q)}` : ''}`), [lane, q], { every: 30_000 });
+  const officeQuery = office===undefined ? '' : `&laundryOffice=${office}`;
+  const list = useLoad(() => api<{ rows: Order[]; total: number }>(`/ops/orders?status=${lane}&limit=300${officeQuery}${q ? `&q=${encodeURIComponent(q)}` : ''}`), [lane,q,office,revision], { every: 30_000 });
   const { busy, run } = useAction();
   useEffect(() => setSel(new Set()), [lane, q]);
-  const counts: Record<Lane, number | undefined> = { RECEIVED: summary?.open.received, WASHING: summary?.open.washing, READY: summary?.open.ready, LATE: summary?.open.late };
+  const counts = office===undefined ? summary?.open : undefined;
+  const officeName = office===0 ? 'No office assigned' : summary?.laundry_offices?.find(item=>item.id===office)?.name;
   const rows = list.data?.rows ?? [];
   const move = async (status: 'WASHING' | 'READY' | 'RECEIVED') => {
     const ids = [...sel];
@@ -668,17 +680,19 @@ function Orders({ retail, summary, onChanged, openOrder }: { retail:boolean; sum
     if (r) { toast(translate("{value1} moved to {value2}{value3}", { value1: plural(r.changed, 'order'), value2: status === 'READY' ? 'Ready' : status.toLowerCase(), value3: status === 'READY' && !retail ? '. Students were notified.' : '' })); setSel(new Set()); void list.reload(); onChanged(); }
   };
   // Orders the student has not confirmed with the code stay where they are: they can't be selected to move.
-  const movable = can('edit') ? rows.filter(r => !isAwaiting(r)) : [];
+  const movable = can('edit') && lane!=='MESSAGES' ? rows.filter(r => !isAwaiting(r)) : [];
   const allOn = movable.length > 0 && movable.every(r => sel.has(r.id));
-  const nextFor: Record<Lane, ('WASHING' | 'READY' | 'RECEIVED')[]> = { RECEIVED: ['WASHING', 'READY'], WASHING: ['READY'], READY: ['WASHING'], LATE: ['WASHING', 'READY'] };
+  const nextFor: Record<DashboardLane, ('WASHING' | 'READY' | 'RECEIVED')[]> = { RECEIVED: ['WASHING', 'READY'], WASHING: ['READY'], READY: ['WASHING'], LATE: ['WASHING', 'READY'], MESSAGES: [] };
 
   return (
     <div className="sf-page orders">
       <h1>{translate("Orders")}</h1>
+      {office!==undefined && <div className="row-between"><b>{officeName ?? 'Laundry office'}</b>
+        <Button size="sm" onClick={()=>go('orders/'+lane)}>Show all offices</Button></div>}
       <div className="lanes" role="tablist" aria-label={translate("Order status")}>
-        {LANES.map(l => (
+        {lanes.map(l => (
           <button key={l.key} role="tab" aria-selected={lane === l.key} className={`${lane === l.key ? 'on' : ''} lane-${l.key.toLowerCase()}`} onClick={() => setLane(l.key)}>
-            <b>{counts[l.key] ?? '–'}</b>{translate(l.label)}
+            <b>{l.key===lane && list.data ? list.data.total : l.count==='messages' ? '–' : counts?.[l.count] ?? '–'}</b>{translate(l.label)}
           </button>
         ))}
       </div>
@@ -686,9 +700,9 @@ function Orders({ retail, summary, onChanged, openOrder }: { retail:boolean; sum
         <input className="filter-input" value={q} onChange={e => setQ(e.target.value)} placeholder={retail?translate("Search order no., name or mobile"):translate("Search order no., name, room or ID")} aria-label={translate("Search orders")} />
         {movable.length > 0 && <label className="select-all"><input type="checkbox" checked={allOn} onChange={e => setSel(e.target.checked ? new Set(movable.map(r => r.id)) : new Set())} />{translate("Select all")}</label>}
       </div>
-      {!list.data ? (list.error ? <ErrorNote error={list.error} retry={list.reload} /> : <Loading />) : !rows.length ? <Empty icon="washer" title={lane === 'LATE' ? translate("Nothing is late") : translate("No orders in {value1}", { value1: lane.toLowerCase() })} /> : (
+      {!list.data ? (list.error ? <ErrorNote error={list.error} retry={list.reload} /> : <Loading />) : !rows.length ? <Empty icon="washer" title={lane === 'MESSAGES' ? 'No customer messages waiting' : lane === 'LATE' ? translate("Nothing is late") : translate("No orders in {value1}", { value1: lane.toLowerCase() })} /> : (
         <ul className="order-rows">
-          {rows.map(o => <OrderRow key={o.id} o={o} onOpen={() => openOrder(o.id)} selectable={can('edit') && !isAwaiting(o)} selected={sel.has(o.id)} onSelect={on => { const n = new Set(sel); if (on) n.add(o.id); else n.delete(o.id); setSel(n); }} />)}
+          {rows.map(o => <OrderRow key={o.id} o={o} onOpen={() => openOrder(o.id)} selectable={lane!=='MESSAGES' && can('edit') && !isAwaiting(o)} selected={sel.has(o.id)} onSelect={on => { const n = new Set(sel); if (on) n.add(o.id); else n.delete(o.id); setSel(n); }} />)}
         </ul>
       )}
       {sel.size > 0 && (

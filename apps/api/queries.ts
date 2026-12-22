@@ -1,3 +1,4 @@
+import { needsStaffReply } from './order-chat.js';
 import { db } from './db.js';
 import crypto from 'node:crypto';
 import { QR_STEP_SECONDS, formatCard, getSettings, matchSeries, openBasketCards, orderKeys, qrSignature } from './rules.js';
@@ -21,7 +22,7 @@ const ORDER_FROM = `FROM orders o JOIN users u ON u.id = o.student_id LEFT JOIN 
 
 export type OrderFilters = {
   status?: string; q?: string; from?: string; to?: string; hostel?: string; payment?: string; studentId?: number;
-  limit?: number; offset?: number; account_tag?:string; customerType?:string; customerId?:number; includeDeleted?: boolean;
+  laundryOffice?: number; limit?: number; offset?: number; account_tag?:string; customerType?:string; customerId?:number; includeDeleted?: boolean;
 };
 
 /** WHERE clause and its positional params, in the order the `?`s appear. */
@@ -41,7 +42,10 @@ export function orderWhere(f: OrderFilters, now: string) {
   else if (f.status === 'UNCONFIRMED' || f.status === 'UNSIGNED') where.push(waiting);
   else if (f.status === 'DISPUTED') where.push(`o.status IN ('RECEIVED','WASHING','READY') AND o.dropoff_ack = 'DISPUTED'`);
   else if (f.status === 'LATE') { where.push(`o.status IN ('RECEIVED','WASHING') AND o.expected_at < ?`); p.push(now); }
+  else if (f.status==='MESSAGES') where.push(`o.status IN ('RECEIVED','WASHING','READY') AND ${needsStaffReply}`);
   else if (f.status) { where.push('o.status = ?'); p.push(f.status); }
+  if (f.laundryOffice===0) where.push('o.laundry_office_id IS NULL');
+  else if (f.laundryOffice!==undefined) { where.push('o.laundry_office_id=?'); p.push(f.laundryOffice); }
   if (f.payment) { where.push('o.payment_status = ?'); p.push(f.payment); }
   if (f.payment === 'DUE') where.push("o.status != 'CANCELLED'");
   if (f.hostel) { where.push('o.hostel_name = ?'); p.push(f.hostel); }

@@ -1,0 +1,10 @@
+.order-chat { min-width:0; }
+.order-chat-history { max-height:min(45vh,420px); overflow:auto; padding:4px; overscroll-behavior:contain; }
+.order-chat-history ol { list-style:none; padding:0; margin:0; display:grid; gap:10px; }
+.order-chat-history li { max-width:88%; width:fit-content; padding:10px 12px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--surface-2); overflow-wrap:anywhere; }
+.order-chat-history li.mine { justify-self:end; background:var(--accent-soft); border-color:transparent; }
+.order-chat-history header { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 14px; }
+.order-chat-history header time, .order-chat-history small { color:var(--ink-2); font-size:.78rem; }
+.order-chat-history p { white-space:pre-wrap; margin:5px 0 0; }
+.order-chat-invite { display:flex; gap:8px; align-items:center; }
+.order-chat-invite input { accent-color:var(--accent); }

@@ -250,6 +250,7 @@ router.post('/ops/customers/:id/support',handle(async(req,res)=>{
         || await db.get("SELECT id FROM complaints WHERE student_id=? AND status!='RESOLVED'",[id]))
         throw new HttpError(409,'Finish open orders, payments, complaints and pickups before deleting.');
       await db.run('DELETE FROM push_devices WHERE user_id=?',[id]);
+      await db.run('DELETE FROM order_messages WHERE workspace_id=? AND order_id IN (SELECT id FROM orders WHERE workspace_id=? AND student_id=?)',[workspaceId(),workspaceId(),id]);
       for(const table of ['customers','customer_stats','login_challenges','notifications','delivery_addresses','delivery_access','home_bookings'])
         await db.run(`DELETE FROM ${table} WHERE workspace_id=? AND user_id=?`,key);
       if(c.photo) await removeFile(c.photo);

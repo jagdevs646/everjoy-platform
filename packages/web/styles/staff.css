@@ -47,7 +47,7 @@ html[data-theme='staff'] h1 { font-stretch: 85%; font-weight: 800; letter-spacin
 .sf-main { max-width: 780px; margin: 0 auto; padding: 18px 16px 28px; }
 .sf-page { display: grid; gap: 16px; }
 .sf-page h1 { font-size: 1.75rem; }
-.sf-tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; display: grid; grid-template-columns: repeat(5, 1fr); background: #1F2327; border-top: 1px solid #383F46; padding: 6px 4px max(6px, env(safe-area-inset-bottom)); }
+.sf-tabs { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: #1F2327; border-top: 1px solid #383F46; padding: 6px 4px max(6px, env(safe-area-inset-bottom)); }
 .sf-tabs a { display: grid; justify-items: center; gap: 3px; padding: 6px 0; color: var(--muted); text-decoration: none; font-size: .75rem; font-weight: 700; }
 .sf-tabs a.on { color: var(--accent); }
 .sf-tabs a.on .tab-icon { background: var(--accent-soft); }
@@ -178,7 +178,7 @@ html[data-theme='staff'] h1 { font-stretch: 85%; font-weight: 800; letter-spacin
   .or-state small { margin-left: 0; }
 }
 
-.lanes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(94px, 1fr)); gap: 6px; }
 .lanes button { display: grid; justify-items: start; gap: 0; padding: 10px 12px; border-radius: var(--radius-sm); border: 1.5px solid var(--line); background: var(--surface); color: var(--ink-2); font-weight: 700; font-size: .875rem; }
 .lanes b { font-size: 1.75rem; font-stretch: 75%; color: var(--ink); line-height: 1.1; }
 .lanes button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
@@ -268,9 +268,8 @@ html[data-theme='staff'] h1 { font-stretch: 85%; font-weight: 800; letter-spacin
 .intake-office small { max-width:180px; color:var(--muted); text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
 @media(max-width:640px){.intake-office small{display:none}}
 
-.sf-tabs:has(a[href="#/bookings"]) {grid-template-columns:repeat(6,minmax(0,1fr))}
 @media(max-width:580px){
- .sf-tabs:has(a[href="#/bookings"]) a{font-size:clamp(9px,2.6vw,12px);text-align:center;overflow-wrap:anywhere}
+ .sf-tabs a{font-size:clamp(9px,2.6vw,12px);text-align:center;overflow-wrap:anywhere}
  .sf-tabs .tab-icon{max-width:100%}
 }
 .booking-alert{position:fixed;z-index:90;top:calc(env(safe-area-inset-top) + 76px);left:50%;transform:translateX(-50%);width:min(92vw,420px);background:var(--accent);color:var(--accent-ink);border-radius:14px;display:flex;align-items:center;padding:4px 10px;box-shadow:0 8px 32px #0004}
@@ -287,3 +286,19 @@ html[data-theme='staff'] h1 { font-stretch: 85%; font-weight: 800; letter-spacin
   .review-profile { grid-template-columns:minmax(0,1fr); gap:12px }
   .review-actions { display:grid; grid-template-columns:minmax(0,1fr) }
 }
+
+.sf-dashboard h1, .sf-dashboard h2, .sf-dashboard p { margin:0; }
+.sf-dashboard .row-between { flex-wrap:wrap; gap:12px; }
+.sf-dashboard .row-between p { margin-top:4px; }
+.sf-dashboard-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr)); gap:14px; align-items:start; }
+.sf-dashboard-card { min-width:0; padding:16px; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface); }
+.sf-dashboard-card h2 { font-size:1.15rem; }
+.sf-dashboard-card small { color:var(--muted); }
+.sf-dashboard-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(78px,1fr)); gap:6px; }
+.sf-dashboard-metrics button { border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--surface-2); color:var(--ink); padding:8px 4px; min-height:54px; line-height:1.25; }
+.sf-dashboard-metrics button:hover, .sf-dashboard-metrics button:focus-visible { background:var(--accent-soft); border-color:var(--accent); }
+.sf-dashboard-metrics button.attention { border-color:var(--accent); color:var(--accent-text); }
+.sf-dashboard-metrics b { display:block; font-size:1.1rem; font-variant-numeric:tabular-nums; }
+.sf-dashboard-metrics span { font-size:.78rem; }
+.sf-dashboard-offices summary { cursor:pointer; padding:8px 0; }
+.sf-dashboard-office { padding:9px 0; border-top:1px solid var(--line); gap:6px; }

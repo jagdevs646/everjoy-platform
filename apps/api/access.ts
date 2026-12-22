@@ -181,7 +181,7 @@ function area(path:string):Permission | undefined {
     if(key==='shift-closes') return 'billing';
     if(['customers','students','enrol-student','room-changes','complaints','walk-in'].includes(key)) return 'people';
     if(key==='retail' && ['scan','support'].includes(sub)) return 'people';
-    if(['cards','sign-rules','orders','exceptions','scan','campus','quote','retail','summary'].includes(key)) return 'orders';
+    if(['cards','sign-rules','orders','order-dashboard','exceptions','scan','campus','quote','retail','summary'].includes(key)) return 'orders';
   }
   if(prefix==='admin') {
     if(key==='master') return 'settings';
@@ -236,7 +236,7 @@ export async function authorizeEmployee(req:Request, _res:Response, next:NextFun
   const needsBilling = req.body?.payMethod || /\/(pay|waive|payment-window)$/.test(path) || (path==='/ops/retail/orders' && (req.body?.paidNow!==false || req.body?.paymentAt==='BOOKING'));
   if(needsBilling && !has(user,'billing')) return next(denied());
   if(user.employee?.role_name==='DELIVERY_STAFF') return await assignedTrip(user,req,path) ? next() : next(denied());
-  if(user.employee?.role_name==='LAUNDRY_STAFF' && !(read(req)?/^\/ops\/(summary|orders(?:\/\d+)?|sign-rules)$/.test(path):path==='/ops/orders/status'))
+  if(user.employee?.role_name==='LAUNDRY_STAFF' && !(read(req)?/^\/ops\/(summary|order-dashboard|orders(?:\/\d+)?|sign-rules)$/.test(path):path==='/ops/orders/status'))
     return next(denied());
   const key = area(path);
   if(!key) return next(denied());

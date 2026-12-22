@@ -1,3 +1,4 @@
+import { migrateOrderChat, orderChat } from './order-chat.js';
 import { customRoles } from './routes/custom-roles.js';
 import {master} from './routes/master.js';
 import { migrateAccess, ensureEmployeeAccess, authorizeEmployee } from './access.js';
@@ -34,6 +35,7 @@ export async function createApp({ demo = false } = {}) {
   }
   await db.open();
   await migrate();
+  await migrateOrderChat();
   await initAuthSecret();
   await migrateAccess();
   await migrateEmployeeLogin();
@@ -78,7 +80,7 @@ export async function createApp({ demo = false } = {}) {
   api.get('/me/stages', (_req,res)=>res.json(stages));
   api.get('/health', (_req, res) => res.json({ ok: true }));
   api.get('/files/:name', serveFile);
-  api.use(employeeLoginRouter, master, customRoles, workspaceRouter, publicRoutes, studentRoutes, retailRoutes, deliveryRouter, pushRouter, opsRoutes, adminRoutes, shiftRouter, officeWorkflowRouter);
+  api.use(employeeLoginRouter, master, customRoles, workspaceRouter, publicRoutes, studentRoutes, orderChat, retailRoutes, deliveryRouter, pushRouter, opsRoutes, adminRoutes, shiftRouter, officeWorkflowRouter);
   api.use((_req, _res, next) => next(new HttpError(404, 'Not found.')));
   app.use('/api', api);
 
