@@ -31,7 +31,8 @@ function bookingStatus(hours:NonNullable<Data['hours']>){
   });
 }
 
-export function HomeDelivery({services,profileAddress}:{services:Catalog;profileAddress?:string}) {
+type BookingDraft={serviceId?:number;instructions:string};
+export function HomeDelivery({services,profileAddress,estimate}:{services:Catalog;profileAddress?:string;estimate?:BookingDraft}) {
   const list=useLoad(async()=>{
     try { return await api<Data>(path); }
     catch(e) { if(e instanceof ApiError && e.status===403) return null; throw e; }
@@ -54,14 +55,14 @@ export function HomeDelivery({services,profileAddress}:{services:Catalog;profile
     await submit(()=>api(path+'/bookings/'+b.id,{body:{action:'CANCEL'}}),t('Pickup cancelled'));
     await list.reload();
   }
-  return <section className="home-service">
-    <div className="home-service-head">
-      <span><Icon name="home" size={23}/></span>
-      <div><h2>{t('Home pickup and delivery')}</h2>
-        <button className="delivery-link" onClick={()=>setScreen('addresses')}>{t('Saved addresses')}<Icon name="next" size={15}/></button>
-      </div>
-    </div>
-    {d.rows.map(b=><div className="home-trip" key={b.id}>
+  const sheet=screen && <BookingSheet data={d} services={services} profileAddress={profileAddress} booking={screen==='book'}
+    estimate={estimate} reload={list.reload} close={()=>setScreen(null)}/>;
+  const book=()=>{setScreen('book');void list.reload();};
+  if(estimate) return pending ? <button onClick={()=>go('')}>{t('View pickup')}</button> :
+    <><button className="estimate-book" onClick={book}>{t('Book')}</button>{sheet}</>;
+  const address=d.addresses.find(a=>a.preferred) ?? d.addresses[0];
+  return <section className="pickup-options">
+    {d.rows.map(b=><div className="home-service home-trip" key={b.id}>
       <strong>{tripStatus(b)}</strong>
       <span>{b.service_name} · {b.order_no || tripTime(b)}</span>
       <small>{b.address}</small>
@@ -69,22 +70,27 @@ export function HomeDelivery({services,profileAddress}:{services:Catalog;profile
         <button className="delivery-link" disabled={busy} onClick={()=>cancel(b)}>{t('Cancel pickup')}</button>}
     </div>)}
     {(error || list.error) && <ErrorNote error={error || list.error!} retry={list.reload}/>}
-    {d.hours && <p className="small">{bookingStatus(d.hours)}<br/> {hoursLabel(d.hours)}</p>}
-    {!pending && (services.length ? <Button tone="primary" block onClick={()=>{setScreen('book');void list.reload();}}>{d.hours?.open===false?'Plan a pickup':t('Book a pickup')}</Button> :
-      <p className="muted">{t('No services available')}</p>)}
-    {screen && <BookingSheet data={d} services={services} profileAddress={profileAddress} booking={screen==='book'}
-      reload={list.reload} close={()=>setScreen(null)}/>}
+    {!pending && (services.length ? <button className="pickup-action" onClick={book}>
+      <Icon name="truck" size={24}/><span><b>{d.hours?.open===false?t('Plan a pickup'):t('Book a pickup')}</b>
+        {d.hours && <small>{d.hours.open?hoursLabel(d.hours):bookingStatus(d.hours)}</small>}</span>
+      <Icon name="next" size={18}/></button> : <p className="muted">{t('No services available')}</p>)}
+    <button className="pickup-address" onClick={()=>setScreen('addresses')}>
+      <Icon name="home" size={21}/><span><b>{t('Home pickup and delivery')}</b>
+        <small>{address ? label(address) : profileAddress || t('Saved addresses')}</small></span>
+      <Icon name="next" size={17}/>
+    </button>
+    {sheet}
   </section>;
 }
 
-function BookingSheet({data,services,profileAddress,booking,reload,close}:{data:Data;services:Catalog;profileAddress?:string;
-  booking:boolean;reload:()=>Promise<void>;close:()=>void}){
+function BookingSheet({data,services,profileAddress,booking,reload,close,estimate}:{data:Data;services:Catalog;profileAddress?:string;
+  booking:boolean;reload:()=>Promise<void>;close:()=>void;estimate?:BookingDraft}){
   const [edit,setEdit]=useState<Address|'new'|null>(booking && data.hours?.open!==false && !data.addresses.length?'new':null);
   const [chosen,setChosen]=useState(data.addresses[0]?.id);
-  const [service,setService]=useState(services[0]?.id);
+  const [service,setService]=useState(estimate?.serviceId ?? services[0]?.id);
   const [day,setDay]=useState(data.hours?.next?.date??data.today);
   const [time,setTime]=useState('');
-  const [instructions,setInstructions]=useState('');
+  const [instructions,setInstructions]=useState(estimate?.instructions ?? '');
   const {busy,error,submit}=useFormAction();
   const address=data.addresses.find(a=>a.id===chosen) || data.addresses[0];
   const outside=data.hours && (!data.hours.open || !!time && !withinHours(data.hours,day,time));
@@ -117,6 +123,7 @@ function BookingSheet({data,services,profileAddress,booking,reload,close}:{data:
       </div>)}
       <Button type="button" icon="plus" onClick={()=>setEdit('new')}>{t('Add address')}</Button>
       {booking && address && <>
+        {estimate?.instructions && <p className="small">{t('Choose the main service and review the estimated items in your instructions.')}</p>}
         <Field label={t('Service')}><select required value={service} onChange={e=>setService(Number(e.target.value))}>
           {services.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
         </select></Field>
@@ -124,12 +131,13 @@ function BookingSheet({data,services,profileAddress,booking,reload,close}:{data:
           <Field label={t('Pickup date')}><input type="date" required value={day} min={data.today} max={data.lastDay} onChange={e=>setDay(e.target.value)}/></Field>
           <Field label={t('Preferred time')}><input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></Field>
         </div>
-        <Field label={t('Instructions (optional)')}><input value={instructions} maxLength={200} onChange={e=>setInstructions(e.target.value)}/></Field>
+        <Field label={t('Instructions (optional)')}><textarea rows={3} value={instructions} maxLength={200} onChange={e=>setInstructions(e.target.value)}/></Field>
         <p className="small muted">{t('Staff will confirm your pickup. Final pricing depends on the laundry received.')}</p>
       </>}
+      {instructions.length>200 && <p role="alert">Shorten the instructions to 200 characters before booking.</p>}
       {error && <ErrorNote error={error}/>}
        {booking && data.hours && <p role="status" className="small">{outside && data.hours.open?'Choose a time during opening hours':'Counter hours'} · {hoursLabel(data.hours)}</p>}
-      {booking && address && <Button disabled={outside} tone="primary"  busy={busy} type="submit">{t('Request pickup')}</Button>}
+      {booking && address && <Button disabled={outside || instructions.length>200} tone="primary"  busy={busy} type="submit">{t('Request pickup')}</Button>}
     </form>
   </Sheet>;
 }

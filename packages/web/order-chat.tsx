@@ -75,7 +75,7 @@ export function OrderChat({id,staff=false,mobile,canSend=true,onChanged}:Props) 
   return <section className="order-chat stack" aria-label={'Order messages for '+data.order_no}>
     {!staff && <p className="muted">Order {data.order_no}</p>}
     {staff && data.open && phone && /^\+?\d{7,16}$/.test(phone) && <div>
-      <a className="btn btn-quiet" href={'tel:'+phone}>Call customer</a>
+      <a className="btn btn-quiet btn-md" href={'tel:'+phone}>Call customer</a>
     </div>}
     {!messages.length && <p className="muted">{staff
       ? 'Use this conversation for order-specific updates or questions. Order status is shown separately.'
@@ -99,6 +99,13 @@ export function OrderChat({id,staff=false,mobile,canSend=true,onChanged}:Props) 
         ? 'You’ve already asked for a status update. The laundry team will reply here.'
         : 'You can reply when the laundry team asks a question, or request one status update if your order is late.'}</p>}
     {writable && <form className="stack" onSubmit={submitMessage}>
+      {staff && <div className="rush-chips" aria-label="Quick questions">
+        {[
+          ['Stain check','We noticed a stain. May we try a separate stain treatment?'],
+          ['Care instructions','Are there any special washing instructions for this load?'],
+          ['Item count','Could you confirm the number of items you dropped off?'],
+        ].map(([label,text])=><button key={label} type="button" disabled={busy || body.length+text.length+1>1000} onClick={()=>{setBody(prev=>prev?prev+' '+text:text);setInvite(true);}}>{label}</button>)}
+      </div>}
       <Field label={staff?'Message':'Your reply'}><textarea required maxLength={1000} rows={3}
         placeholder={staff?'Write an update or question about this order':'Reply to the laundry team'}
         value={body} disabled={busy} onChange={event=>setBody(event.target.value)}/></Field>

@@ -1,7 +1,8 @@
-import { OrderDashboard, dashboardLanes, type DashboardLane } from './order-dashboard';
+import { useDashboard, OrderDashboard, dashboardLanes, type DashboardLane } from './order-dashboard';
 import {FirstDropoff} from './photo-review';
 import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
 import { roleLabels, type EmployeeRole } from '../../packages/shared/access';
+import {apply as applyAppearance} from '../../packages/web/appearance';
 import {ThemePicker} from '../../packages/web/theme-picker';
 import {IconButton} from '../../packages/web/ui';
 import { DeliveryQueue } from '../../packages/web/delivery-queue';
@@ -13,10 +14,10 @@ import { Exceptions } from '../../packages/web/office-workflows';
 import { OfficeStudentForm, type ClaimCode } from '../../packages/web/add-student';
 import { InvoiceItems, InvoiceSummary, blankLine, type InvoiceLine, type InvoiceQuote } from '../../packages/web/invoice';
 import { GarmentMatch } from '../../packages/web/garment-tags';
-import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Announcement, Hostel, LaundryOffice, api, ApiError, Order, Service, Student, User } from '../../packages/web/api';
 import { selectedWorkspace, selectWorkspace } from '../../packages/web/platform';
-import { CustomersList, RetailCounter } from '../../packages/web/retail-counter';
+import { type Customer, CustomersList, RetailCounter } from '../../packages/web/retail-counter';
 import { ChangePassword } from '../../packages/web/change-password';
 import { go, kg, plural, requestId, rupees, toast, useAction, useFormAction, useLoad, useRoute, useScrollTop, when } from '../../packages/web/lib';
 import { ComplaintsBoard, ComplaintSheet, CounterStudent, DefaultBasketCard, HandOver, OpsSettings, OrderSheet, serviceLine, StudentFacts, StudentLine, StudentSheet } from '../../packages/web/ops';
@@ -31,6 +32,16 @@ type Summary = {
 };
 
 export function StaffApp({ user, onSignOut, onUser, onAdmin }: { user: User; onSignOut: () => void; onUser: (u: User) => void; onAdmin?: () => void }) {
+  // Keep the counter palette and its dark default confined to signed-in staff.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-staff-workspace', '');
+    applyAppearance();
+    return () => {
+      root.removeAttribute('data-staff-workspace');
+      applyAppearance();
+    };
+  }, []);
   const [location, setLocation] = useState(selectedWorkspace);
   const places = useLoad(() => api<{rows: {id:number; name:string; kind:'RETAIL'|'CAMPUS'; pending:number; can_enrol_students?:boolean}[]}>('/access/workspaces'), [], {every:15_000});
   const rows = places.data?.rows;
@@ -61,7 +72,7 @@ export function StaffApp({ user, onSignOut, onUser, onAdmin }: { user: User; onS
   </main>;
   return <EmployeeProvider value={user.employee}><CounterWorkspace key={current.id} {...{user,onSignOut,onUser,onAdmin}} retail={current.kind==='RETAIL'} canEnrol={user.role==='ADMIN' || !!current.can_enrol_students} onQueue={(workspace,lane,office)=>choose(workspace,
       'orders/'+lane+(office===undefined?'':'/'+office))} locationPicker={
-    <label className="counter-location">{translate("Working at")}{rows.length===1 ? <b>{current.name}</b> : <select value={current.id} onChange={e=>choose(Number(e.target.value))}>
+    <label className="counter-location"><span className="sr-only">{translate("Working at")}</span>{rows.length===1 ? <b>{current.name}</b> : <select value={current.id} onChange={e=>choose(Number(e.target.value))}>
         {rows.map(w=><option value={w.id} key={w.id}>{w.name}{w.pending>0?' · '+w.pending+' pending':''}</option>)}
       </select>}
     </label>
@@ -77,6 +88,7 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
   const canBook = can('delivery');
   const canReceive = !driver && can('create','orders','people');
   const canHandOver = !driver && can('orders','edit','billing');
+  const canScan = !driver && can('orders') && employee?.role_name!=='LAUNDRY_STAFF';
   const canProcess = !driver && can('orders');
   const canSupport = !driver && can('people');
   const canChat = canProcess && canSupport && employee?.role_name!=='LAUNDRY_STAFF';
@@ -86,12 +98,12 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
     canProcess && 'dashboard',
     canReceive && 'counter',
     canBook && (driver || trips.data?.enabled) && 'bookings',
-    canHandOver && 'pickup',
+    canScan && 'scan',
     canProcess && 'orders',
     canSupport && 'students',
     canSupport && 'issues',
   ].filter(Boolean);
-  const request = parts[0] || (canProcess ? 'dashboard' : 'counter');
+  const request = parts[0]==='pickup' ? 'scan' : parts[0] || (canProcess ? 'dashboard' : 'counter');
   const page = pages.includes(request) ? request : pages[0];
   const seen=useRef<number|null>(null);
   const [notice,setNotice]=useState(false);
@@ -105,11 +117,21 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
   useEffect(()=>{setNotice(false);setRetailOrder(null);},[page]);
   const bookings=page==='bookings';
   const sum = useLoad(() => driver ? Promise.resolve(undefined) : api<Summary>('/ops/summary'), [driver], { every: 30_000 });
+  const [intake,setIntake]=useState<{customer?:Customer;student?:number}>();
+  const [handoverQueue,setHandoverQueue]=useState<number[]>([]);
+  const [chatId,setChatId]=useState<number>();
+  const startIntake=(next:{customer?:Customer;student?:number})=>{
+    setIntake(next);
+    go('counter');
+  };
+  useEffect(()=>{ if(page!=='counter') setIntake(undefined); },[page]);
   const [orderId, setOrderId] = useState<number | null>(null);
   const [studentId, setStudentId] = useState<number | null>(null);
   const [complaintId, setComplaintId] = useState<number | null>(null);
   const [issueTab, setIssueTab] = useState<'complaints'|'assigned'>('complaints');
   const [issueVersion, setIssueVersion] = useState(0);
+  const dashboard=useDashboard(canProcess,issueVersion);
+  const place=dashboard.data?.find(w=>String(w.id)===selectedWorkspace());
   const [menu, setMenu] = useState(false);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [retailOrder,setRetailOrder]=useState<Order|null>(null);
@@ -123,6 +145,7 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
       <header className="sf-top">
         <Brand sub={driver ? "Delivery" : canReceive ? translate("Counter") : "Staff"} />
         {locationPicker}
+        {canSupport && <IconButton className="issue-shortcut" icon="help" label="Issues" badge={s?.open_complaints} onClick={()=>go('issues')}/>}
         {s && (
           <p className="sf-today" aria-label={translate("Today at the counter")}>
             <span><b>{s.today.received}</b>{" "}{translate("in")}</span>
@@ -141,7 +164,8 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
           {canBook && trips.loading ? <Loading/> : trips.error ? <ErrorNote error={trips.error} retry={trips.reload}/> :
             <Empty icon="lock" title="No tasks available">Ask your administrator to check your access for this location.</Empty>}
         </section>}
-        {page === 'dashboard' && <OrderDashboard canChat={canChat} onQueue={onQueue}
+        {page === 'dashboard' && <OrderDashboard dashboard={dashboard} currentId={Number(selectedWorkspace())}
+          bookings={pages.includes('bookings') ? ()=>go('bookings') : undefined} canChat={canChat} onQueue={onQueue}
           newOrder={canReceive ? ()=>go('counter') : undefined}/>}
         {bookings && !canReceive && <section className="sf-page">
           <h1>{driver ? 'My pickups and deliveries' : 'Bookings'}</h1>
@@ -149,20 +173,21 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
         </section>}
         {canReceive && (page === 'counter' || bookings) && retail && (retailOrder ? <Created o={retailOrder} onNext={()=>setRetailOrder(null)} onOpen={()=>setOrderId(retailOrder.id)}/> :
           !s ? sum.error ? <ErrorNote error={sum.error} retry={sum.reload}/> : <Loading/> :
-          <RetailCounter key={page} bookings={bookings} openOrder={setOrderId} settings={s.settings} services={s.services} onCreated={order=>{setRetailOrder(order);refresh();}}/>)}
-        {canReceive && (page === 'counter' || bookings) && !retail && (s ? <Counter key={page} session={s.office_session} preferred={s.preferred_office} staffId={user.id} bookings={bookings} settings={s.settings} services={s.services} offices={s.laundry_offices ?? []}
+          <RetailCounter initialCustomer={intake?.customer} key={page} bookings={bookings} openOrder={setOrderId} settings={s.settings} services={s.services} onCreated={order=>{setIntake(undefined);setRetailOrder(order);refresh();}}/>)}
+        {canReceive && (page === 'counter' || bookings) && !retail && (s ? <Counter initialStudent={intake?.student} key={page} session={s.office_session} preferred={s.preferred_office} staffId={user.id} bookings={bookings} settings={s.settings} services={s.services} offices={s.laundry_offices ?? []}
           onCreated={refresh} openOrder={setOrderId} openStudent={setStudentId} pending={s.pending_students} notices={s.announcements} />
           : <div className="sf-page"><h1>{translate("New order")}</h1>{sum.error ? <ErrorNote error={sum.error} retry={sum.reload} /> : <Loading />}</div>)}
-        {page === 'pickup' && <Pickup retail={retail} settings={s?.settings} onDone={refresh} openOrder={setOrderId} isAdmin={isAdmin} />}
-        {page === 'orders' && <Orders key={parts.slice(1).join('/')} retail={retail} summary={s} onChanged={refresh} openOrder={setOrderId}
-          initialLane={parts[1]} office={/^\d+$/.test(parts[2] ?? '') ? Number(parts[2]) : undefined} canChat={canChat} revision={issueVersion}/>}
-        {page === 'students' && retail && <div className="sf-page"><CustomersList openOrder={setOrderId}/></div>}
+        {page === 'scan' && <UniversalScan startIntake={canReceive ? startIntake : undefined} canHandOver={canHandOver} retail={retail} settings={s?.settings} onDone={refresh} openOrder={setOrderId} isAdmin={isAdmin} />}
+        {page === 'orders' && <Orders key={parts.slice(1).join('/')} retail={retail} onChanged={refresh} openOrder={setOrderId}
+          onHandover={canHandOver ? setHandoverQueue : undefined} openChat={setChatId} place={place} initialLane={parts[1]} office={/^\d+$/.test(parts[2] ?? '') ? Number(parts[2]) : undefined} canChat={canChat} revision={issueVersion}/>}
+        {page === 'students' && canChat && <ActiveCustomers openChat={setChatId} openOrder={setOrderId} revision={issueVersion}/>}
+        {page === 'students' && retail && <div id="directory" className="sf-page"><h2>Customer directory</h2><CustomersList showHeading={false} openOrder={setOrderId}/></div>}
         {page === 'students' && !retail && <Students canEnrol={can('create') && canEnrol} openStudent={setStudentId} pending={s?.pending_students ?? 0} roomChanges={s?.room_changes ?? 0} />}
         {page === 'issues' && <div className="sf-page">
-          <h1>{translate("Issues")}</h1>
+          <header className="row-between"><h1>{translate("Issues")}</h1><small>{s?.open_complaints ?? '–'} open</small></header>
           <Segmented label={translate("Issues")} value={issueTab} onChange={setIssueTab}
             options={[{ value:'complaints',label:'Complaints' }, { value:'assigned',label:'Assigned to me' }]}/>
-          {issueTab === 'complaints' ? <ComplaintsBoard onOpenOrder={setOrderId}/> :
+          {issueTab === 'complaints' ? <ComplaintsBoard onOpenOrder={setOrderId} onChat={canChat ? setChatId : undefined}/> :
             <Exceptions personal version={issueVersion} openSource={({kind,id}) => {
               if (kind === 'ORDER') setOrderId(id);
               else if (kind === 'STUDENT') setStudentId(id);
@@ -170,14 +195,14 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
             }}/>}
         </div>}
       </main>
-      <nav className="sf-tabs" aria-label={translate("Counter")}>
+      <nav className="sf-tabs" data-trips={pages.includes('bookings')} aria-label={translate("Counter")}>
         {canProcess && <Tab to="" icon="home" label="Dashboard" on={page==='dashboard'}/>}
-        {canReceive && <Tab to="counter" icon="plus" label={translate("New order")} on={page === 'counter'} />}
-        {pages.includes("bookings") && <Tab to="bookings" icon="home" label={driver?"My trips":"Bookings"} on={bookings} badge={trips.data?.pending} alert/>}
-        {canHandOver && <Tab to="pickup"  icon="scan" label={translate("Pickup")} on={page === 'pickup'} badge={s?.open.ready} />}
-        {canProcess && <Tab to="orders" icon="washer" label={translate("Orders")} on={page === 'orders'} badge={s?.open.late} alert />}
-        {canSupport && <Tab to="students" icon="users" label={retail?translate("Customers"):translate("Students")} on={page === 'students'} badge={(s?.pending_students ?? 0) + (s?.room_changes ?? 0)} />}
-        {canSupport && <Tab to="issues" icon="help" label={translate("Issues")} on={page === 'issues'} badge={s?.open_complaints} />}
+        {canProcess && <Tab to="orders" icon="list" label={translate("Orders")} on={page === 'orders'} badge={s ? s.open.ready+s.open.late : 0}/>}
+        {canScan && <Tab to="scan" icon="qr" label="Scan" on={page === 'scan'}/>}
+        {pages.includes("bookings") && <Tab to="bookings" icon="truck" label={driver?"My trips":"Bookings"} on={bookings} badge={trips.data?.pending}/>}
+        {canReceive && <Tab to="counter" icon="plus" label={translate("New order")} on={page === 'counter'}/>}
+        {canSupport && <Tab to="students" icon="users" label={retail?translate("Customers"):translate("Students")} on={page === 'students'} badge={(place?.counts.messages ?? 0) + (s?.pending_students ?? 0) + (s?.room_changes ?? 0)} alert/>}
+        {canSupport && <Tab to="issues" icon="help" label={translate("Issues")} on={page === 'issues'} badge={s?.open_complaints} alert/>}
         {/* Computer only: today's numbers and the account, under the menu */}
         {s && (
           <div className="sf-side-stats" aria-label={translate("Counter today")}>
@@ -203,6 +228,10 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
       </nav>
       {complaintId && <ComplaintSheet id={complaintId} close={() => setComplaintId(null)} onChanged={refresh}
         onOpenOrder={id => { setComplaintId(null); setOrderId(id); }}/>}
+      {handoverQueue.length>0 && <OrderSheet key={handoverQueue[0]} id={handoverQueue[0]} isAdmin={isAdmin}
+        payFirst={s?.settings.pay_before_pickup ?? true} close={()=>setHandoverQueue([])} onChanged={refresh}
+        queueRemaining={handoverQueue.length} onHandedOver={()=>setHandoverQueue(ids=>ids.slice(1))}/>}
+      {chatId && <OrderSheet key={chatId} initialChat id={chatId} isAdmin={isAdmin} payFirst={s?.settings.pay_before_pickup ?? true} close={()=>setChatId(undefined)} onChanged={refresh}/>}
       {orderId && <OrderSheet id={orderId} isAdmin={isAdmin} payFirst={s?.settings.pay_before_pickup ?? true} close={() => setOrderId(null)} onChanged={refresh} />}
       {studentId && <StudentSheet id={studentId} isAdmin={isAdmin} close={() => setStudentId(null)} onChanged={refresh} onOpenOrder={id => { setStudentId(null); setOrderId(id); }} />}
       {shiftOpen && <CounterShiftClose close={() => setShiftOpen(false)} />}
@@ -225,7 +254,7 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
 
 function Tab({ to, icon, label, on, badge, alert }: { to: string; icon: IconName; label: string; on: boolean; badge?: number; alert?: boolean }) {
   return (
-    <a href={`#/${to}`} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined}>
+    <a data-tab={to} href={`#/${to}`} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined}>
       <span className="tab-icon"><Icon name={icon} size={24} />{!!badge && <i className={`dot-badge${alert ? ' alert' : ''}`}>{badge > 99 ? '99+' : badge}</i>}</span>
       {translate(label)}
     </a>
@@ -238,7 +267,7 @@ type Quote = InvoiceQuote & { expected_at:string; cooldown_override_until?: stri
 /** The server's answer when an order is over a free limit: remove kg, or (if allowed) charge for them. */
 type OverLimit = { lineIndex:number; code: 'OVER_LIMIT'; extra_kg: number; keep_kg: number; can_charge: boolean; extra_charge?: number; rate?: number };
 
-function Counter({ session,preferred,staffId, bookings, settings, services, offices, onCreated, openOrder, openStudent, pending, notices }: { session:string;preferred?:number;staffId:number;bookings:boolean; settings?: OpsSettings; services: Service[]; offices: LaundryOffice[]; onCreated: () => void; openOrder: (id: number) => void; openStudent: (id: number) => void; pending: number; notices: Announcement[] }) {
+function Counter({ initialStudent,session,preferred,staffId, bookings, settings, services, offices, onCreated, openOrder, openStudent, pending, notices }: { initialStudent?:number;session:string;preferred?:number;staffId:number;bookings:boolean; settings?: OpsSettings; services: Service[]; offices: LaundryOffice[]; onCreated: () => void; openOrder: (id: number) => void; openStudent: (id: number) => void; pending: number; notices: Announcement[] }) {
   const [booking,setBooking]=useState<Booking>();
   const [student, setStudent] = useState<CounterStudent | null>(null);
   const [created, setCreated] = useState<Order | null>(null);
@@ -255,6 +284,7 @@ function Counter({ session,preferred,staffId, bookings, settings, services, offi
     if(!office)return;
     try{localStorage.setItem(officeKey,JSON.stringify({session,id:office.id}));}catch{/* Private browsing */}
   },[officeKey,session,office?.id]);
+  const [pendingScan,setPendingScan]=useState(initialStudent);
   if (created) return <Created o={created} onNext={() => { setCreated(null); setStudent(null); setBooking(undefined); }} onOpen={() => openOrder(created.id)} />;
   return (
     <div className="sf-page counter">
@@ -280,8 +310,8 @@ function Counter({ session,preferred,staffId, bookings, settings, services, offi
           <div className="counter-cols intake-start">
             <section className="counter-find">
               <h2>{translate("Find a student")}</h2>
-              <p className="muted">{translate("Scan their Everjoy QR or search by ID card, name or room.")}</p>
-              <FindStudent key={office?.id} officeId={office?.id} onFound={setStudent} />
+              <p className="muted">{translate("Use Scan for a student QR, or search by ID card, name or room.")}</p>
+              <FindStudent initialStudent={pendingScan} consumed={()=>setPendingScan(undefined)} key={office?.id} officeId={office?.id} onFound={setStudent} />
             </section>
             {(pending > 0 || notices.length > 0) &&
             <div className="counter-side">
@@ -300,18 +330,19 @@ function Counter({ session,preferred,staffId, bookings, settings, services, offi
   );
 }
 
-function FindStudent({ officeId, onFound }: { officeId?: number; onFound: (s: CounterStudent) => void }) {
+function FindStudent({ initialStudent,consumed,officeId, onFound }: { initialStudent?:number; consumed:()=>void; officeId?: number; onFound: (s: CounterStudent) => void }) {
   const [code, setCode] = useState('');
-  const [scan, setScan] = useState(true);
+
   const [suggestions, setSuggestions] = useState<Student[] | null>(null);
   const { busy, error, setError, submit } = useFormAction();
-  const input = useRef<HTMLInputElement>(null);
+
   const lookupVersion = useRef(0);
   useEffect(() => () => { lookupVersion.current++; }, []);
   const officeQuery = officeId ? `&laundryOfficeId=${officeId}` : '';
   const lookup = async (value = code) => {
     if (!value.trim()) return;
-    setScan(false);
+    consumed();
+
     const version = ++lookupVersion.current;
     setSuggestions(null);
     const r = await submit(() => api<{ student: CounterStudent | null; suggestions: Student[] }>(`/ops/students/lookup?code=${encodeURIComponent(value)}${officeQuery}`));
@@ -322,17 +353,18 @@ function FindStudent({ officeId, onFound }: { officeId?: number; onFound: (s: Co
   const pick = async (id: number) => {
     const version = ++lookupVersion.current;
     const r = await submit(() => api<CounterStudent>(`/ops/students/${id}?dropoff=1${officeQuery}`));
-    if (r && version === lookupVersion.current) onFound(r);
+    if (r && version === lookupVersion.current) { consumed(); onFound(r); }
   };
+  useEffect(()=>{
+    if(initialStudent) void pick(initialStudent);
+  },[]);
   return (
     <div className="find">
-      {scan && <Scanner hint={translate("Point at the ID card barcode or the student’s ID QR")} onResult={t => { setScan(false); setCode(t.replace(/^EJS:/, '')); void lookup(t); }} />}
       <form className="find-row" onSubmit={(e: FormEvent) => { e.preventDefault(); void lookup(); }}>
         <label className="sr-only" htmlFor="idcard">{translate("ID card no., name or room")}</label>
-        <input id="idcard" ref={input} className="find-input" value={code} onChange={e => { lookupVersion.current++; setCode(e.target.value); setSuggestions(null); setError(''); }}
+        <input id="idcard" className="find-input" value={code} onChange={e => { lookupVersion.current++; setCode(e.target.value); setSuggestions(null); setError(''); }}
           placeholder={translate("ID card no., name or room")} autoCapitalize="characters" autoComplete="off" spellCheck={false} enterKeyHint="search" />
         <Button tone="primary" size="lg" busy={busy} icon="search" aria-label={translate("Find student")} />
-        <Button size="lg" type="button" icon="camera" onClick={() => { setScan(!scan); if (scan) input.current?.focus(); }} aria-label={scan ? translate("Close camera") : translate("Scan ID card")} className={scan ? 'on' : ''} />
       </form>
 
       {error && <ErrorNote error={error} />}
@@ -478,7 +510,7 @@ function OrderForm({ booking, student, officeId, settings, services, onChangeStu
         <>
           <div className="of-cols">
           <div className="of-fields">
-          <InvoiceItems services={services} items={items} onChange={lines=>{setItems(lines);setAcceptExtra(false);}}
+          <InvoiceItems quick services={services} items={items} onChange={lines=>{setItems(lines);setAcceptExtra(false);}}
             basket={<DefaultBasketCard value={tag} onChange={setTag} required={cardNeeded} />} />
           <div className="intake-options">
           {settings?.express_enabled && (
@@ -560,7 +592,10 @@ function Created({ o, onNext, onOpen }: { o: Order; onNext: () => void; onOpen: 
 
 /* ----------------------------------------------------------------- pickup */
 
-function Pickup({ retail, settings, onDone, openOrder, isAdmin }: { retail:boolean; settings?: OpsSettings; onDone: () => void; openOrder: (id: number) => void; isAdmin?: boolean }) {
+function UniversalScan({ retail, settings, onDone, openOrder, isAdmin, startIntake, canHandOver }: {
+  retail:boolean; settings?:OpsSettings; onDone:()=>void; openOrder:(id:number)=>void; isAdmin:boolean;
+  startIntake?: (next:{customer?:Customer;student?:number})=>void; canHandOver:boolean;
+}) {
   const [code, setCode] = useState('');
   const [scan, setScan] = useState(true);
   const [found, setFound] = useState<(Order & Partial<InvoiceQuote>) | null>(null);
@@ -568,17 +603,56 @@ function Pickup({ retail, settings, onDone, openOrder, isAdmin }: { retail:boole
   const { busy, error, setError, submit } = useFormAction();
   type Match=Pick<Order,'id'|'order_no'|'status'>;
   const [matches,setMatches]=useState<Match[]>([]);
-  const lookup = async (value:string,selected=false) => {
-    if(!value.trim() || busy)return;
+  const [student,setStudent]=useState<number>();
+  const active=useRef(true);
+  const inFlight=useRef(false);
+  useEffect(()=>{active.current=true;return ()=>{ active.current=false; };},[]);
+  const show=(order:Order & Partial<InvoiceQuote>)=>{
+    if(!active.current)return;
+    setCode('');
+    if(order.via!=='GARMENT' && (!canHandOver || ['RECEIVED','WASHING'].includes(order.status))) {
+      openOrder(order.id);
+    } else setFound(order);
+  };
+  const lookup = async (raw:string) => {
+    const value=raw.trim();
+    if(!value || busy || inFlight.current)return;
     setScan(false);
     setMatches([]);
-    const r=await submit(()=>api<(Order & Partial<InvoiceQuote>)|{matches:Match[]}>('/ops/scan',
-      {body:{code:value,garmentTags:true,studentLookup:!retail&&!selected}}));
-    if(!r)return;
-    if('matches' in r){setMatches(r.matches);return;}
-    setFound(r);setCode('');
+    setStudent(undefined);
+    inFlight.current=true;
+    try {
+      if(value.length>200 || /[\x00-\x1f]/.test(value) || (value.includes(':') && !/^(EJS|EJC|EJ|EJ2|EJG1):/i.test(value))){
+        setError('Unrecognised code. Scan an Everjoy ID, slip, basket card or garment tag.');return;
+      }
+      if(/^EJC:/i.test(value)){
+        if(!retail || !startIntake){setError('Customer IDs require retail intake access. Check your workspace.');return;}
+        const customer=await submit(()=>api<Customer>('/ops/retail/scan',{body:{code:value}}));
+        if(customer && active.current)startIntake({customer});
+        return;
+      }
+      if(retail && /^EJS:/i.test(value)){setError('Choose a campus workspace to scan a student ID.');return;}
+      const result=await submit(()=>api<(Order & Partial<InvoiceQuote>)|{matches:Match[];intakeStudent?:number}>('/ops/scan',
+        {body:{code:value,garmentTags:true,studentLookup:!retail,intake:!!startIntake}}));
+      if(!result || !active.current)return;
+      if('matches' in result){
+        if(result.intakeStudent && startIntake && (!result.matches.length ||
+          (result.matches.length===1 && result.matches[0].status!=='READY' && /^EJS:/i.test(value)))) {
+          startIntake({student:result.intakeStudent});
+        } else if(result.intakeStudent && result.matches.length===1 && result.matches[0].status==='READY' && canHandOver && /^EJS:/i.test(value)){
+          setStudent(result.intakeStudent);
+          setMatches(result.matches);
+          await selectOrder(result.matches[0].id);
+        }
+        else {setStudent(result.intakeStudent);setMatches(result.matches);}
+      } else show(result);
+    } finally {inFlight.current=false;}
   };
-  const reset=()=>{setFound(null);setHanded(null);setError('');setMatches([]);setCode('');setScan(true);};
+  const selectOrder=async(id:number)=>{
+    const order=await submit(()=>api<Order & Partial<InvoiceQuote>>('/ops/orders/'+id));
+    if(order)show(order);
+  };
+  const reset=()=>{setFound(null);setHanded(null);setError('');setMatches([]);setStudent(undefined);setCode('');setScan(true);};
   const prompt=retail?'Card or order number':'Card no., order no. or student ID';
 
   if (handed) return (
@@ -592,19 +666,20 @@ function Pickup({ retail, settings, onDone, openOrder, isAdmin }: { retail:boole
 
   return (
     <div className="sf-page pickup">
-      <h1>{translate("Pickup")}</h1>
+      <h1>Scan</h1>
       {!found ? (
         <>
-          {scan ? <Scanner hint={translate("Scan a slip or garment tag")} onResult={lookup} /> : <Button size="lg" block icon="camera" onClick={reset}>{translate("Scan a slip or garment tag")}</Button>}
+          {scan ? <Scanner hint="Point at an Everjoy ID, slip, garment tag or basket card" onResult={lookup} /> : <Button size="lg" block icon="camera" disabled={busy} onClick={reset}>Scan again</Button>}
           <form className="find-row" onSubmit={e => { e.preventDefault(); void lookup(code); }}>
             <label className="sr-only" htmlFor="orderno">{prompt}</label>
-            <input id="orderno" className="find-input upper" value={code} onChange={e=>{setMatches([]);setCode(e.target.value);setError('')}} placeholder={prompt} autoCapitalize="characters" autoComplete="off" spellCheck={false} />
+            <input id="orderno" maxLength={200} disabled={busy} className="find-input upper" value={code} onChange={e=>{setMatches([]);setCode(e.target.value);setError('')}} placeholder={prompt} autoCapitalize="characters" autoComplete="off" spellCheck={false} />
             <Button tone="primary" size="lg" busy={busy} icon="search" aria-label={translate("Find order")} />
           </form>
           {error && <ErrorNote error={error} />}
           {!!matches.length && <section className="stack">
             <h2 className="sub">Choose the order</h2>
-            {matches.map(o=><Button key={o.id} disabled={busy} onClick={()=>lookup(o.order_no,true)}>
+            {student && startIntake && <Button tone="primary" icon="plus" disabled={busy} onClick={()=>startIntake({student})}>New order for this student</Button>}
+            {matches.map(o=><Button key={o.id} disabled={busy} onClick={()=>selectOrder(o.id)}>
               {o.order_no} · {o.status==='READY'?'Ready for pickup':o.status.toLowerCase()}
             </Button>)}
           </section>}
@@ -632,6 +707,7 @@ function Pickup({ retail, settings, onDone, openOrder, isAdmin }: { retail:boole
               <HandOver o={found} payFirst={settings?.pay_before_pickup ?? true} isAdmin={isAdmin} onDone={o => { setHanded(o); onDone(); }} />
             </>
           )}
+          {student && startIntake && <Button block icon="plus" onClick={()=>startIntake({student})}>New order for this student</Button>}
           <Button block onClick={() => openOrder(found.id)}>{translate("Order details")}</Button>
           <Button tone="plain" block onClick={reset}>{translate("Scan another")}</Button>
         </div>
@@ -640,79 +716,129 @@ function Pickup({ retail, settings, onDone, openOrder, isAdmin }: { retail:boole
   );
 }
 
-function OrderRow({ o, onOpen, selectable, selected, onSelect }: { o: Order; onOpen: () => void; selectable?: boolean; selected?: boolean; onSelect?: (on: boolean) => void }) {
-  return (
-    <li className={`order-row${selected ? ' sel' : ''}${o.late ? ' late' : ''}`}>
-      {selectable ? <label className="row-check"><input type="checkbox" checked={!!selected} onChange={e => onSelect?.(e.target.checked)} aria-label={translate("Select {value1}", { value1: o.order_no })} /></label>
-        : onSelect && <span className="row-check lock" title={translate("Waiting for the student’s code")}><Icon name="lock" size={18} /></span>}
-      <button onClick={onOpen}>
-        <span className="or-no">{o.tag_no ? <span className="card-no">{o.basket_cards || o.tag_no}</span> : o.order_no}{o.tag_no && <small>{o.order_no}</small>}</span>
-        <span className="or-who"><b>{o.student_name}</b><small>{o.customer_type==='NON_STUDENT'?<>{translate("Non-student ·")}{" "}{o.mobile}</>:<>{o.hostel_name}{translate(", room")}{" "}{o.room_no}</>}</small></span>
-        <span className="or-load">{o.clothes_count}<small>{translate("pcs")}</small></span>
-        <span className="or-load">{Number(o.weight_kg).toFixed(1)}<small>{translate("kg")}</small></span>
-        <span className="or-state"><StatusPill status={o.status} delivery={o.delivery_state} late={o.late} awaiting={isAwaiting(o)} />{o.payment_status === 'DUE' && <PayPill o={o} />}<small>{o.status === 'READY' ? translate("since {value1}", { value1: when(o.ready_at, 'time') }) : translate("due {value1}", { value1: when(o.expected_at, 'short') })}</small></span>
-      </button>
-    </li>
-  );
+function OrderRow({o,onOpen,batch,selected,onSelect,onMove,onChat}:{
+  o:Order;onOpen:()=>void;batch:boolean;selected:boolean;onSelect?:(on:boolean)=>void;onMove?:()=>void;onChat?:()=>void;
+}){
+  const card=o.basket_cards || o.tag_no;
+  return <li className={'rush-order'+(selected?' selected':'')}>
+    {batch && <input type="checkbox" checked={selected} disabled={!onSelect} onChange={e=>onSelect?.(e.target.checked)} aria-label={'Select '+o.order_no}/>}
+    <button className="rush-order-open" onClick={onOpen}>
+      <span><code>{o.order_no}</code> <StatusPill status={o.status} delivery={o.delivery_state} late={o.late} awaiting={isAwaiting(o)}/></span>
+      <b>{o.student_name}{o.hostel_name && ' · '+o.hostel_name+' '+o.room_no}</b>
+      <small>{o.service_name || serviceLine(o)} · {o.clothes_count} pcs · {kg(o.weight_kg)} · {o.payment_status==='DUE'?'Due ':o.payment_status==='PAID'?'Paid ':''}{rupees(o.amount)}</small>
+    </button>
+    <div>{card && <code>{card}</code>}
+      {onChat ? <Button size="sm" icon="chat" tone="primary" onClick={onChat}>Chat</Button> :
+        onMove ? <Button size="sm" tone="primary" onClick={onMove}>{o.status==='RECEIVED'?'Wash':'Mark ready'}</Button> :
+        <Button size="sm" onClick={onOpen}>{o.status==='READY'?'Pickup':'Details'}</Button>}
+    </div>
+  </li>;
 }
 
-/* ----------------------------------------------------------------- orders */
-
-function Orders({ retail, summary, onChanged, openOrder, initialLane, office, canChat, revision }: {
-  retail:boolean; summary?: Summary; onChanged: () => void; openOrder: (id:number)=>void;
-  initialLane?:string; office?:number; canChat:boolean; revision:number;
+function Orders({onHandover,retail,onChanged,openOrder,openChat,initialLane,office,canChat,revision,place}:{
+  onHandover?:(ids:number[])=>void;retail:boolean; onChanged:()=>void;openOrder:(id:number)=>void;openChat:(id:number)=>void;
+  initialLane?:string;office?:number;canChat:boolean;revision:number;place?:NonNullable<ReturnType<typeof useDashboard>['data']>[number];
 }) {
-  const {can} = useEmployee();
-  const lanes = dashboardLanes.filter(lane=>canChat || lane.key!=='MESSAGES');
-  const [lane, setLane] = useState<DashboardLane>(()=>lanes.find(item=>item.key===initialLane)?.key ?? 'RECEIVED');
-  const [q, setQ] = useState('');
-  const [sel, setSel] = useState<Set<number>>(new Set());
-  const officeQuery = office===undefined ? '' : `&laundryOffice=${office}`;
-  const list = useLoad(() => api<{ rows: Order[]; total: number }>(`/ops/orders?status=${lane}&limit=300${officeQuery}${q ? `&q=${encodeURIComponent(q)}` : ''}`), [lane,q,office,revision], { every: 30_000 });
-  const { busy, run } = useAction();
-  useEffect(() => setSel(new Set()), [lane, q]);
-  const counts = office===undefined ? summary?.open : undefined;
-  const officeName = office===0 ? 'No office assigned' : summary?.laundry_offices?.find(item=>item.id===office)?.name;
-  const rows = list.data?.rows ?? [];
-  const move = async (status: 'WASHING' | 'READY' | 'RECEIVED') => {
-    const ids = [...sel];
-    const r = await run(() => api<{ changed: number }>('/ops/orders/status', { body: { ids, status } }));
-    if (r) { toast(translate("{value1} moved to {value2}{value3}", { value1: plural(r.changed, 'order'), value2: status === 'READY' ? 'Ready' : status.toLowerCase(), value3: status === 'READY' && !retail ? '. Students were notified.' : '' })); setSel(new Set()); void list.reload(); onChanged(); }
+  const {can}=useEmployee();
+  const lanes=dashboardLanes.filter(l=>canChat || l.key!=='MESSAGES');
+  const lane=lanes.find(l=>l.key===initialLane)?.key ?? 'RECEIVED';
+  const filters=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    // Reveal a deep-linked queue or office without scrolling the whole page.
+    filters.current?.querySelectorAll<HTMLElement>('.rush-chips [aria-pressed=true]').forEach(button=>{
+      const rail=button.parentElement!;
+      const item=button.getBoundingClientRect();
+      const bounds=rail.getBoundingClientRect();
+      if(item.right>bounds.right || item.left<bounds.left) rail.scrollLeft+=item.left-bounds.left-(bounds.width-item.width)/2;
+    });
+  },[lane,office,place?.offices.length]);
+  const [q,setQ]=useState('');
+  const [batch,setBatch]=useState(false);
+  const [sel,setSel]=useState<number[]>([]);
+  const [offset,setOffset]=useState(0);
+  const scope=office===undefined?'':'&laundryOffice='+office;
+  const path='/ops/orders?status='+lane+scope+'&q='+encodeURIComponent(q)+'&limit=100&offset='+offset;
+  const list=useLoad(async()=>({...await api<{rows:Order[];total:number}>(path),path}),[path,revision],{every:20_000});
+  const data=list.data?.path===path?list.data:undefined;
+  const rows=data?.rows ?? [];
+  const counts=office===undefined?place?.counts:place?.offices.find(o=>o.id===office)?.counts;
+  const {busy,run}=useAction();
+  const movable=rows.filter(o=>!isAwaiting(o)).map(o=>o.id);
+  const selected=sel.filter(id=>movable.includes(id));
+  const all=!!movable.length && selected.length===movable.length;
+  const editable=can('edit') && lane!=='MESSAGES';
+  const move=async(ids:number[],status:'WASHING'|'READY')=>{
+    if(!ids.length || busy)return;
+    const result=await run(()=>api<{changed:number}>('/ops/orders/status',{body:{ids,status}}));
+    if(result){toast(plural(result.changed,'order')+' moved to '+status.toLowerCase());setSel([]);void list.reload();onChanged();}
   };
-  // Orders the student has not confirmed with the code stay where they are: they can't be selected to move.
-  const movable = can('edit') && lane!=='MESSAGES' ? rows.filter(r => !isAwaiting(r)) : [];
-  const allOn = movable.length > 0 && movable.every(r => sel.has(r.id));
-  const nextFor: Record<DashboardLane, ('WASHING' | 'READY' | 'RECEIVED')[]> = { RECEIVED: ['WASHING', 'READY'], WASHING: ['READY'], READY: ['WASHING'], LATE: ['WASHING', 'READY'], MESSAGES: [] };
+  const jump=(next:DashboardLane,id?:number)=>go('orders/'+next+(id===undefined?'':'/'+id));
+  return <section ref={filters} className="sf-page orders">
+    <header className="row-between">
+      <div><h1>Orders</h1><small>{data?.total ?? '…'} in queue{batch?' · Batch mode on':''}</small></div>
+      {editable && <Button icon="list" aria-pressed={batch} onClick={()=>{setSel([]);setBatch(!batch);}}>{batch?'Done':'Batch mode'}</Button>}
+    </header>
+    <nav className="rush-chips" aria-label="Order status">
+      {lanes.map(l=><button key={l.key} aria-pressed={lane===l.key} className={'lane-'+l.count} onClick={()=>jump(l.key,office)}>
+        {translate(l.label)} ({counts?.[l.count] ?? '–'})
+      </button>)}
+    </nav>
+    {(place?.offices.length || office!==undefined) ? <nav className="rush-chips small" aria-label="Laundry office">
+      <button aria-pressed={office===undefined} onClick={()=>jump(lane)}>All offices</button>
+      {place?.offices.map(o=><button key={o.id} aria-pressed={office===o.id} onClick={()=>jump(lane,o.id)}>{o.name}</button>)}
+    </nav>:null}
+    <input className="filter-input" value={q} onChange={e=>{setQ(e.target.value);setSel([]);setOffset(0);}} placeholder={retail?'Search card, order, name or mobile':'Search card, order, student or room'} aria-label="Search orders"/>
+    {batch && !!movable.length && <label className="select-all"><input type="checkbox" checked={all} onChange={()=>setSel(all?[]:movable)}/> Select all shown</label>}
+    {list.error && <ErrorNote error={list.error} retry={list.reload}/>}
+    {!data ? !list.error && <Loading/> : !rows.length ? <Empty icon="washer" title={q?'No matching orders':'No orders in this queue'}/> :
+      <ul className="order-rows">{rows.map(o=><OrderRow key={o.id} o={o} onOpen={()=>openOrder(o.id)} batch={batch} selected={selected.includes(o.id)}
+        onSelect={movable.includes(o.id)?on=>setSel(prev=>on?[...prev,o.id]:prev.filter(id=>id!==o.id)):undefined}
+        onChat={lane==='MESSAGES'?()=>openChat(o.id):undefined}
+        onMove={!batch && editable && !isAwaiting(o) && o.status!=='READY'?()=>move([o.id],o.status==='RECEIVED'?'WASHING':'READY'):undefined}/>)}</ul>}
+    {(offset>0 || (data?.total ?? 0)>100) && <div className="row-between">
+      <Button disabled={!offset} onClick={()=>{setOffset(offset-100);setSel([]);}}>Previous</Button>
+      <Button disabled={offset+100>=(data?.total ?? 0)} onClick={()=>{setOffset(offset+100);setSel([]);}}>Next</Button>
+    </div>}
+    {!!selected.length && <div className="bulk-bar" role="region" aria-label="Bulk actions">
+      <span>{selected.length} selected</span>
+      {lane!=='WASHING' && <Button size="sm" busy={busy} onClick={()=>move(selected,'WASHING')}>{lane==='READY'?'Back to washing':'Wash'}</Button>}
+      {lane==='READY' && onHandover && <Button size="sm" tone="primary" disabled={busy} onClick={()=>{onHandover(selected);setSel([]);}}>Batch handover</Button>}
+      {lane!=='READY' && <Button size="sm" tone="primary" busy={busy} onClick={()=>move(selected,'READY')}>Mark ready</Button>}
+    </div>}
+  </section>;
+}
 
-  return (
-    <div className="sf-page orders">
-      <h1>{translate("Orders")}</h1>
-      {office!==undefined && <div className="row-between"><b>{officeName ?? 'Laundry office'}</b>
-        <Button size="sm" onClick={()=>go('orders/'+lane)}>Show all offices</Button></div>}
-      <div className="lanes" role="tablist" aria-label={translate("Order status")}>
-        {lanes.map(l => (
-          <button key={l.key} role="tab" aria-selected={lane === l.key} className={`${lane === l.key ? 'on' : ''} lane-${l.key.toLowerCase()}`} onClick={() => setLane(l.key)}>
-            <b>{l.key===lane && list.data ? list.data.total : l.count==='messages' ? '–' : counts?.[l.count] ?? '–'}</b>{translate(l.label)}
-          </button>
-        ))}
-      </div>
-      <div className="orders-tools">
-        <input className="filter-input" value={q} onChange={e => setQ(e.target.value)} placeholder={retail?translate("Search order no., name or mobile"):translate("Search order no., name, room or ID")} aria-label={translate("Search orders")} />
-        {movable.length > 0 && <label className="select-all"><input type="checkbox" checked={allOn} onChange={e => setSel(e.target.checked ? new Set(movable.map(r => r.id)) : new Set())} />{translate("Select all")}</label>}
-      </div>
-      {!list.data ? (list.error ? <ErrorNote error={list.error} retry={list.reload} /> : <Loading />) : !rows.length ? <Empty icon="washer" title={lane === 'MESSAGES' ? 'No customer messages waiting' : lane === 'LATE' ? translate("Nothing is late") : translate("No orders in {value1}", { value1: lane.toLowerCase() })} /> : (
-        <ul className="order-rows">
-          {rows.map(o => <OrderRow key={o.id} o={o} onOpen={() => openOrder(o.id)} selectable={lane!=='MESSAGES' && can('edit') && !isAwaiting(o)} selected={sel.has(o.id)} onSelect={on => { const n = new Set(sel); if (on) n.add(o.id); else n.delete(o.id); setSel(n); }} />)}
-        </ul>
-      )}
-      {sel.size > 0 && (
-        <div className="bulk-bar" role="region" aria-label={translate("Bulk actions")}>
-          <span>{sel.size}{" "}{translate("selected")}</span>
-          {nextFor[lane].map(s => <Button key={s} tone={s === 'READY' ? 'primary' : 'quiet'} busy={busy} onClick={() => move(s)}>{s === 'READY' ? translate("Mark ready") : s === 'WASHING' ? translate("Move to washing") : translate("Back to received")}</Button>)}
-        </div>
-      )}
-    </div>
-  );
+function ActiveCustomers({openChat,openOrder,revision}:{openChat:(id:number)=>void;openOrder:(id:number)=>void;revision:number}){
+  const [q,setQ]=useState('');
+  const [offset,setOffset]=useState(0);
+  const key=offset+'&q='+encodeURIComponent(q);
+  const list=useLoad(async()=>{
+    const get=(status:string)=>api<{rows:Order[];total:number}>('/ops/orders?status='+status+'&limit=10&offset='+
+      (status==='MESSAGES'?0:offset)+'&q='+encodeURIComponent(q));
+    const [replies,active]=await Promise.all([get('MESSAGES'),get('OPEN')]);
+    return {replies,active,key};
+  },[key,revision],{every:15_000});
+  const data=list.data?.key===key?list.data:undefined;
+  const rows=(items:Order[],reply=false)=>items.map(o=><div className="rush-contact" key={o.id}>
+    <button onClick={()=>openOrder(o.id)}><b>{o.student_name}</b><small>{o.order_no} · {o.hostel_name || o.service_name} · {o.status.toLowerCase()}</small></button>
+    <Button size="sm" tone={reply?'primary':'quiet'} icon="chat" onClick={()=>openChat(o.id)}>Chat</Button>
+  </div>);
+  return <section className="sf-page rush-people">
+    <header className="row-between"><div><h1>Customers</h1>{data && <small>{data.replies.total} chats waiting · {data.active.total} active orders</small>}</div>
+      <Button icon="list" onClick={()=>document.getElementById('directory')?.scrollIntoView()}>Directory</Button></header>
+    <input className="filter-input" aria-label="Find active orders" placeholder="Search name, mobile, ID or order" value={q} onChange={e=>{setQ(e.target.value);setOffset(0);}}/>
+    {list.error ? <ErrorNote error={list.error} retry={list.reload}/> : !data ? <Loading/> : <>
+      {offset===0 && !!data.replies.rows.length && <><h2>Needs reply · Chats</h2>{rows(data.replies.rows,true)}
+        {data.replies.total>10 && <Button onClick={()=>go('orders/MESSAGES')}>All {data.replies.total} conversations</Button>}</>}
+      {(offset>0 || data.active.rows.some(o=>!data.replies.rows.some(r=>r.id===o.id))) && <h2>Active order customers</h2>}
+      {rows(data.active.rows.filter(o=>offset>0 || !data.replies.rows.some(r=>r.id===o.id)))}
+      {!data.active.total && <p className="muted">{q?'No matches':'No active orders'}</p>}
+      {(offset>0 || data.active.total>10) && <div className="row-between">
+        <Button disabled={!offset} onClick={()=>setOffset(offset-10)}>Previous</Button>
+        <Button disabled={offset+10>=data.active.total} onClick={()=>setOffset(offset+10)}>Next</Button>
+      </div>}
+    </>}
+  </section>;
 }
 
 /* --------------------------------------------------------------- students */
@@ -738,7 +864,7 @@ function Students({ openStudent, pending, roomChanges, canEnrol }: { canEnrol: b
   const list={...loaded,data:loaded.data?.view===view && (view==='ROOMS' || loaded.data?.q===input.trim())?loaded.data:undefined};
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); };
   return (
-    <div className="sf-page">
+    <div id="directory" className="sf-page">
       <div className="row-between"><h1>{translate("Students")}</h1>{canEnrol && <Button icon="plus" disabled={!hostels.data} onClick={()=>setAdding(true)}>{translate("Add student")}</Button>}</div>
       {canEnrol && adding && hostels.data && <OfficeStudentForm endpoint="/ops/enrol-student" hostels={hostels.data.hostels} close={()=>setAdding(false)} done={codes=>{setAdding(false);setClaim(codes[0]);void loaded.reload();}}/>}
       {claim && <Sheet title={translate("Student added")} onClose={()=>setClaim(undefined)}><p>{translate("Give")}{" "}{claim.name}{" "}{translate("their claim code to set up the account.")}</p><strong>{claim.code}</strong><p>{translate("ID card")}{" "}{claim.idCardNo}</p></Sheet>}

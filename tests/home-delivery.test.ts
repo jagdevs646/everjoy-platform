@@ -47,6 +47,8 @@ it('hides and denies campus access until one switch enables campus intake',async
   const serviceId=home.services.find((s:any)=>s.unit==='KG').id;
   const addressId=(await student.post(me+'/addresses').set(h).send(addr).expect(200)).body.id;
   const bookingId=(await student.post(me+'/bookings').set(h).send({...pickup,serviceId,addressId}).expect(201)).body.id;
+  expect((await admin.get(ops+'?filter=FREE').set(h).expect(200)).body).toMatchObject({total:1,rows:[{id:bookingId}]});
+  expect((await admin.get(ops+'?filter=OUT').set(h).expect(200)).body).toMatchObject({total:0,rows:[]});
   await admin.post(ops+'/'+bookingId).set(retail).send({action:'ACCEPT'}).expect(404);
   await admin.post(ops+'/'+bookingId).set(h).send({action:'ACCEPT'}).expect(200);
   await settings({home_delivery:false},h);
@@ -134,6 +136,7 @@ it('protects saved addresses, snapshots each trip and handles cancellation, inta
   await action('DISPATCH').expect(409);
   await admin.post('/api/ops/orders/status').set(retail).send({ids:[order.id],status:'READY'}).expect(200);
   await action('DISPATCH').expect(200);
+  expect((await admin.get(ops+'?filter=OUT').set(retail).expect(200)).body.rows[0].id).toBe(bookingId);
   expect((await a.get(me)).body.rows[0].state).toBe('DISPATCHED');
   await admin.post('/api/ops/orders/'+order.id+'/deliver').set(retail).send({returnedCount:3,payMethod:'CASH'}).expect(200);
   expect((await a.get(me)).body.rows).toEqual([]);

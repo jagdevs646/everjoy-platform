@@ -17,7 +17,7 @@ export type InvoiceQuote = {
   subtotal: number; express_fee: number; gst_rate: number; gst_amount: number; amount: number;
 };
 
-export function InvoiceItems({ services, items, onChange, basket }: { services: Service[]; items: InvoiceLine[]; onChange: (items: InvoiceLine[]) => void; basket: ReactNode }) {
+export function InvoiceItems({ services, items, onChange, basket, quick=false }: { quick?:boolean; services: Service[]; items: InvoiceLine[]; onChange: (items: InvoiceLine[]) => void; basket: ReactNode }) {
   const title = useId();
   const focusLine = useRef<number | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -46,6 +46,10 @@ export function InvoiceItems({ services, items, onChange, basket }: { services: 
           </select></Field>}
           {service.unit === 'KG' && <Field label={translate("Weight (kg)")}><input required type="number" inputMode="decimal" min="0.01" max="50" step="0.01" value={line.weightKg || ''} onChange={e => edit(index,{ ...line, weightKg: Number(e.target.value) })}/></Field>}
           <Field label={service.unit === 'PIECE' ? translate("Pieces") : translate("Number of clothes")}><input required type="number" inputMode="numeric" min="1" max="300" step="1" value={line.clothesCount || ''} onChange={e => edit(index,{ ...line, clothesCount: Number(e.target.value) })}/></Field>
+        </div>}
+        {quick && service && <div className="quick-quantities">
+          {service.unit==='KG' && <div>{[5,7,10].map(n=><button type="button" key={n} aria-pressed={line.weightKg===n} onClick={()=>edit(index,{...line,weightKg:n})}>{n} kg</button>)}</div>}
+          <div>{[10,15,20,25].map(n=><button type="button" key={n} aria-label={n+' pieces'} aria-pressed={line.clothesCount===n} onClick={()=>edit(index,{...line,clothesCount:n})}>{n}</button>)}</div>
         </div>}
         {items.length > 1 && <IconButton className="invoice-line-remove" type="button" icon="x" label={translate("Remove service {value1}", { value1: index + 1 })} onClick={() => {
           onChange(items.filter((_, i) => i !== index));

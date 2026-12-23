@@ -11,10 +11,10 @@ import { api, ApiError, Order, Service } from './api';
 import { blankLine, InvoiceItems, InvoiceLine, InvoiceQuote, InvoiceSummary } from './invoice';
 import { plural, requestId, rupees, useFormAction, useLoad, when } from './lib';
 import { DefaultBasketCard, OpsSettings } from './ops';
-import { Scanner, Button, Empty, ErrorNote, Field, Loading, Segmented, Sheet, StatusPill, Switch, UpiQr } from './ui';
+import { Button, Empty, ErrorNote, Field, Loading, Segmented, Sheet, StatusPill, Switch, UpiQr } from './ui';
 
 type Contact = { name:string; mobile:string; address:string };
-type Customer = Contact & { user_id:number; customerProof?:string; orders:number; email?:string; created_at:string; last_login?:string; logins:number; rating:number|null; active:number; support?:string; can_support?:boolean; account_type:'GUEST'|'CUSTOMER' };
+export type Customer = Contact & { user_id:number; customerProof?:string; orders:number; email?:string; created_at:string; last_login?:string; logins:number; rating:number|null; active:number; support?:string; can_support?:boolean; account_type:'GUEST'|'CUSTOMER' };
 const status=(c:Customer)=>c.account_type==='GUEST'?'Walk-in':c.active?'Active':'On hold';
 const rating=(c:Customer)=>c.rating==null?'–':Number(c.rating).toFixed(1)+' ★';
 const emptyContact = (mobile=''):Contact => ({ name:'', mobile, address:'' });
@@ -172,9 +172,9 @@ function CustomerProfile({selected,close,openOrder,admin}:{admin:boolean;selecte
   </div></Sheet>;
 }
 
-export function RetailCounter({bookings,settings,services,onCreated,openOrder}:{bookings:boolean;openOrder:(id:number)=>void;settings:OpsSettings;services:Service[];onCreated:(o:Order)=>void}) {
+export function RetailCounter({initialCustomer,bookings,settings,services,onCreated,openOrder}:{initialCustomer?:Customer;bookings:boolean;openOrder:(id:number)=>void;settings:OpsSettings;services:Service[];onCreated:(o:Order)=>void}) {
   const [account,setAccount]=useState<Customer['account_type']>('CUSTOMER');
-  const [customer,setCustomer]=useState<Customer|null>(null);
+  const [customer,setCustomer]=useState<Customer|null>(initialCustomer ?? null);
   const [booking,setBooking]=useState<Booking>();
   const chooseAccount = (type:Customer['account_type']) => {
     setCustomer(null);
@@ -191,7 +191,7 @@ export function RetailCounter({bookings,settings,services,onCreated,openOrder}:{
       <Button size="lg" icon="users" tone={account==='CUSTOMER'?'primary':'quiet'} aria-pressed={account==='CUSTOMER'} onClick={()=>chooseAccount('CUSTOMER')}>{translate("Registered customer")}</Button>
       <Button size="lg" icon="plus" tone={account==='GUEST'?'primary':'quiet'} aria-pressed={account==='GUEST'} onClick={()=>chooseAccount('GUEST')}>{translate("Unregistered customer")}</Button>
     </div>}
-    {!bookings && account==='CUSTOMER' && !customer && <ScanCustomer pick={setCustomer}/>}
+    {!bookings && account==='CUSTOMER' && !customer && <p className="sf-notice">Use Scan in the navigation bar to read the customer’s Everjoy ID.</p>}
     {(account==='GUEST' || customer) && <div className="stack">
       {account==='GUEST' && !customer && <details><summary>{translate("Find a returning customer")}</summary><FindCustomer account="GUEST" onPick={setCustomer}/></details>}
       <RetailOrderForm booking={booking} key={customer?.user_id || 'new'} settings={settings} services={services} customer={customer} onCreated={onCreated}/>
@@ -269,7 +269,7 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
       {registered && !customer && <p>{translate("Choose Registered customer and scan the customer’s Everjoy ID to take this order.")}</p>}
       {matched && !registered && !customer && <p>{translate("Returning customer")} · {matched.name}</p>}
       {lookup?.error && <ErrorNote error={lookup.error} retry={retry}/>}
-      <InvoiceItems services={services} items={items} onChange={setItems}
+      <InvoiceItems quick services={services} items={items} onChange={setItems}
         basket={<DefaultBasketCard value={tag} onChange={setTag} required={settings.card_required} />}/>
       {settings.express_enabled && <Switch label={'Express · '+rupees(settings.express_fee)} checked={express} onChange={setExpress}/>}
       <Field label={translate("Note (optional)")}><input value={note} maxLength={200} onChange={e=>setNote(e.target.value)}/></Field>
@@ -297,23 +297,6 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
       <Button type="submit" tone="primary" busy={busy} disabled={!validPrice?.quote}>{translate("Take order")}</Button>
     </aside>
   </form>;
-}
-
-function ScanCustomer({pick}:{pick:(c:Customer)=>void}){
-  const [scan,setScan]=useState(true);
-  const {submit,error,busy}=useFormAction();
-  const mounted=useRef(true);
-  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
-  async function scanned(code:string){
-    setScan(false);
-    const c=await submit(()=>api<Customer>('/ops/retail/scan',{body:{code}}));
-    if(c && mounted.current) pick(c);
-  }
-  return <section className="counter-find stack">
-    {scan && <Scanner hint="Scan the customer’s Everjoy ID QR" onResult={scanned}/>}
-    <Button icon="camera" busy={busy} onClick={()=>setScan(!scan)}>{scan?'Close camera':'Scan customer ID'}</Button>
-    {error && <ErrorNote error={error}/>}
-  </section>;
 }
 
 function AccountSupport({id,admin,close}:{id:number;admin:boolean;close:()=>void}){

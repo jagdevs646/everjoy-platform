@@ -196,6 +196,7 @@ function CampusRegister(props: AccessProps) {
 
 function SignIn({ campus, workspace, location, onSignedIn }: AccessProps & { campus:boolean }) {
   const [loginId, setLoginId] = useState('');
+  const [reveal,setReveal]=useState(false);
   const [password, setPassword] = useState('');
   const [mode, setMode] = useState<'password'|'otp'|'forgot'>('password');
   const [otp, setOtp] = useState<OtpStart | null>(null);
@@ -204,6 +205,7 @@ function SignIn({ campus, workspace, location, onSignedIn }: AccessProps & { cam
   const withPassword = mode === 'password';
   function switchMode(next: typeof mode) {
     setMode(next);
+    setReveal(false);
     setPassword('');
     setError('');
   }
@@ -231,7 +233,14 @@ function SignIn({ campus, workspace, location, onSignedIn }: AccessProps & { cam
         autoComplete="username" autoCapitalize="none" spellCheck={false} required disabled={busy} />
     </Field>
     {withPassword ? <Field label={translate("Password")}>
-      <input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required disabled={busy} />
+      <span className="login-password">
+        <input type={reveal?'text':'password'} aria-label={translate('Password')} value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" required disabled={busy} />
+        <button type="button" onClick={()=>setReveal(!reveal)} aria-label={translate(reveal?'Hide password':'Show password')}>
+          <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>{reveal && <path d="M3 3L21 21"/>}
+          </svg>
+        </button>
+      </span>
     </Field> : <p className="otp-delivery">{translate("We’ll send a one-time code to your registered mobile number or email.")}</p>}
     {!forgot && <div className="login-methods">
       <button type="button" className="link-btn" disabled={busy} onClick={() => switchMode(withPassword ? 'otp' : 'password')}>

@@ -83,3 +83,17 @@ it('waits for staff at pickup even after laundry is ready',async()=>{
   await toggle(id,false).expect(200);
   await a.get('/api/payment-info?order='+id).expect(403);
 });
+
+it('counts only my matching orders before paging or filtering by status',async()=>{
+  const order=await create('PICKUP');
+  const params={search:order.order_no,group:'completed'};
+  const none=await a.get('/api/me/orders').query(params).expect(200);
+  expect(none.body).toMatchObject({rows:[],total:0,counts:{all:1,active:1,ready:0,completed:0}});
+  const mine=await a.get('/api/me/orders').query({...params,group:'active'}).expect(200);
+  expect(mine.body.rows.map((o:{id:number})=>o.id)).toEqual([order.id]);
+  const other=await b.get('/api/me/orders').query(params).expect(200);
+  expect(other.body.counts.all).toBe(0);
+  const past=await a.get('/api/me/orders').query({until:'2000-01-01T00:00:00.000Z'}).expect(200);
+  expect(past.body.counts.all).toBe(0);
+  await a.get('/api/me/orders?group=unknown').expect(400);
+});

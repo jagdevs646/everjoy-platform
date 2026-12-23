@@ -1,0 +1,217 @@
+/* Shared customer surfaces. Keep the public marketing site and employee portals independent. */
+html:is([data-theme=student],[data-theme=customer],[data-theme=public]:has(.public.login-layout)){
+  --font:'Figtree Variable',system-ui,sans-serif;
+  --font-display:'Bricolage Grotesque Variable','Figtree Variable',system-ui,sans-serif;
+  --radius:20px;--radius-lg:22px;--radius-sm:12px;
+  --bg:#f5faf1;--surface:#fff;--surface-2:#eff5eb;--ink:#181e19;--ink-2:#333f36;--muted:#506054;
+  --line:#c8d5c4;--field-bg:#eff5eb;--accent:#00682f;--accent-hover:#005222;--accent-ink:white;
+  --brand:#00682f;--accent-text:#00682f;--accent-soft:#dcebd9;--focus:#067034;
+  --good:#087038;--good-soft:#deeedb;--st-received-bg:var(--surface-2);--st-received-fg:var(--ink-2);
+  --lavender-1:var(--surface-2);--lavender-3:var(--line);--lavender-5:var(--accent);--lavender-6:var(--accent-text);
+  --edge:color-mix(in srgb,var(--line) 40%,transparent);--leaf:#00682f;
+}
+html[data-mode=dark]:is([data-theme=student],[data-theme=customer],[data-theme=public]:has(.public.login-layout)){
+  --bg:#101914;--surface:#1a271e;--surface-2:#233328;--ink:#f7fbf4;--ink-2:#dde9dc;--muted:#b5c6b6;
+  --line:#394e40;--field-bg:#132219;--accent:#8ae3a6;--accent-ink:#072615;--accent-hover:#abf7c4;
+  --brand:#8ae3a6;--accent-text:#90eab1;--accent-soft:#23482f;--focus:#90eab1;--sheet-bg:var(--surface);
+  --good:#90eab1;--good-soft:#173f26;
+}
+:is(.st-shell,.public.login-layout) .brand-word b {color:inherit}
+:is(.st-shell,.public.login-layout) .brand-mark {background:var(--leaf);color:white;border-radius:50%;padding:8px;width:37px;height:37px}
+:is(.st-shell,.public.login-layout) .brand-sub,.plan-badge {display:inline-flex;align-items:center;gap:4px;line-height:1.3;font-size:.77rem;color:var(--accent-text);background:var(--accent-soft);padding:4px 9px;border-radius:30px;font-weight:650}
+.st-top .icon-btn {background:var(--surface);border:1px solid var(--edge);width:42px;height:42px;border-radius:50%}
+.st-shell .st-top {background:var(--bg);padding:12px 16px 8px;gap:6px}
+.st-shell .brand {gap:8px}
+.st-shell .st-main {padding-inline:16px}
+.st-shell .avatar:not(.avatar-img){background:var(--leaf);color:white;font-size:1.1rem}
+.st-shell .st-tabs {grid-template-columns:repeat(5,minmax(0,1fr));border-color:var(--line)}
+.st-tabs a {gap:4px;font-weight:650;color:var(--ink-2);align-content:end}
+.st-tabs a .tab-icon {height:26px;width:42px}
+.st-tabs a.show-id {position:relative;color:var(--accent-text)}
+.st-tabs a.show-id .tab-icon {position:absolute;bottom:25px;left:50%;transform:translateX(-50%);width:52px;height:52px;background:var(--leaf);color:white;border:2px solid var(--surface);border-radius:50%}
+.st-shell .st-tabs a.on {color:var(--accent-text)}
+.st-shell .st-home,.st-shell .st-page,.pickup-options,.order-cards {display:grid;gap:12px}
+.st-shell .st-page h1,.st-shell .hello h1 {letter-spacing:-.035em;font-weight:750;line-height:1.15;font-size:clamp(1.55rem,7.4vw,2rem)}
+.st-shell .hello {gap:12px;border:0;padding:0}
+.st-shell .hello p {font-size:.87rem;color:var(--ink-2);margin:2px 0 0}
+.st-shell .hello .plan-badge {flex:none}
+.st-home :is(.counter-empty,.pickup-address,.pickup-action,.order-tag,.home-service),.st-shell .student-home-facts>:is(.student-laundry-office,.usage),.st-shell :is(.profile-photo,.profile-card,.menu-list),.order-cards>li,.service-group {
+  background:var(--surface);border:1px solid var(--edge);box-shadow:0 1px 1px #10281708;border-radius:var(--radius);min-width:0;
+}
+.st-home :is(.counter-empty,.pickup-address,.pickup-action){display:flex;align-items:center;gap:12px;padding:15px;width:100%;text-align:left;color:var(--ink);text-decoration:none}
+.st-home :is(.counter-empty,.pickup-address,.pickup-action)>span {display:grid;gap:3px;flex:1;min-width:0;overflow-wrap:anywhere}
+.st-home :is(.counter-empty,.pickup-address,.pickup-action)>svg:first-child,.st-shell .student-laundry-office>svg {background:var(--surface-2);color:var(--accent-text);border-radius:50%;padding:10px;width:42px;height:42px;flex:none}
+.st-home :is(.counter-empty,.pickup-address,.pickup-action) small {color:var(--ink-2);font-size:.82rem}
+.counter-empty strong,.order-tag-open {display:flex;align-items:center;gap:3px;border-radius:28px;background:var(--surface-2);font-weight:650;padding:7px 11px;color:var(--accent-text);font-size:.82rem}
+.st-home .pickup-action {background:var(--leaf);color:#fff}
+.st-home .pickup-action small {color:#e0f6df}
+.st-home .pickup-action>svg:first-child {background:#ffffff1c;color:white}
+.pickup-address b {font-size:.9rem}
+.pickup-address>svg:last-child {color:var(--accent-text)}
+.st-shell .st-home .order-tag {clip-path:none;gap:10px;padding:15px;background:var(--surface);border-radius:var(--radius);color:var(--ink);grid-template-columns:minmax(0,1fr)}
+.st-shell .st-home .order-tag-top {padding:0;align-items:start;justify-content:space-between}
+.tag-title,.tag-due {display:grid;gap:5px;justify-items:start}
+.st-shell .order-tag-no,.tag-due b {font:700 1.32rem/1.15 var(--font-display);overflow-wrap:anywhere;letter-spacing:-.02em}
+.tag-due {justify-items:end;color:var(--warn)}
+.tag-due small,.st-shell .pay-due {background:#ffad42;color:#542b00;padding:3px 8px;border-radius:22px;font-size:.76rem;font-weight:650}
+.st-shell .order-tag .st-ready {background:#148341;color:white}
+.st-shell .order-tag-meta,.st-shell .order-tag-foot {font-size:.84rem;line-height:1.4;margin:0;color:var(--ink-2)}
+html[data-theme] .st-home .order-tag .progress li:is(.now,.done)::before {background:var(--accent)}
+.st-shell .student-home-facts {display:grid;gap:12px;background:none;border:0;overflow:visible}
+.st-shell .student-home-facts .student-laundry-office,.st-shell .student-home-facts .usage {padding:15px}
+.st-shell .student-laundry-office h2,.st-shell .student-laundry-office p {font-size:.82rem;color:var(--ink-2)}
+.st-shell .student-laundry-office strong {font-size:1.14rem}
+.st-shell .student-home-facts .timings-line {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:0;border:0;margin:12px 0 0 -54px}
+.st-shell .student-home-facts .timings-line>div {display:grid;gap:3px;background:var(--surface-2);border-radius:12px;padding:10px}
+.st-shell .timings-line dt {color:var(--accent-text);font-size:.8rem;font-weight:650}
+.st-shell .timings-line dd {font-weight:650;font-size:.8rem}
+.st-shell .usage {gap:9px}
+.st-shell .usage h2 {font-size:1.28rem}
+.st-shell .usage .usage-line,.st-shell .usage-note {font-size:.89rem}
+.plan-slots {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px}
+.plan-slots>div {display:flex;align-items:center;gap:7px;padding:13px 10px;border-radius:14px;background:var(--leaf);color:white;font-size:.85rem}
+.plan-slots .spent {background:var(--surface-2);color:var(--ink-2);box-shadow:inset 0 0 0 1px var(--line)}
+.plan-slots svg {flex:none;width:30px;height:30px;background:#ffffff24;border-radius:50%;padding:4px}
+.plan-slots small {display:block;font-size:.77rem}
+.st-shell .usage-details summary {display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);width:100%;min-height:36px;padding:10px 0 0}
+.usage-details:not([open]) summary svg,.service-group[open] summary svg:last-child {transform:rotate(90deg)}
+
+/* The same search and selection layout works across long lists. */
+.catalog-search,.customer-filters,.customer-filters button,.history-date,.catalog header>div,.catalog header span,.service-group summary,.service-price,.price-stepper,.price-stepper button,.estimate-bar,.profile-heading {display:flex;align-items:center}
+.catalog-search {gap:8px;background:var(--surface);padding:0 13px;color:var(--muted);border:1px solid var(--line);border-radius:30px}
+.catalog-search:focus-within {outline:2px solid var(--focus)}
+.st-shell .catalog-search input {padding:8px 0;min-height:44px;color:var(--ink);font-size:.91rem;min-width:0;flex:1;outline:0;box-shadow:none;border:0;background:none}
+.history-date {position:relative;overflow:hidden;gap:5px;padding:9px 12px;background:var(--surface);color:var(--accent-text);font-size:.83rem;font-weight:650;border-radius:22px}
+.history-date input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.history-date input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.history-date:focus-within {outline:2px solid var(--focus)}
+.customer-filters {gap:4px;max-width:100%;width:max-content;min-width:0;overflow:auto;background:var(--surface-2);border-radius:28px;padding:4px;scrollbar-width:thin}
+.customer-filters button,.price-stepper button,.estimate-bar button,.past-links button {border:0;border-radius:30px;padding:7px 12px;min-height:34px;font-size:.83rem;font-weight:650;background:none;color:var(--ink-2);white-space:nowrap;gap:5px;justify-content:center}
+.customer-filters button[aria-pressed=true],.order-cards li:first-child .past-links button:last-child {color:white;background:var(--leaf)}
+.order-cards {padding:0;margin:0;list-style:none;grid-template-columns:minmax(0,1fr)}
+.order-cards>li {padding:16px}
+.past-order {border:0;background:none;padding:0;width:100%;text-align:start;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:13px 8px;color:var(--ink)}
+.past-title {display:grid;gap:5px;overflow-wrap:anywhere}
+.past-title b {font:700 1.08rem/1.2 var(--font-display)}
+.past-title small,.past-payment,.past-load {font-size:.83rem;color:var(--ink-2)}
+.past-status {display:grid;gap:5px;justify-items:end}
+.st-shell .pill {font-size:.75rem;padding:4px 9px;font-weight:650}
+.st-shell .past-status .st-ready {background:#148341;color:#fff}
+.past-links,.past-payment,.past-load {grid-column:1/-1;display:flex;align-items:center;gap:8px;justify-content:space-between}
+.past-links,.past-payment {padding-top:10px;border-top:1px solid var(--line)}
+.past-links {margin-top:12px}
+.past-links button,.past-load>span {flex:1;background:var(--surface-2);color:var(--accent-text);white-space:normal}
+.past-load>span {padding:11px 13px;border-radius:14px;color:var(--ink-2)}
+.past-load b {display:block;color:var(--ink);font-size:1rem}
+.past-payment b {color:var(--accent-text)}
+.catalog header>div {color:var(--ink-2);gap:8px;justify-content:space-between;margin-top:5px;font-size:.9rem}
+.catalog header span {gap:5px}
+.catalog header svg,.service-group svg {color:var(--accent-text);flex:none}
+.service-group {padding-inline:15px;overflow-wrap:anywhere}
+.service-group summary {gap:7px;padding-block:14px;cursor:pointer;color:var(--accent-text);list-style:none}
+.service-group summary::-webkit-details-marker,.usage-details summary::-webkit-details-marker {display:none}
+.service-group summary b {font:700 1.12rem/1.18 var(--font-display);margin-right:auto}
+.service-group summary small {color:var(--ink-2);font-size:.77rem}
+html[data-theme=student] .service-group summary {background:var(--surface-2);margin-inline:-15px;border-radius:18px;padding-inline:15px;color:var(--ink)}
+html[data-theme=student] .service-group[open] summary {border-radius:18px 18px 0 0;border-bottom:1px solid var(--line)}
+.service-price {padding:13px 0;gap:10px;justify-content:space-between}
+.service-price+.service-price {border-top:1px solid var(--line)}
+.service-price b {font-size:1rem;font-weight:650}
+.service-price>b {text-align:end}
+.service-price .plan-badge {margin-left:5px;padding:2px 7px}
+.service-price small {display:block;font-size:.84rem;font-weight:500;color:var(--ink-2)}
+.price-stepper {background:var(--surface-2);border-radius:35px;color:var(--accent-text);flex:none}
+.price-stepper b {font-size:.85rem}
+.price-stepper button {color:inherit;gap:3px;padding:8px 10px;min-height:36px;min-width:36px}
+.estimate-bar {position:sticky;bottom:calc(92px + env(safe-area-inset-bottom));gap:6px;z-index:3;padding:13px;background:var(--leaf);border-radius:19px;color:white;box-shadow:0 5px 16px #11381524;margin-top:2px}
+.estimate-bar>div:first-child {flex:1;min-width:0;overflow-wrap:anywhere}
+.estimate-bar strong {display:block;font-size:1.14rem;line-height:1.25;font-variant-numeric:tabular-nums}
+.estimate-bar button {color:white;background:#ffffff24}
+.estimate-bar button.estimate-book {color:var(--leaf);background:white}
+.estimate-bar button:disabled {opacity:.78}
+.profile-heading {gap:7px;flex-wrap:wrap}
+.profile-heading h1 {margin-right:auto}
+.st-shell .profile-heading .language-picker,.st-shell .profile-heading .theme-choice select {padding:5px 9px;background:var(--surface);border-radius:25px;border:0;font-size:.81rem;min-height:34px}
+.st-shell .profile-heading .theme-choice {font-size:0;gap:0;padding:0}
+.st-shell .profile-photo .stack {gap:7px}
+.st-shell .profile-photo .photo-source-actions {display:flex;gap:6px;flex-wrap:wrap}
+.st-shell .profile-photo .btn {border:0;background:var(--surface-2);border-radius:20px;min-height:34px;padding:6px 7px;flex:0 1 auto;font-size:.75rem;color:var(--accent-text);gap:4px}
+.profile-photo .btn svg {height:15px;width:15px}
+.st-shell .profile-card,.st-shell .menu-list {padding:0 15px;font-size:.92rem}
+.st-shell .profile-card div,.st-shell .menu-list button {padding:10px 0;align-items:center}
+.st-shell .profile-card dt {flex-shrink:0;max-width:40%;color:var(--ink-2)}
+.st-shell .profile-card dd {font-weight:600}
+.st-shell .menu-list button:not(.danger) svg:first-child {color:var(--accent-text)}
+.st-shell .menu-list button {font-weight:650}
+@media(max-width:385px){
+  .st-shell .st-main,.st-shell .st-top {padding-inline:12px}
+  .st-shell .brand-word {font-size:1rem}
+  .st-shell .brand {gap:5px}
+  .st-shell .brand-mark {width:31px;height:31px;padding:6px}
+  .st-tabs a {font-size:.69rem}
+  .st-shell .customer-filters button {font-size:.75rem;padding-inline:8px}
+  .st-shell .profile-heading .language-picker {padding:3px}
+  .order-cards>li {padding:12px}
+}
+@media(min-width:1024px){
+  html[data-device=web] .st-shell .st-tabs a.show-id {background:var(--leaf);color:white}
+  html[data-device=web] .st-tabs a.show-id .tab-icon {position:static;transform:none;width:28px;height:28px;border:0}
+  html[data-device=web] .st-shell .st-top {padding:16px 0}
+  html[data-device=web] .st-shell .st-main {padding-inline:0}
+  html[data-device=web] .st-shell .st-home {grid-template-columns:minmax(0,1.45fr) minmax(310px,1fr);gap:20px}
+  html[data-device=web] .st-shell .tag-stack {grid-template-columns:minmax(0,1fr)}
+  html[data-device=web] .estimate-bar {bottom:18px}
+  html[data-device=web] .order-cards {grid-template-columns:repeat(auto-fit,minmax(min(365px,100%),1fr));align-items:start}
+}
+
+/* Keep the animated washer and controls on the account and sign-in screens. */
+.public.login-layout .login-password {display:block;position:relative}
+.login-password input {width:100%;padding-right:48px}
+.login-password button {position:absolute;right:0;top:0;height:100%;display:grid;place-items:center;width:44px;border:0;background:none;color:var(--ink-2)}
+.public.login-layout .auth-card .btn-primary {border-radius:26px}
+.public.login-layout .auth-card.category-chooser>a {background:var(--surface);border:1px solid var(--line);text-align:start;align-items:start;justify-items:start;aspect-ratio:auto;padding:15px;min-height:144px;color:var(--ink)}
+.public.login-layout .category-chooser a i {background:var(--surface-2);color:var(--accent-text)}
+.public.login-layout .category-chooser a:hover,.public.login-layout .category-chooser a:focus-visible {border-color:var(--accent-text);box-shadow:0 0 0 1px var(--accent-text)}
+.public.login-layout .category-chooser a>svg {color:var(--accent-text);rotate:0}
+.public.login-layout .category-chooser .auth-foot {background:var(--surface-2);border-radius:16px;padding:14px}
+.public.login-layout .login-setup {border-color:var(--line)}
+@media(max-width:899px){
+  .public.login-layout,.public.login-layout>main,.public.login-layout>.public-header {background:var(--bg)}
+  .public.login-layout>.public-header {border:0}
+  .public.login-layout .scene-visual {width:min(30vw,150px)}
+  .public.login-layout .login-scene {border-radius:20px;margin:0 16px;min-height:132px;padding:12px;background:var(--surface);color:var(--ink)}
+  .public.login-layout .login-scene:before,.public.login-layout .login-scene:after {display:none}
+  .public.login-layout .scene-controls {color:var(--accent-text)}
+  .public.login-layout .scene-caption strong {font-size:1.12rem}
+  .public.login-layout .scene-caption p {font-size:.83rem}
+  .public.login-layout .auth-card:not(.category-chooser){padding:20px;border-radius:21px}
+  .public.login-layout .category-chooser {background:transparent}
+  .public.login-layout .auth-card h1 {font-size:1.7rem}
+  .public.login-layout .auth-card .field input {background:var(--field-bg)}
+}
+@media(max-width:899px){
+  .public.login-layout .scene-welcome {display:grid;grid-template-columns:minmax(0,1fr);padding:15px;gap:12px;justify-items:stretch}
+  .public.login-layout .scene-welcome .scene-visual {width:100%;height:clamp(132px,20vh,202px);display:grid;place-items:center;border-radius:16px;background:radial-gradient(ellipse at center,#fffef6,#e8f1df)}
+  .scene-welcome .spin-art {width:auto;max-width:100%;height:clamp(125px,19vh,194px)}
+  .public.login-layout .scene-welcome .scene-caption {width:100%;max-width:none}
+  .public.login-layout .scene-caption>div:first-child {min-height:72px}
+  .public.login-layout .scene-welcome .scene-caption strong {font-size:1.37rem}
+  .public.login-layout .scene-welcome .scene-caption p {font-size:.94rem;max-width:none}
+  .scene-welcome .scene-controls {justify-content:center}
+  .public.login-layout .category-chooser {padding:8px 0}
+  .public.login-layout .category-chooser a>svg {rotate:0deg;width:18px;height:18px;opacity:1;top:15px;right:13px}
+  .public.login-layout .category-chooser a i {width:44px;height:44px}
+  .public.login-layout .category-chooser a:first-of-type i {background:var(--leaf);color:white}
+  .public.login-layout .category-chooser a small {font-size:.84rem}
+  .public.login-layout .customer-signin .login-methods {font-size:.89rem}
+  .public.login-layout .auth-card.customer-signin {padding:16px 20px;gap:10px}
+  .public.login-layout .auth-card.customer-signin .field {font-size:.9rem;gap:4px}
+  .public.login-layout .customer-signin .btn-lg {min-height:46px;padding:10px}
+  .public.login-layout .auth-card .auth-back {font-size:.87rem}
+}
+.st-shell .profile-photo .stack {font-size:.9rem}
+.st-shell .catalog .service-group summary small {flex:none}
+.st-shell .price-stepper button:hover,.st-shell .past-links button:hover {box-shadow:inset 0 0 0 1px var(--accent-text)}
+.st-shell .catalog-search input::placeholder {color:var(--muted)}
+.st-shell .service-price {scroll-margin-block:90px 190px}
+.st-shell .st-tabs a.show-id:focus-visible,.st-shell .st-home .order-tag:focus-visible {outline-offset:0}

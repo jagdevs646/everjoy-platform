@@ -50,9 +50,10 @@ function RequestPayment({o,refresh}:{o:Order;refresh?:()=>void}){
   </div>;
 }
 
-export function OrderSheet({ id, close, onChanged, isAdmin, payFirst }: { id: number; close: () => void; onChanged?: () => void; isAdmin: boolean; payFirst: boolean }) {
+export function OrderSheet({ initialChat=false,queueRemaining,onHandedOver,id, close, onChanged, isAdmin, payFirst }: {
+  queueRemaining?:number;onHandedOver?:()=>void;initialChat?:boolean; id: number; close: () => void; onChanged?: () => void; isAdmin: boolean; payFirst: boolean }) {
   const d = useLoad(() => api<Order & Partial<InvoiceQuote>>(`/ops/orders/${id}`), [id]);
-  const [mode, setMode] = useState<'view' | 'handover' | 'fix' | 'cancel' | 'delete' | 'pay' | 'waive' | 'card' | 'sign' | 'dropoff-override' | 'chat'>('view');
+  const [mode, setMode] = useState<'view' | 'handover' | 'fix' | 'cancel' | 'delete' | 'pay' | 'waive' | 'card' | 'sign' | 'dropoff-override' | 'chat'>(initialChat?'chat':'view');
   const { busy, run } = useAction();
   const changed = (o: Order) => { d.set(o); setMode('view'); onChanged?.(); };
   const setStatus = async (status: string) => {
@@ -63,9 +64,12 @@ export function OrderSheet({ id, close, onChanged, isAdmin, payFirst }: { id: nu
   const chatAllowed = !driver && employee?.role_name!=='LAUNDRY_STAFF' && can('orders','people');
   const person = o?.customer_type === 'NON_STUDENT' ? 'customer' : 'student';
   return (
-    <Sheet title={o ? o.order_no : translate("Order")} onClose={close} size="md" className="order-sheet">
+    <Sheet title={o ? o.order_no+(queueRemaining?' · '+queueRemaining+' left':'') : translate("Order")} onClose={close} size="md" className="order-sheet">
       {!o ? (d.error ? <ErrorNote error={d.error} retry={d.reload} /> : <Loading />) : mode === 'handover' ? (
-        <HandOver o={o} refresh={d.reload} payFirst={payFirst} isAdmin={isAdmin} onDone={changed} onCancel={() => setMode('view')} />
+        <HandOver o={o} refresh={d.reload} payFirst={payFirst} isAdmin={isAdmin} onDone={updated=>{
+          changed(updated);
+          if(updated.status==='DELIVERED')onHandedOver?.();
+        }} onCancel={() => setMode('view')} />
       ) : mode === 'sign' ? (
         <div className="stack">
           <CodeEntry o={o} kind="DROPOFF" autoStart onDone={r => { d.set(r); setMode('view'); onChanged?.(); }} onBack={() => { setMode('view'); void d.reload(); }} />
@@ -80,14 +84,15 @@ export function OrderSheet({ id, close, onChanged, isAdmin, payFirst }: { id: nu
         <ReasonForm o={o} kind={mode} onDone={changed} onCancel={() => setMode('view')} />
       ) : mode === 'pay' ? (
         <PayForm refresh={d.reload} o={o} onDone={changed} onCancel={() => setMode('view')} />
-      ) : mode === 'chat' ? (
+      ) : mode === 'chat' && chatAllowed ? (
         <div className="stack">
           <div><Button icon="back" onClick={()=>setMode('view')}>Order details</Button></div>
-          <h2>Order messages</h2>
+          <h2>{o.student_name}</h2><small>{o.order_no} · {o.service_name} · {o.status.toLowerCase()}</small>
           <OrderChat key={id} id={id} staff mobile={o.mobile} canSend={can('edit')} onChanged={onChanged}/>
         </div>
       ) : (
         <div className="stack">
+          {queueRemaining && <p className="muted">Check each customer before handover. Close to stop the batch.</p>}
           <div className="os-head">
             <StatusPill status={o.status} delivery={o.delivery_state} late={o.late} awaiting={isAwaiting(o)} />
             <PayPill o={o} />
@@ -95,7 +100,7 @@ export function OrderSheet({ id, close, onChanged, isAdmin, payFirst }: { id: nu
             {o.cooldown_override_until && <span className="pill acc-suspended">{translate("Taken during cooldown")}</span>}
           </div>
           <StudentLine o={o} />
-          {chatAllowed && <div><Button onClick={()=>setMode('chat')}>Order messages</Button></div>}
+          {chatAllowed && <div><Button icon="chat" onClick={()=>setMode('chat')}>Order messages</Button></div>}
           <RequestPayment key={o.id} refresh={d.reload} o={o}/>
           {o.payment_status === 'DUE' && <p className="order-balance">{translate("Balance due")}{" "}<b>{rupees(o.amount)}</b></p>}
           {!!o.items?.length && <InvoiceSummary quote={{items:o.items, amount:o.amount, subtotal:o.subtotal ?? o.amount,
@@ -570,7 +575,7 @@ function StudentReason({ s, kind, onDone, onCancel }: { s: CounterStudent; kind:
 
 /* ------------------------------------------------------------- complaints */
 
-export function ComplaintsBoard({ onOpenOrder }: { onOpenOrder: (id: number) => void }) {
+export function ComplaintsBoard({ onOpenOrder,onChat }: { onChat?:(id:number)=>void;onOpenOrder: (id: number) => void }) {
   const [filter, setFilter] = useState<'OPEN' | 'RESOLVED'>('OPEN');
   const [openId, setOpenId] = useState<number | null>(null);
   const list = useLoad(() => api<{ rows: Complaint[] }>(`/ops/complaints?status=${filter}`), [filter], { every: 60_000 });
@@ -586,7 +591,12 @@ export function ComplaintsBoard({ onOpenOrder }: { onOpenOrder: (id: number) => 
                 <span className="cl-top"><b>{translate(c.category)}</b><span className={`pill cs-${c.status.toLowerCase()}`}>{c.status === 'IN_PROGRESS' ? translate("Checking") : c.status === 'OPEN' ? translate("New") : translate("Resolved")}</span></span>
                 <span className="cl-desc">{c.description}</span>
                 <small>{c.student_name}{translate(", room")}{" "}{c.room_no}{c.order_no ? `, ${c.order_no}` : ''}, {ago(c.updated_at)}</small>
-              </button></li>
+              </button>
+              {onChat && c.order_id && filter==='OPEN' && <div className="rush-actions">
+                <Button icon="chat" size="sm" onClick={()=>onChat(c.order_id!)}>Order chat</Button>
+                <Button size="sm" tone="primary" onClick={()=>setOpenId(c.id)}>Review issue</Button>
+              </div>}
+              </li>
             ))}
           </ul>
         )}

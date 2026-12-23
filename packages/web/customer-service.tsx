@@ -3,10 +3,8 @@ import {api, Order} from './api';
 import {useFormAction,useLoad} from './lib';
 import {Button,ErrorNote,Loading,QrImage,Sheet} from './ui';
 
-export function CustomerId(){
-  const [open,setOpen]=useState(false);
-  return <><Button icon="qr" size="sm" tone="primary" onClick={()=>setOpen(true)}>Show my ID</Button>
-    {open && <Sheet title="Customer ID" size="sm" onClose={()=>setOpen(false)}><LiveId/></Sheet>}</>;
+export function CustomerId({close}:{close:()=>void}){
+  return <Sheet title="Customer ID" size="sm" onClose={close}><LiveId/></Sheet>;
 }
 function LiveId(){
   const qr=useLoad(()=>api<{code:string}>('/me/retail/qr'),[],{every:30000});

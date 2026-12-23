@@ -4,10 +4,11 @@ const key='ej-appearance';
 const system=matchMedia('(prefers-color-scheme: dark)');
 export const choices=['Default (system)','Light','Dark'];
 export function choice(){
-  try{const value=localStorage.getItem(key);return value && choices.includes(value)?value:choices[0];}
-  catch{return choices[0];}
+  const fallback = document.documentElement.hasAttribute('data-staff-workspace') ? 'Dark' : choices[0];
+  try{const value=localStorage.getItem(key);return value && choices.includes(value)?value:fallback;}
+  catch{return fallback;}
 }
-function apply(value=choice()){
+export function apply(value=choice()){
   const dark=value==='Dark'||(value===choices[0] && system.matches);
   document.documentElement.dataset.mode=dark?'dark':'light';
   window.dispatchEvent(new Event('appearance'));

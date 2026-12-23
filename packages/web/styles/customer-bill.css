@@ -13,10 +13,3 @@
 .ej-total {border-top:1px dashed var(--line);margin-top:8px;padding-top:14px;font-size:1.12rem}
 .ej-bill dl {margin:0;display:grid;gap:10px}
 .ej-bill dd {margin:2px 0 0;font-weight:600}
-.ej-bill-search {width:100%;min-height:48px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);padding:10px 16px}
-.history.retail-history {background:transparent;gap:14px}
-.retail-history li {overflow:hidden;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
-.retail-history .ej-order-links {display:flex;border-top:1px solid var(--line)}
-.retail-history .ej-order-links button {display:flex;justify-content:center;align-items:center;min-height:46px;font-weight:650;color:var(--accent-text);padding:10px 4px;font-size:.91rem}
-.retail-history .ej-order-links button+button {border-left:1px solid var(--line)}
-.retail-history .ej-order-links button:hover {background:var(--accent-soft)}

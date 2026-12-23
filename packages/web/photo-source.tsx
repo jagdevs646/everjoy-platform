@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { translate } from './i18n';
 import { Button, ErrorNote, Sheet } from './ui';
 
-export function PhotoSource({ onPhoto, disabled }: { onPhoto: (photo: File) => void; disabled?: boolean }) {
+export function PhotoSource({ onPhoto, disabled, compact }: { compact?:boolean; onPhoto: (photo: File) => void; disabled?: boolean }) {
   const gallery = useRef<HTMLInputElement>(null);
   const capture = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
@@ -15,7 +15,7 @@ export function PhotoSource({ onPhoto, disabled }: { onPhoto: (photo: File) => v
     <div className="photo-source-actions">
       <Button type="button" icon="camera" disabled={disabled} onClick={() =>
         typeof navigator.mediaDevices?.getUserMedia === "function" ? setOpen(true) : capture.current?.click()}>{translate("Take photo")}</Button>
-      <Button type="button" icon="upload" disabled={disabled} onClick={() => gallery.current?.click()}>{translate("Choose from gallery")}</Button>
+      <Button type="button" icon="upload" disabled={disabled} onClick={() => gallery.current?.click()}>{translate(compact?"Gallery":"Choose from gallery")}</Button>
     </div>
     <input hidden ref={gallery} type="file" accept="image/*" onChange={e => pick(e.currentTarget)} />
     <input hidden ref={capture} type="file" accept="image/*" capture="user" onChange={e => pick(e.currentTarget)} />

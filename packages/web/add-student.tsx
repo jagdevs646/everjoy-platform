@@ -16,13 +16,19 @@ export function OfficeStudentForm({ hostels, close, done, endpoint="/admin/stude
     const result = await submit(() => api<{ codes: ClaimCode[] }>(endpoint, { body }));
     if (result) done(result.codes);
   }
-  return <Sheet title={translate("Add student")} onClose={close}><form className="stack" onSubmit={save}>
+  const contact=<>
+    <Field label={translate("Mobile (optional)")}><input name="mobile" type="tel" /></Field>
+    <Field label={translate("University email (optional)")}><input name="email" type="email" /></Field>
+  </>;
+  const fast=endpoint==='/ops/enrol-student';
+  return <Sheet className={fast?'fast-entry':''} title={translate("Add student")} onClose={close}><form className="stack" onSubmit={save}>
     <Field label={translate("ID card no.")}><input required name="idCardNo" /></Field>
     <Field label={translate("Name")}><input required name="name" /></Field>
     <Field label={translate("Hostel")}><select required name="hostelId" defaultValue=""><option value="">{translate("Choose hostel")}</option>{hostels.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}</select></Field>
     <Field label={translate("Room")}><input required name="roomNo" /></Field>
-    <Field label={translate("Mobile (optional)")}><input name="mobile" type="tel" /></Field>
-    <Field label={translate("University email (optional)")}><input name="email" type="email" /></Field>
+    {fast ? <details><summary>Add mobile or university email (optional)</summary><div className="stack">
+      {contact}
+    </div></details> : contact}
     <SemesterPicker {...plan} onPick={(from,until)=>setPlan({from,until})}/>
     <div className="field-row"><Field label={translate("Plan starts")}><input name="validFrom" type="date" value={plan.from} onChange={e=>setPlan({...plan,from:e.target.value})}/></Field>
     <Field label={translate("Plan ends")}><input name="validUntil" type="date" value={plan.until} onChange={e=>setPlan({...plan,until:e.target.value})}/></Field></div>

@@ -2,9 +2,7 @@
   display:grid; gap:12px; padding:16px; border:1px solid var(--line); background:var(--surface);
   border-radius:var(--radius); overflow-wrap:anywhere; min-width:0;
 }
-.home-service-head,.delivery-address label,.delivery-actions,.delivery-link {display:flex;align-items:center;gap:10px}
-.home-service-head>span {display:grid;place-items:center;width:44px;height:44px;background:var(--accent-soft);color:var(--accent-text);border-radius:14px;flex:none}
-.home-service-head h2 {font-size:1.14rem;line-height:1.25}
+.delivery-address label,.delivery-actions,.delivery-link {display:flex;align-items:center;gap:10px}
 .delivery-link {gap:3px;background:none;color:var(--accent-text);font-weight:700;font-size:.9rem;padding:5px 0 0;border:0;width:fit-content;cursor:pointer}
 .home-trip {display:grid;gap:4px;border-top:1px solid var(--line);padding-top:12px;font-size:.93rem}
 .home-trip strong {color:var(--accent-text)}

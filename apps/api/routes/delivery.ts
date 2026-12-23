@@ -143,8 +143,10 @@ router.get('/ops/delivery/summary',handle(async(req,res)=>{
 }));
 router.get('/ops/delivery',handle(async(req,res)=>{
   const offset=parse(z.coerce.number().int().nonnegative().default(0),req.query.offset);
-  const rows=await db.all(`SELECT b.assigned_to,(SELECT name FROM users WHERE id=b.assigned_to) AS assigned_name,${fields} ${active}${mine(req)} ORDER BY b.pickup_day,b.pickup_time,b.id LIMIT 30 OFFSET ?`,[offset]);
-  const count=await db.get(`SELECT COUNT(*) AS n ${active}${mine(req)}`);
+  const filter=parse(z.enum(['ALL','FREE','OUT']).default('ALL'),req.query.filter);
+  const where=active+mine(req)+(filter==='FREE'?' AND b.assigned_to IS NULL':filter==='OUT'?" AND b.state='DISPATCHED'":'');
+  const rows=await db.all(`SELECT b.assigned_to,(SELECT name FROM users WHERE id=b.assigned_to) AS assigned_name,${fields} ${where} ORDER BY b.pickup_day,b.pickup_time,b.id LIMIT 30 OFFSET ?`,[offset]);
+  const count=await db.get(`SELECT COUNT(*) AS n ${where}`);
   res.json({rows,total:Number(count?.n)});
 }));
 

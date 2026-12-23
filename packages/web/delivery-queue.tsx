@@ -33,9 +33,10 @@ export function DeliveryQueue({receive,openOrder}:{receive?:(b:Booking)=>Promise
   const drivers = useLoad(()=>canAssign ? api<{rows:Driver[]}>('/ops/delivery/drivers') :
     Promise.resolve({rows:[] as Driver[]}),[canAssign]);
   const [trip,setTrip]=useState<number>();
+  const [filter,setFilter]=useState('ALL');
   const [offset,setOffset]=useState(0);
   const {busy,error,submit}=useFormAction();
-  const list=useLoad(()=>api<{rows:AssignedBooking[];total:number}>('/ops/delivery?offset='+offset),[offset],{every:10000});
+  const list=useLoad(()=>api<{rows:AssignedBooking[];total:number}>('/ops/delivery?offset='+offset+'&filter='+filter),[offset,filter],{every:10000});
   const total=list.data?.total || 0;
   async function assign(id:number, user_id:number|null){
     await submit(()=>api('/ops/delivery/'+id+'/assign',{method:'PUT',body:{user_id}}),t('Assignment saved'));
@@ -49,9 +50,13 @@ export function DeliveryQueue({receive,openOrder}:{receive?:(b:Booking)=>Promise
   if(!list.data) return list.error?<ErrorNote error={list.error} retry={list.reload}/>:<Loading/>;
   return <div className="stack">
         <div className="row-between"><h2>Active trips · {total}</h2><Button size="sm" onClick={()=>void list.reload()}>Refresh</Button></div>
+        <nav className="rush-chips" aria-label="Filter trips">
+          {[['ALL','All trips'],['FREE','Unassigned'],['OUT','Out for delivery']].map(([key,label])=>driver && key==='FREE'?null:
+            <button key={key} aria-pressed={filter===key} onClick={()=>{setFilter(key);setTrip(undefined);setOffset(0);}}>{label}</button>)}
+        </nav>
         {(error || list.error) && <ErrorNote error={error || list.error!} retry={list.reload}/>}
         {drivers.error && <ErrorNote error={drivers.error} retry={drivers.reload}/>}
-        {!total && <p>{driver?'No trips assigned to you.':t('No pending trips.')}</p>}
+        {!total && <p>{filter!=='ALL'?'No matching trips.':driver?'No trips assigned to you.':t('No pending trips.')}</p>}
         {list.data?.rows.map(b=><section key={b.id} className="delivery-job">
           <div className="row-between"><strong>{tripStatus(b)}</strong><span>{b.order_no || tripTime(b)}</span></div>
           <p>{b.name} · <a href={'tel:'+b.mobile}>{b.mobile}</a></p>

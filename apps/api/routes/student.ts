@@ -107,8 +107,12 @@ router.get('/me/home', handle(async (req, res) => {
   }
   const student = profile as Awaited<ReturnType<typeof studentProfile>>;
   const [office, offices] = await Promise.all([laundryForHostel(student.hostel_id), laundryOffices()]);
-  res.json({...shared,services,laundry_office:office ?? null,laundry_offices_enabled:offices.length > 0,plan:planStatus({kind:String(student.kind),valid_until:student.valid_until as string|null,valid_from:student.valid_from as string|null}),
-    usage:await monthUsage(user.id),info:{...info,max_kg_per_order:s.max_kg_per_order, monthly_kg_limit:s.monthly_kg_limit,
+  const usage=await monthUsage(user.id);
+  const baskets=usage.orders>0 ? await db.all<{within_kg:number}>(
+    `SELECT within_kg FROM orders WHERE student_id=? AND workspace_id=? AND month_key=?
+      AND status!='CANCELLED' AND within_kg>0 ORDER BY id LIMIT 8`,[user.id,workspaceId(),usage.month]) : [];
+  res.json({...shared,workspace_name:currentWorkspace().name,services,laundry_office:office ?? null,laundry_offices_enabled:offices.length > 0,plan:planStatus({kind:String(student.kind),valid_until:student.valid_until as string|null,valid_from:student.valid_from as string|null}),
+    usage:{...usage,baskets:baskets.map(b=>Number(b.within_kg))},info:{...info,max_kg_per_order:s.max_kg_per_order, monthly_kg_limit:s.monthly_kg_limit,
     monthly_order_limit:s.monthly_order_limit,allow_paid_extra:s.allow_paid_extra,extra_rate_per_kg:s.extra_rate_per_kg}});
 }));
 
@@ -161,14 +165,41 @@ router.post('/me/orders/:id/dispute', handle(async (req, res) => {
 
 router.get('/me/orders', handle(async (req, res) => {
   const user = me(req);
-  const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(100).default(30), offset: z.coerce.number().int().min(0).default(0), search:z.string().trim().max(80).default('') }),req.query);
-  const pattern=likeContains(q.search.toLowerCase());
-  const filter=q.search ? ` AND (lower(order_no) LIKE ? ESCAPE '\\' OR lower(service_name) LIKE ? ESCAPE '\\' OR lower(charge_note) LIKE ? ESCAPE '\\')` : '';
-  const params=q.search?[user.id,pattern,pattern,pattern]:[user.id];
-  const rows = await db.all(`SELECT ${MY_ORDER_COLS} FROM orders WHERE student_id = ?${filter} ORDER BY id DESC LIMIT ? OFFSET ?`, [...params,q.limit,q.offset]);
-  const total = (await db.get<{ c: number }>('SELECT COUNT(*) AS c FROM orders WHERE student_id = ?'+filter, params))!.c;
+  const q = parse(z.object({
+    limit: z.coerce.number().int().min(1).max(100).default(30),
+    offset: z.coerce.number().int().min(0).default(0),
+    search:z.string().trim().max(80).default(''),
+    group:z.enum(['all','active','ready','completed']).default('all'),
+    from:z.string().datetime().optional(), until:z.string().datetime().optional()
+  }),req.query);
+  const params:(string|number)[]=[user.id,workspaceId()];
+  let filter='student_id=? AND workspace_id=?';
+  if(q.search){
+    const pattern=likeContains(q.search.toLowerCase());
+    filter+=` AND (lower(order_no) LIKE ? ESCAPE '\\' OR lower(service_name) LIKE ? ESCAPE '\\'
+      OR lower(charge_note) LIKE ? ESCAPE '\\' OR lower(tag_no) LIKE ? ESCAPE '\\'
+      OR EXISTS (SELECT 1 FROM invoice_items i WHERE i.order_id=orders.id AND lower(i.garment) LIKE ? ESCAPE '\\'))`;
+    params.push(pattern,pattern,pattern,pattern,pattern);
+  }
+  if(q.from){filter+=' AND received_at>=?';params.push(q.from);}
+  if(q.until){filter+=' AND received_at<?';params.push(q.until);}
+  // Count all matching orders before pagination so changing tabs keeps the same totals.
+  const groups=await db.all<{status:string;c:number}>(`SELECT status, COUNT(*) AS c FROM orders WHERE ${filter} GROUP BY status`,params);
+  const counts={all:0,active:0,ready:0,completed:0};
+  for(const {status,c} of groups){
+    counts.all+=Number(c);
+    if(['RECEIVED','WASHING','READY'].includes(status)) counts.active+=Number(c);
+    if(status==='READY') counts.ready+=Number(c);
+    if(status==='DELIVERED') counts.completed+=Number(c);
+  }
+  const group={
+    all:'',active:" AND status IN ('RECEIVED','WASHING','READY')",
+    ready:" AND status='READY'",completed:" AND status='DELIVERED'"
+  }[q.group];
+  const rows=await db.all(`SELECT ${MY_ORDER_COLS} FROM orders WHERE ${filter}${group} ORDER BY id DESC LIMIT ? OFFSET ?`,[...params,q.limit,q.offset]);
+  const total=counts[q.group];
   const orders = (rows as Record<string, unknown>[]).map(withSlipKey);
-  res.json({rows:user.account_type==='CUSTOMER' ? orders.map(customerOrder) : orders,total});
+  res.json({rows:user.account_type==='CUSTOMER' ? orders.map(customerOrder) : orders,total,counts});
 }));
 
 router.get('/me/orders/:id', handle(async (req, res) => {

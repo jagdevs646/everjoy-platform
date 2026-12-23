@@ -38,6 +38,16 @@ beforeAll(async () => {
   }).expect(200);
 });
 
+it('recognises a student with no open order for intake without weakening pickup-only scans', async()=>{
+  const input={code:'EJS:EJ2026006',studentLookup:true,garmentTags:true};
+  await post(staff,'/ops/scan',input).expect(404);
+  const result=await post(staff,'/ops/scan',{...input,intake:true}).expect(200);
+  expect(result.body).toEqual({intakeStudent:studentId,matches:[]});
+  await post(staff,'/ops/scan',{...input,code:'EJS:unknown',intake:true}).expect(404);
+  await post(staff,'/ops/scan',{...input,code:'EJ2:invalid',intake:true}).expect(404);
+  await post(student,'/ops/scan',{...input,intake:true}).expect(403);
+});
+
 it('routes drop-offs by approved hostel and saves the intake office with each order', async () => {
   const office = (name: string, location: string, hostelIds: number[]) => ({ name, location, hostelIds });
   const line = { serviceId, weightKg: 1, clothesCount: 2 };
@@ -74,6 +84,8 @@ it('routes drop-offs by approved hostel and saves the intake office with each or
   const order = (await post(staff, '/ops/campus/orders', intake).expect(201)).body;
   expect((await staff.get('/api/ops/summary').expect(200)).body.preferred_office).toBe(south);
   const hits=await post(staff,'/ops/scan',{code:'ej2026006',studentLookup:true}).expect(200);
+  const unified=await post(staff,'/ops/scan',{code:'EJS:EJ2026006',studentLookup:true,intake:true}).expect(200);
+  expect(unified.body).toEqual({intakeStudent:studentId,matches:hits.body.matches});
   expect(hits.body.matches).toEqual(expect.arrayContaining([expect.objectContaining({id:order.id}),expect.objectContaining({id:old.body.id})]));
   const metrics=(await admin.get('/api/admin/stats/offices').expect(200)).body.rows;
   expect(metrics).toEqual(expect.arrayContaining([

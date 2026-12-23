@@ -349,6 +349,9 @@ router.get('/ops/orders/:id', handle(async (req, res) => res.json(await orderDet
 
 router.post('/ops/scan', handle(async (req, res) => {
   const code = parse(z.string().trim().min(1, 'Scan a slip QR or type the order no.'), req.body.code);
+  // A unified scan can start intake only for employees who may already look up
+  // and enrol an order. Preserve pickup-only behaviour for older clients.
+  const intake = req.body.intake === true && has(actor(req),'create') && has(actor(req),'people');
   // A student may have several open baskets. Never silently choose one.
   if(req.body.studentLookup===true && currentWorkspace().kind==='CAMPUS' && !/^(EJ2|EJG1|EJ):/i.test(code)){
     const student=await db.get<{user_id:number}>("SELECT user_id FROM students WHERE id_card_no=? AND kind!='WALKIN'",[normaliseLogin(code.replace(/^EJS:/i,''))]);
@@ -361,15 +364,17 @@ router.post('/ops/scan', handle(async (req, res) => {
           const hit=await findOrderByCode(code);
           if(!matches.some(o=>o.id===hit.id)){
             const {id,order_no,status}=await orderDetail(hit.id);
-            return res.json({matches:[...matches,{id,order_no,status}]});
+            return res.json({matches:[...matches,{id,order_no,status}],...(intake && {intakeStudent:student.user_id})});
           }
         }catch(e){if(!(e instanceof HttpError) || e.status!==404)throw e;}
       }
+      if(intake) return res.json({intakeStudent:student.user_id,matches});
       if(!matches.length)throw new HttpError(404,'No open orders for this student.');
       if(matches.length>1)return res.json({matches});
       return res.json({...await orderDetail(matches[0].id),via:'STUDENT'});
     }
   }
+  if(/^EJS:/i.test(code)) throw new HttpError(404,'Student ID not found in this workspace.');
   const found = await findOrderByCode(code, req.body.garmentTags === true);
   res.json({ ...(await orderDetail(found.id)), ...found });
 }));

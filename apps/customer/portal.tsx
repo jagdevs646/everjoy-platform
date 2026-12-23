@@ -1,3 +1,5 @@
+import {MyOrders} from './order-history';
+import {Prices} from './prices';
 import { OrderChat } from '../../packages/web/order-chat';
 import { eventLabel } from '../../packages/web/order-events';
 import {apiUrl} from '../../packages/web/platform';
@@ -20,10 +22,12 @@ import { isApp, serverAddress, sessionGeneration } from '../../packages/web/plat
 import { ago, back, firstName, go, kg, noteServerTime, plural, rupees, shrinkPhoto, toast, useAction, useFormAction, useLoad, useRoute, useScrollTop, when } from '../../packages/web/lib';
 import { Avatar, Brand, Button, Empty, ErrorNote, Field, Icon, IconButton, IconName, Loading, PayPill, Photo, Progress, QrImage, Sheet, SlipQr, isAwaiting, StatusPill, UpiQr, useNoScreenshots } from '../../packages/web/ui';
 
+type MonthlyUsage = Usage & { baskets?:number[] };
 type StudentHome = {
+  workspace_name?: string;
   home_delivery?:boolean;
   workspace_id?: number;
-  profile: Student; plan?: Plan; services?: Service[]; usage: Usage; open: Order[]; due: number; unread: number; open_complaints: number; announcements: Announcement[];
+  profile: Student; plan?: Plan; services?: Service[]; usage: MonthlyUsage; open: Order[]; due: number; unread: number; open_complaints: number; announcements: Announcement[];
   pending?: Pending;
   laundry_office?: LaundryOffice | null; laundry_offices_enabled?: boolean;
   info: { max_kg_per_order: number; counter_hours: string; upi_id: string; upi_name: string; pay_before_pickup: boolean; express_enabled: boolean; express_fee: number;
@@ -36,7 +40,7 @@ type CustomerProfile = Pick<Student,'id'|'name'|'mobile'|'photo'|'email'|'email_
 type CustomerService = Pick<Service,'id'|'name'|'unit'|'rate'> & { garment_rates?: {name:string;rate:number}[] };
 type CustomerHome = Omit<StudentHome,'profile'|'usage'|'plan'|'info'|'services'|'laundry_office'|'laundry_offices_enabled'> & {
   services?: CustomerService[];
-  profile: CustomerProfile; workspace_name?:string;
+  profile: CustomerProfile;
   info: Pick<StudentHome['info'], 'counter_hours'|'upi_id'|'upi_name'|'has_upi_qr'|'pay_before_pickup'|'express_enabled'|'express_fee'|'dropoff_from'|'dropoff_to'|'pickup_from'|'pickup_to'>;
 };
 type Home = StudentHome | CustomerHome;
@@ -122,16 +126,19 @@ export function StudentApp({ user, onSignOut, onUser, onSessionChange }: { user:
   useScrollTop(tab);
 
   return (
-    <div className={tab === 'home' && user.account_type !== 'CUSTOMER' ? "st-shell student-home-shell" : "st-shell"}>
+    <div className="st-shell">
       <header className="st-top">
-        <Brand sub={user.account_type === 'CUSTOMER' ? (data && isCustomerHome(data) && data.workspace_name || translate("Customers")) : undefined} />
+        <Brand sub={translate(user.account_type === 'CUSTOMER' ? "Retail" : "Campus")} />
         <IconButton icon="bell" label={translate("Notifications")} badge={data?.unread} onClick={() => go(base ? `${base}/inbox` : 'inbox')} />
       </header>
       {offline && <div className="offline-bar">{isApp ? translate("Can’t reach {value1}.", { value1: serverAddress().replace(/^https?:\/\//, '') }) : translate("You are offline.")}{" "}{translate("Showing your saved slips.")}</div>}
       <main className="st-main">
         {!data ? (home.error ? <div className="stack"><ErrorNote error={home.error} retry={home.reload} /><Button tone="plain" icon="logout" onClick={signOut}>{translate("Sign out")}</Button></div> : <Loading />) :
           tab === 'orders' ? <MyOrders retail={isCustomerHome(data)} /> :
-          tab === 'services' ? <Prices home={data}/> :
+          tab === 'services' ? <Prices services={data.services??[]} workspace={data.workspace_name} hours={data.info.counter_hours}
+            retail={isCustomerHome(data)} allowance={!isCustomerHome(data) && planOf(data).hosteler ? data.info.max_kg_per_order : undefined}
+            express={data.info.express_enabled ? data.info.express_fee : undefined}
+            pickup={!!data.home_delivery} address={isCustomerHome(data)?data.profile.address:undefined}/> :
           tab === 'help' ? <Help home={data} /> :
           tab === 'me' ? <Profile home={data} onSaved={home.reload} onSignOut={signOut} user={user} onUser={onUser} /> :
           <HomePage home={data} paymentScope={paymentScope} pending={pending ?? data.pending} onOpenCodes={() => setDismissed([])} />}
@@ -139,6 +146,9 @@ export function StudentApp({ user, onSignOut, onUser, onSessionChange }: { user:
       <nav className="st-tabs" aria-label={translate("Main")}>
         <Tab to="" icon="home" label={translate("Home")} on={tab === 'home'} />
         <Tab to="orders" icon="list" label={translate("My orders")} on={tab === 'orders'} />
+        <a className="show-id" href={`#/${base ? base+'/' : ''}myqr`} aria-haspopup="dialog">
+          <span className="tab-icon"><Icon name="qr" size={24}/></span>{translate("Show QR")}
+        </a>
         <Tab to="services" icon="shirt" label={translate("Services")} on={tab==='services'}/>
         <Tab to="me" icon="user" label={translate("Profile")} on={tab === 'me'||tab==='help'} badge={data?.open_complaints}/>
         {/* Computer only: who is signed in, under the menu */}
@@ -156,7 +166,7 @@ export function StudentApp({ user, onSignOut, onUser, onSessionChange }: { user:
         <OrderChat key={arg} id={Number(arg)}/>
       </Sheet>}
       {overlay === 'inbox' && <Inbox close={() => { closeOverlay(); void home.reload(); }} />}
-      {overlay === 'myqr' && data && !isCustomerHome(data) && <MyQr profile={data.profile} close={closeOverlay} />}
+      {overlay === 'myqr' && data && (isCustomerHome(data) ? <CustomerId close={closeOverlay}/> : <MyQr profile={data.profile} close={closeOverlay}/>)}
       {openReq && <CodePopup key={openKey} r={openReq} onClose={closeCode} onDone={answered} />}
     </div>
   );
@@ -191,16 +201,12 @@ function HomePage({ home, paymentScope, pending, onOpenCodes }: { home: Home; pa
   const orders = customer ? open : [...ready, ...open.filter(o => o.status !== 'READY' || o.delivery_state)];
   const greeting = (
     <section className="hello">
-      <button type="button" className="hello-photo" onClick={() => go('me')} aria-label={translate("Profile")}><Avatar name={p.name} photo={p.photo} size={customer ? 56 : 48} /></button>
+      <button type="button" className="hello-photo" onClick={() => go('me')} aria-label={translate("Profile")}><Avatar name={p.name} photo={p.photo} size={48} /></button>
       <div className="hello-details">
         <h1>{translate("Hi")}{" "}{firstName(p.name)}</h1>
         {customer ? <p>{home.profile.mobile}</p> : <p>{home.profile.hostel_name}{translate(", room")}{" "}{home.profile.room_no}</p>}
       </div>
-      {customer && <CustomerId/>}
-      {!customer && active && <button type="button" className="id-qr-btn" onClick={() => go('myqr')}
-        aria-label={translate("Show my ID at the counter")}>
-        <Icon name="qr" size={21} /><span>{translate("Show my ID")}</span>
-      </button>}
+      {!customer && active && planOf(home).hosteler && <span className="plan-badge"><Icon name="check" size={14}/>{translate("Hostel plan")}</span>}
     </section>
   );
   return (
@@ -215,7 +221,6 @@ function HomePage({ home, paymentScope, pending, onOpenCodes }: { home: Home; pa
           <h2>New profile photo required</h2><p>{home.profile.photo_reason}</p>
           <Button icon="camera" onClick={()=>go('me')}>Replace photo</Button>
         </section>}
-        {home.home_delivery && active && <HomeDelivery services={home.services??[]} profileAddress={customer?home.profile.address:undefined}/>}
         {!customer && home.profile.pending_hostel_id && <p className="ready-banner pending"><Icon name="clock" size={18} />{translate("Moving to")}{" "}{home.profile.pending_hostel_name}{translate(", room")}{" "}{home.profile.pending_room_no}{translate(": waiting for the counter to check.")}</p>}
         {!customer && !active ? <AccountState p={home.profile} /> : <>
           {pending?.requests?.map(r => (
@@ -225,15 +230,14 @@ function HomePage({ home, paymentScope, pending, onOpenCodes }: { home: Home; pa
               <Icon name="next" size={18} />
             </button>
           ))}
-          {customer && ready.length > 0 && <p className="ready-banner"><Icon name="check" size={18} />{readyNotice}</p>}
-          {!customer && <p className="sr-only" role="status">{ready.length > 0 && readyNotice}</p>}
-          <section aria-label={customer ? translate("Laundry at the counter") : undefined} aria-labelledby={customer ? undefined : "student-home-laundry"} className="tag-stack">
-            {!customer && <h2 id="student-home-laundry" className="student-home-heading">{translate("Laundry at the counter")}</h2>}
-            {orders.length ? orders.map(o => <OrderTag key={o.id} o={o} />) : customer && home.home_delivery ? null : customer ? (
-              <Empty icon="shirt" title={translate("Nothing at the counter")}>
-                {translate("Give the counter your mobile number when you drop off your laundry.")}{" "}{translate("Your digital slip appears here straight away.")}
-              </Empty>
-            ) : <p className="student-no-orders"><Icon name="shirt" size={20} /><span>{translate("Nothing at the counter")}</span></p>}
+          <p className="sr-only" role="status">{ready.length > 0 && readyNotice}</p>
+          <section aria-label={translate("Laundry at the counter")} className="tag-stack">
+            {orders.length ? orders.map(o => <OrderTag key={o.id} o={o} />) :
+              <a className="counter-empty" href="#/orders">
+                <Icon name="shirt" size={22}/><span><small>{translate("Laundry at the counter")}</small>
+                <b>{translate("Nothing at the counter")}</b></span>
+                <strong>{translate("History")} <Icon name="next" size={14}/></strong>
+              </a>}
           </section>
           {!customer && home.due > 0 && <PayDue amount={home.due} info={info} paymentScope={paymentScope} orders={open.filter(o => o.payment_status === 'DUE')} />}
         </>}
@@ -242,6 +246,7 @@ function HomePage({ home, paymentScope, pending, onOpenCodes }: { home: Home; pa
       <div className="home-side">
         {customer && !home.home_delivery && <p className="timings-line"><Icon name="clock" size={16}/><span>Counter hours · {info.counter_hours}</span></p>}
         {customer && <RetailPayments/>}
+        {home.home_delivery && active && <HomeDelivery services={home.services??[]} profileAddress={customer?home.profile.address:undefined}/>}
         {customer && <ServiceRating/>}
         {customer ? null : (
           (home.laundry_offices_enabled || hours || active) && <div className="student-home-facts">
@@ -249,7 +254,7 @@ function HomePage({ home, paymentScope, pending, onOpenCodes }: { home: Home; pa
               <Icon name={home.laundry_offices_enabled ? "building" : "clock"} size={21} />
               <div>
                 <h2>{home.laundry_offices_enabled ? translate("Your drop-off office") : translate("Counter hours")}</h2>
-                {home.laundry_offices_enabled && (home.laundry_office ? <><strong>{home.laundry_office.name}</strong><p>{home.laundry_office.location}</p></>
+                {home.laundry_offices_enabled && (home.laundry_office ? <><strong>{home.laundry_office.name}</strong><p>{[home.laundry_office.location,home.workspace_name].filter(Boolean).join(' · ')}</p></>
                   : <p>{translate("Your hostel has no assigned laundry office yet. Ask the campus admin.")}</p>)}
                 {hours && <dl className="timings-line">
                   <div><dt>{translate("Drop-off")}</dt><dd>{hours.dropoff}</dd></div>
@@ -336,16 +341,17 @@ function OrderTag({ o }: { o: Order }) {
   const timeLine = o.status === 'READY' ? `Ready since ${when(o.ready_at, 'short')}` : `Expected ${when(o.expected_at, 'short')}`;
   return (
     <button className={`order-tag s-${o.status.toLowerCase()}`} onClick={() => go(`slip/${o.id}`)}>
-      <span className="order-tag-hole" aria-hidden="true" />
       <span className="order-tag-top">
-        <span className="order-tag-no">{o.tag_no ? <>{o.basket_cards ? translate("Cards") : translate("Card")} {o.basket_cards || o.tag_no}</> : o.order_no}</span>
-        <StatusPill status={o.status} delivery={o.delivery_state} awaiting={isAwaiting(o)} />
+        <span className="tag-title">
+          <StatusPill status={o.status} delivery={o.delivery_state} awaiting={isAwaiting(o)} />
+          <span className="order-tag-no">{(o.basket_cards || o.tag_no) && <>{o.basket_cards ? translate("Cards") : translate("Card")} {o.basket_cards || o.tag_no} · </>}{o.order_no}</span>
+        </span>
+        {o.payment_status==='DUE' ? <span className="tag-due"><b>{rupees(o.amount)}</b><small>{translate('Due')}</small></span> : <PayPill o={o}/>}
       </span>
       <span className="order-tag-meta">{o.service_name ? `${o.service_name.replace(/lawndry/gi, "Laundry")}: ` : ''}{plural(o.clothes_count, 'piece')}{Number(o.weight_kg) > 0 ? `, ${kg(o.weight_kg)}` : ''}{o.service === 'EXPRESS' ? translate(", express") : ''}</span>
       <Progress status={o.status} /><StageArt status={o.status} id={o.id}/>
       <span className="order-tag-foot">
         <span>{timeLine}</span>
-        <PayPill o={o} />
         <span className="order-tag-open">{translate("Open slip")}{" "}<Icon name="next" size={16} /></span>
       </span>
     </button>
@@ -414,35 +420,42 @@ function LaundryBasket() {
   </svg>;
 }
 
-function MonthUsage({ usage, info }: { usage: Usage; info: StudentHome['info'] }) {
+function MonthUsage({ usage, info }: { usage: MonthlyUsage; info: StudentHome['info'] }) {
   // Use the period from the counter's usage totals, including when showing an offline copy.
   const period = new Date(`${usage.month}-01T00:00:00Z`);
   const month = Number.isNaN(period.getTime()) ? translate("This month")
     : new Intl.DateTimeFormat(uiLocale(), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(period);
-  // Zero means uncapped. Keep a picture of each recent use plus one open
-  // basket, marked with infinity so it cannot be mistaken for a final slot.
+  // Show individual baskets for small plans and a summary for large plans.
   const slots = usage.order_limit;
   const uncapped = slots === 0;
   const used = Math.min(slots, usage.orders);
   const summarizeBaskets = slots > 8;
-  const shown = uncapped ? Math.min(usage.orders, 3) + 1 : summarizeBaskets ? 1 : slots;
-  const shownUsed = uncapped ? shown - 1 : summarizeBaskets ? Number(used === slots) : used;
+  const shown = uncapped || summarizeBaskets ? 1 : slots;
+  const remaining=Math.max(0,slots-used);
+  const available=usage.kg_left!==0 && (uncapped || remaining>0);
   const extraWeightPaid = info.allow_paid_extra !== false && !!info.extra_rate_per_kg;
   return (
     <section className="usage" aria-labelledby="student-usage-month">
-      <h2 id="student-usage-month">{month}</h2>
+      <header className="row-between"><h2 id="student-usage-month">{month}</h2>
+        {!uncapped && <span className="plan-badge">{translate("{value1} left",{value1:remaining})}</span>}</header>
       <p className="usage-line"><b>{plural(usage.orders, 'order')}</b>, {kg(usage.kg)}{" "}{translate("washed")}{usage.order_limit ? translate(" (limit {value1} orders)", { value1: usage.order_limit }) : ''}</p>
-      <div className="usage-baskets" role="img" aria-label={uncapped ? translate("No monthly order limit") : translate("{value1} of {value2} monthly orders used", { value1: used, value2: slots })}>
-        {Array.from({ length: shown }, (_, i) => <span key={i} className={i < shownUsed ? 'used' : uncapped ? 'unlimited' : ''} aria-hidden="true">
-          <LaundryBasket />
-        </span>)}
-        {uncapped && <small aria-hidden="true">{translate("No monthly order limit")}</small>}
-        {summarizeBaskets && <small aria-hidden="true">{translate("{value1} left", { value1: slots - used })}</small>}
+      <div className="plan-slots">
+        {Array.from({ length: shown }, (_, i) => {
+          const taken = !uncapped && !summarizeBaskets && i<used;
+          const weight=taken ? usage.baskets?.[i] : Math.min(info.max_kg_per_order,usage.kg_left ?? Infinity);
+          return <div key={i} className={taken || !available ? 'spent' : ''}>
+            {taken ? <Icon name="check" size={21}/> : <LaundryBasket/>}
+            <span><b>{uncapped ? translate('No monthly order limit') : summarizeBaskets ? used+' / '+slots+' used' : translate("Order")+' '+(i+1)}</b>
+              <small>{taken ? translate('Used') : !available ? translate('Limit reached') : translate('Available')}
+                {!!weight && (taken || available) && <> · {kg(weight)}</>}</small>
+            </span>
+          </div>;
+        })}
       </div>
       {usage.kg_limit > 0 && <p className="usage-note">{usage.kg_left ? translate("{value1} left of your {value2} monthly limit.", { value1: kg(usage.kg_left), value2: kg(usage.kg_limit) }) : translate("Monthly limit of {value1} reached.", { value1: kg(usage.kg_limit) })}
         {!extraWeightPaid && usage.kg_left === 0 ? translate(" New orders open next month.") : ''}</p>}
       <details className="usage-details">
-        <summary>{translate("Details")}</summary>
+        <summary>{translate("Plan details")}<Icon name="next" size={16}/></summary>
         {usage.kg_limit > 0 && extraWeightPaid && <p className="usage-note">{translate(" Extra weight costs {value1} per kg.", { value1: rupees(info.extra_rate_per_kg) })}</p>}
         <p className="usage-note">{translate("Each order is free up to")}{" "}{kg(info.max_kg_per_order)}.{extraWeightPaid ? translate(" Over that, you can pay {value1} per extra kg or take some clothes back.", { value1: rupees(info.extra_rate_per_kg) }) : ''}{info.express_enabled ? translate(" Express (faster) service costs {value1}.", { value1: rupees(info.express_fee) }) : ''}</p>
       </details>
@@ -596,71 +609,6 @@ function SlipConfirmations({ order }: { order: Order }) {
 
 
 
-/* ---------------------------------------------------------------- orders */
-
-function MyOrders({retail}:{retail:boolean}) {
-  const [search,setSearch]=useState('');
-  const [query,setQuery]=useState('');
-  const [offset,setOffset]=useState(0);
-  useEffect(()=>{
-    const timer=setTimeout(()=>{setOffset(0);setQuery(search.trim())},250);
-    return ()=>clearTimeout(timer);
-  },[search]);
-  const list = useLoad(() => api<{ rows: Order[]; total: number }>(`/me/orders?limit=30&offset=${offset}&search=${encodeURIComponent(query)}`), [offset,query]);
-  const {rows,total}=list.data??{rows:[],total:0};
-  return (
-    <div className="st-page">
-      <h1>{translate("My orders")}</h1>
-      {retail && <input type="search" className="ej-bill-search" maxLength={80} placeholder="Search by order, service or garment" aria-label="Search your laundry orders" value={search} onChange={e=>setSearch(e.target.value)}/>}
-      {list.error?<ErrorNote error={list.error} retry={list.reload}/>:list.loading?<Loading/>:!rows.length ? <Empty title={query?'No matching orders':translate("No orders yet")}>{query?'Try a different service or order number.':translate("Your laundry history will show up here after your first drop-off.")}</Empty> : (
-        <ul className={retail?'history retail-history':'history'}>
-          {rows.map(o => (
-            <li key={o.id}>
-              <button onClick={() => go(`orders/${retail?'invoice':'slip'}/${o.id}`)}>
-                <span className="h-no">{o.order_no}{retail && <> · {rupees(o.amount)}</>}</span>
-                <span className="h-meta">{when(o.received_at, 'date')}, {o.service_name ? `${o.service_name}, ` : ''}{plural(o.clothes_count, 'piece')}{Number(o.weight_kg) > 0 ? `, ${kg(o.weight_kg)}` : ''}</span>
-                <span className="h-right"><StatusPill status={o.status} delivery={o.delivery_state} awaiting={isAwaiting(o)} /><PayPill o={o} /></span>
-              </button>
-              {retail && <div className="ej-order-links"><button onClick={()=>go('orders/slip/'+o.id)}>Laundry slip</button><button onClick={()=>go('orders/invoice/'+o.id)}>Bill &amp; invoice <Icon name="next" size={16}/></button></div>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {offset>0 && <Button block onClick={()=>setOffset(offset-30)}>Newer orders</Button>}
-      {offset+rows.length<total && <Button block onClick={()=>setOffset(offset+30)}>{translate("Show older orders")}</Button>}
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------ help */
-
-function Prices({home}:{home:Home}){
-  const retail=isCustomerHome(home);
-  const allowance=!retail && planOf(home).hosteler;
-  const services=home.services??[];
-  const standard=services.filter(s=>!s.garment_rates?.length);
-  const priced=services.filter(s=>s.garment_rates?.length);
-  function row(label:string,price:number,unit:string,note?:string){
-    return <div key={label} className="rate-row"><span>{label}{note && <small>{note}</small>}</span>
-      <b>{price?rupees(price):translate('Free')}<small>per {unit==='KG'?'kg':'piece'}</small></b></div>;
-  }
-  return <div className="st-page service-menu">
-    <h1>{translate('Services and prices')}</h1>
-    {retail && <p className="muted"><Icon name="clock" size={15}/> {home.info.counter_hours}</p>}
-    {!services.length && <Empty icon="shirt" title="No services available"/>}
-    {!!standard.length && <section className="rate-card">
-      <h2>{allowance?'Hostel plan':'Laundry services'}</h2>
-      {standard.map(s=>row(s.name,allowance && 'hosteler_rate' in s?Number(s.hosteler_rate):s.rate,s.unit,
-        allowance && 'uses_allowance' in s && s.uses_allowance && !retail?'Plan allowance up to '+kg(home.info.max_kg_per_order)+' per order':undefined))}
-    </section>}
-    {priced.map(s=><section key={s.id} className="rate-card">
-      <h2>{s.name}</h2>
-      {s.garment_rates?.map(g=>row(g.name,g.rate,'PIECE'))}
-    </section>)}
-    {home.info.express_enabled && <p>Express service · {rupees(home.info.express_fee)} per order</p>}
-  </div>;
-}
-
 function Help({ home }: { home: Home }) {
   const customer = isCustomerHome(home);
   const [, sub, orderId] = useRoute();
@@ -751,7 +699,7 @@ function Profile({ home, onSaved, onSignOut, user, onUser }: { home: Home; onSav
   const status: Record<string, string> = { ACTIVE: 'Approved', PENDING: 'Waiting for approval', REJECTED: 'Needs a fix', SUSPENDED: 'On hold' };
   return (
     <div className="st-page">
-      <div className="row-between"><h1>{translate("Profile")}</h1><LanguagePicker /><ThemePicker/></div>
+      <div className="profile-heading"><h1>{translate("Profile")}</h1><LanguagePicker /><ThemePicker/></div>
       <ProfilePhoto p={p} onSaved={onSaved} />
       <dl className="profile-card">
         <div><dt>{translate("Name")}</dt><dd>{p.name}</dd></div>
@@ -769,7 +717,6 @@ function Profile({ home, onSaved, onSignOut, user, onUser }: { home: Home; onSav
         <button onClick={() => go('me/password')}><Icon name="lock" /><span>{translate("Change password")}</span><Icon name="next" size={18} /></button>
         <button onClick={onSignOut} className="danger"><Icon name="logout" /><span>{translate("Sign out")}</span></button>
       </div>
-      <p className="muted small">{translate("Tip: in your browser menu, choose “Add to Home screen” to open Everjoy like an app.")}</p>
       {sub === 'edit' && <EditProfile p={p} close={() => back('me')} onSaved={() => { onSaved(); back('me'); }} />}
       {sub === 'password' && <Sheet title={translate("Change password")} onClose={() => back('me')} size="sm"><ChangePassword user={user} onDone={u => { onUser(u); back('me'); }} /></Sheet>}
     </div>
@@ -780,7 +727,7 @@ function CustomerAccount({ profile, user, onUser, onSaved, onSignOut, sub }: {
   profile:CustomerProfile; user:User; onUser:(u:User)=>void; onSaved:()=>void; onSignOut:()=>void; sub?:string;
 }) {
   return <div className="st-page">
-    <div className="row-between"><h1>{translate("Profile")}</h1><LanguagePicker /><ThemePicker/></div>
+    <div className="profile-heading"><h1>{translate("Profile")}</h1><LanguagePicker /><ThemePicker/></div>
     <ProfilePhoto p={profile} onSaved={onSaved}/>
     <dl className="profile-card">
       <div><dt>{translate("Name")}</dt><dd>{profile.name}</dd></div>
@@ -899,12 +846,12 @@ function ProfilePhoto({ p, onSaved }: { p: Student | CustomerProfile; onSaved: (
   };
   return (
     <div className="photo-row profile-photo">
-      <Avatar name={p.name} photo={p.photo} size={88} />
+      <Avatar name={p.name} photo={p.photo} size={64} />
       <div className="stack">
         {review==='REJECTED' && 'photo_reason' in p && <p role="alert"><b>Photo rejected</b> · {p.photo_reason}</p>}
         {locked ? <p className="muted small">{review==='PENDING'?'Photo submitted. Show your university ID at the counter for verification.':translate("Your photo is checked by the counter. To change it, ask at the counter.")}</p> : <>
           <p className="muted small">{customer ? translate("Profile photo (optional)") : review==='REJECTED' ? "Upload a new, clear face photo and ask staff to review it." : p.photo ? translate("Staff compare this with your face at the counter.") : translate("Add a clear photo of your face. Staff compare it with you at the counter.")}</p>
-          <PhotoSource disabled={busy} onPhoto={file => { void pick(file); }} />
+          <PhotoSource compact disabled={busy} onPhoto={file => { void pick(file); }} />
         </>}
       </div>
     </div>
