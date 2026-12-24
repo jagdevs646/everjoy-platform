@@ -14,6 +14,7 @@ export type Booking={
   id:number;user_id:number;name:string;mobile:string;address:string;lat:number|null;lng:number|null;
   pickup_day:string;pickup_time:string;pickup_end?:string|null;pickup_within?:number|null;instructions:string;service_id:number;service_name:string;
   state:'REQUESTED'|'ACCEPTED'|'LINKED'|'DISPATCHED';order_id:number|null;order_no:string|null;order_status:Order['status']|null;
+  pickup_collected_at?:string|null;
 };
 type Data={hours?:Hours & {open:boolean;timezone?:string;opensAt?:string;next?:{date:string;time:string}};addresses:Address[];rows:Booking[];today:string;lastDay:string};
 type Catalog=Pick<Service,'id'|'name'>[];
@@ -21,7 +22,8 @@ const path='/me/delivery';
 const label=(a:Address)=>[a.house,a.locality,a.city,a.postcode,a.landmark].filter(Boolean).join(', ');
 const dateLabel=(day:string)=>new Date(day+'T12:00:00Z').toLocaleDateString(uiLocale(),{timeZone:'UTC',weekday:'short',day:'numeric',month:'short'});
 export const tripTime=(b:Booking)=>(b.pickup_within?t('By')+' ':'')+dateLabel(b.pickup_day)+' · '+clock(b.pickup_time)+(b.pickup_end?' – '+clock(b.pickup_end):'');
-export const tripStatus=(b:Booking)=>b.state==='REQUESTED'?t('Awaiting confirmation'):b.state==='ACCEPTED'?t('Pickup confirmed'):
+export const tripStatus=(b:Booking)=>b.state==='REQUESTED'?t('Awaiting confirmation'):
+  b.state==='ACCEPTED'?(b.pickup_collected_at?t('Picked up · awaiting check-in'):t('Pickup confirmed')):
   b.state==='DISPATCHED'?t('Out for delivery'):b.order_status==='READY'?t('Ready for delivery'):b.order_status==='WASHING'?t('Washing'):t('Laundry received');
 
 function bookingStatus(hours:NonNullable<Data['hours']>){
@@ -68,7 +70,7 @@ export function HomeDelivery({services,profileAddress,estimate}:{services:Catalo
       <span>{b.service_name} · {b.order_no || tripTime(b)}</span>
       <small>{b.address}</small>
       {b.order_id ? <button className="delivery-link" onClick={()=>go('slip/'+b.order_id)}>{t('Open slip')}</button> :
-        <button className="delivery-link" disabled={busy} onClick={()=>cancel(b)}>{t('Cancel pickup')}</button>}
+        !b.pickup_collected_at && <button className="delivery-link" disabled={busy} onClick={()=>cancel(b)}>{t('Cancel pickup')}</button>}
     </div>)}
     {(error || list.error) && <ErrorNote error={error || list.error!} retry={list.reload}/>}
     {!pending && (services.length ? <button className="pickup-action" onClick={book}>

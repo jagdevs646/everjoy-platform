@@ -172,7 +172,7 @@ function CustomerProfile({selected,close,openOrder,admin}:{admin:boolean;selecte
   </div></Sheet>;
 }
 
-export function RetailCounter({initialCustomer,bookings,settings,services,onCreated,openOrder}:{initialCustomer?:Customer;bookings:boolean;openOrder:(id:number)=>void;settings:OpsSettings;services:Service[];onCreated:(o:Order)=>void}) {
+export function RetailCounter({initialCustomer,bookings,tripRevision,settings,services,onCreated,openOrder}:{initialCustomer?:Customer;bookings:boolean;tripRevision:number;openOrder:(id:number)=>void;settings:OpsSettings;services:Service[];onCreated:(o:Order)=>void}) {
   const [account,setAccount]=useState<Customer['account_type']>('CUSTOMER');
   const [customer,setCustomer]=useState<Customer|null>(initialCustomer ?? null);
   const [booking,setBooking]=useState<Booking>();
@@ -182,7 +182,7 @@ export function RetailCounter({initialCustomer,bookings,settings,services,onCrea
   };
   return <div className="sf-page">
     <div className="row-between"><h1>{bookings?"Bookings":translate("New order")}</h1>{customer && <Button size="sm" onClick={()=>{setCustomer(null);setBooking(undefined);}}>{bookings?"Back to bookings":translate("Change customer")}</Button>}</div>
-    {bookings && !customer && <DeliveryQueue openOrder={openOrder} receive={async b=>{
+    {bookings && !customer && <DeliveryQueue openOrder={openOrder} revision={tripRevision} receive={async b=>{
       const c=await api<Customer>('/ops/customers/'+b.user_id);
       setBooking(b);setCustomer(c);setAccount('CUSTOMER');
     }}/>}

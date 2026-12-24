@@ -217,7 +217,7 @@ async function assignedTrip(user:AuthUser, req:Request, path:string) {
     if(['/ops/delivery','/ops/delivery/summary','/ops/sign-rules'].includes(path)) return true;
   } else {
     if(!has(user,'edit')) return false;
-    if(/^\/ops\/delivery\/\d+$/.test(path)) return ['ACCEPT','DISPATCH'].includes(req.body?.action);
+    if(/^\/ops\/delivery\/\d+$/.test(path)) return ['ACCEPT','DISPATCH','COLLECT','ADD_DELIVERY'].includes(req.body?.action);
   }
   const match = /^\/ops\/orders\/(\d+)(?:\/(confirm|confirm-request|deliver))?$/.exec(path);
   if(!match || (read(req)?!!match[2]:!match[2])) return false;

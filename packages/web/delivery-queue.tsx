@@ -3,7 +3,7 @@ import { lazy, Suspense, useState } from 'react';
 import { api } from './api';
 import { Booking, tripStatus, tripTime } from './delivery';
 import { translate as t } from './i18n';
-import { useFormAction, useLoad } from './lib';
+import { rupees, useFormAction, useLoad } from './lib';
 import { Button, ErrorNote, Field, Loading, Switch } from './ui';
 
 export function CustomerAccess({id}:{id:number}){
@@ -24,9 +24,15 @@ export function CustomerAccess({id}:{id:number}){
 }
 
 const TripMap=lazy(()=>import('./trip-map'));
-type AssignedBooking = Booking & { assigned_to:number|null; assigned_name:string|null };
+type TripDelivery = {
+  order_id:number; order_no:string; service_name:string|null; baskets:string|null;
+  paired:0|1; status:'READY'|'DELIVERED'; payment_status:string; amount:number;
+};
+type AssignedBooking = Booking & {
+  assigned_to:number|null; assigned_name:string|null; can_collect_payment:boolean; same_trip_deliveries:TripDelivery[];
+};
 type Driver = { id:number; name:string };
-export function DeliveryQueue({receive,openOrder}:{receive?:(b:Booking)=>Promise<void>;openOrder:(id:number)=>void}){
+export function DeliveryQueue({receive,openOrder,revision}:{receive?:(b:Booking)=>Promise<void>;openOrder:(id:number)=>void;revision:number}){
 
   const {driver,can} = useEmployee();
   const canAssign = !driver && can('approve','delivery');
@@ -36,15 +42,15 @@ export function DeliveryQueue({receive,openOrder}:{receive?:(b:Booking)=>Promise
   const [filter,setFilter]=useState('ALL');
   const [offset,setOffset]=useState(0);
   const {busy,error,submit}=useFormAction();
-  const list=useLoad(()=>api<{rows:AssignedBooking[];total:number}>('/ops/delivery?offset='+offset+'&filter='+filter),[offset,filter],{every:10000});
+  const list=useLoad(()=>api<{rows:AssignedBooking[];total:number}>('/ops/delivery?offset='+offset+'&filter='+filter),[offset,filter,revision],{every:10000});
   const total=list.data?.total || 0;
   async function assign(id:number, user_id:number|null){
     await submit(()=>api('/ops/delivery/'+id+'/assign',{method:'PUT',body:{user_id}}),t('Assignment saved'));
     await list.reload();
   }
-  async function act(b:Booking,action:'CANCEL'|'ACCEPT'|'DISPATCH'){
+  async function act(b:Booking,action:'CANCEL'|'ACCEPT'|'DISPATCH'|'COLLECT'|'ADD_DELIVERY',orderId?:number){
     if(action==='CANCEL' && !window.confirm(t('Cancel this pickup?'))) return;
-    await submit(()=>api('/ops/delivery/'+b.id,{body:{action}}));
+    await submit(()=>api('/ops/delivery/'+b.id,{body:{action,orderId}}));
     await list.reload();
   }
   if(!list.data) return list.error?<ErrorNote error={list.error} retry={list.reload}/>:<Loading/>;
@@ -63,7 +69,8 @@ export function DeliveryQueue({receive,openOrder}:{receive?:(b:Booking)=>Promise
           <p>{b.address}</p>
           {canAssign && drivers.data ?
             <Field label="Delivery staff" hint={!drivers.data.rows.length?'Assign delivery staff to this location in Team & access.':undefined}>
-              <select disabled={busy} value={b.assigned_to ?? ''} onChange={e=>assign(b.id,Number(e.target.value)||null)}>
+              <select disabled={busy || b.same_trip_deliveries?.some(o=>o.paired && o.status==='READY')}
+                value={b.assigned_to ?? ''} onChange={e=>assign(b.id,Number(e.target.value)||null)}>
                 <option value="">Unassigned</option>
                 {b.assigned_to && !drivers.data.rows.some(d=>d.id===b.assigned_to) &&
                   <option disabled value={b.assigned_to}>{b.assigned_name || 'Unavailable'}</option>}
@@ -77,11 +84,34 @@ export function DeliveryQueue({receive,openOrder}:{receive?:(b:Booking)=>Promise
           </div>
           {trip===b.id && b.lat!=null && b.lng!=null && <Suspense fallback={<p>Loading map…</p>}><TripMap lat={b.lat} lng={b.lng}/></Suspense>}
           <p>{b.service_name}{b.instructions && ' · '+b.instructions}</p>
+          {!!b.same_trip_deliveries?.length && <section className="same-trip-deliveries" aria-label={t('Deliver on this pickup')}>
+            <h3>{t('Deliver on this pickup')}</h3>
+            <ul>{b.same_trip_deliveries.map(order=>{
+              const due=order.payment_status==='DUE';
+              const paymentBlocked=due && !!b.assigned_to && !b.can_collect_payment;
+              return <li key={order.order_id}>
+                <div><b>{order.order_no}</b>
+                  <small>{[order.service_name,order.baskets&&t('Card {value1}',{value1:order.baskets})].filter(Boolean).join(' · ')}</small>
+                  {due && <small>{t('Balance due')} {rupees(order.amount)}
+                    {paymentBlocked && ' · '+t('Settle at the counter before dispatch')}</small>}
+                </div>
+                {order.status==='DELIVERED' ? <span className="pill">{t('Delivered')}</span> :
+                  order.paired ? (driver || can('orders')) && <Button size="sm" icon="check" onClick={()=>openOrder(order.order_id)}>{t('Hand over')}</Button> :
+                  can('edit') && b.state==='ACCEPTED' && b.assigned_to && <Button size="sm" icon="truck"
+                    disabled={busy || paymentBlocked} onClick={()=>act(b,'ADD_DELIVERY',order.order_id)}>{t('Take for delivery')}</Button>}
+              </li>;
+            })}</ul>
+            {b.state==='REQUESTED' && <small>{t('Confirm the pickup before adding a delivery.')}</small>}
+            {b.state==='ACCEPTED' && !b.assigned_to && <small>{t('Assign a driver before adding a delivery.')}</small>}
+          </section>}
           <div className="delivery-actions">
             {can('edit') && b.state==='REQUESTED' && <Button tone="primary" disabled={busy} onClick={()=>act(b,'ACCEPT')}>{t('Confirm pickup')}</Button>}
             {receive && b.state==='ACCEPTED' && <Button tone="primary" disabled={busy} onClick={()=>submit(()=>receive(b))}>{t('Receive laundry')}</Button>}
-            {driver && b.state==='ACCEPTED' && <p>Bring the laundry to the counter for check-in.</p>}
-            {!driver && can('edit') && !b.order_id && <Button disabled={busy} onClick={()=>act(b,'CANCEL')}>{t('Cancel pickup')}</Button>}
+            {b.state==='ACCEPTED' && b.assigned_to && !b.pickup_collected_at && can('edit') && <Button size="sm"
+              disabled={busy} onClick={()=>act(b,'COLLECT')}>{t('Confirm laundry collected')}</Button>}
+            {driver && b.state==='ACCEPTED' && <p>{t('Bring the laundry to the counter for check-in.')}</p>}
+            {!driver && can('edit') && !b.order_id && !b.pickup_collected_at &&
+              <Button disabled={busy} onClick={()=>act(b,'CANCEL')}>{t('Cancel pickup')}</Button>}
             {can('edit') && b.state==='LINKED' && b.order_status==='READY' && <Button tone="primary" disabled={busy} onClick={()=>act(b,'DISPATCH')}>{t('Send for delivery')}</Button>}
             {b.order_id && (driver ? b.state==='DISPATCHED' : can('orders')) && <Button onClick={()=>{openOrder(b.order_id!);}}>{b.state==='DISPATCHED'?t('Hand over'):t('Open order')}</Button>}
           </div>

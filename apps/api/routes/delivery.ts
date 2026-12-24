@@ -5,9 +5,9 @@ import { z } from 'zod';
 import { db, insertId, logActivity, notify } from '../db.js';
 import { checkIntakeLocation } from '../workspaces.js';
 import { currentWorkspace, workspaceId } from '../workspace-context.js';
-import { handle, HttpError, nowIso, parse, zId, zText, dayKey, addDays, localDateTimeIso } from '../util.js';
-import { type AuthedRequest, requireRole } from '../auth.js';
-import { has } from '../access.js';
+import { awaitingSql, handle, HttpError, nowIso, parse, zId, zText, dayKey, addDays, localDateTimeIso } from '../util.js';
+import { type AuthUser, type AuthedRequest, requireRole } from '../auth.js';
+import { has, readEmployee } from '../access.js';
 import { getSettings, listServices, type Settings } from '../rules.js';
 import { customerAccess, deliveryAllowed } from '../delivery.js';
 
@@ -27,6 +27,58 @@ const days = () => ({today:dayKey(),lastDay:addDays(dayKey(),14)});
 const active = `FROM home_bookings b JOIN users u ON u.id=b.user_id LEFT JOIN orders o ON o.id=b.order_id
   WHERE b.state!='CANCELLED' AND (b.order_id IS NULL OR (o.status IN ('RECEIVED','WASHING','READY') AND o.deleted_at IS NULL))`;
 const fields = 'b.*,o.status AS order_status,o.order_no,u.name,u.mobile';
+const pendingPickup = "state IN ('REQUESTED','ACCEPTED')";
+const hasDelivery = `EXISTS (SELECT 1 FROM home_bookings trip JOIN orders ready ON ready.id=trip.order_id
+  WHERE trip.pickup_booking_id=b.id AND trip.state='DISPATCHED' AND ready.status='READY' AND ready.deleted_at IS NULL)`;
+const combinedOrders = `FROM home_bookings p JOIN orders o ON o.student_id=p.user_id AND o.workspace_id=p.workspace_id
+  LEFT JOIN home_bookings carry ON carry.order_id=o.id`;
+const eligibleDelivery = `p.${pendingPickup} AND p.pickup_collected_at IS NULL AND o.status='READY'
+  AND o.deleted_at IS NULL AND NOT ${awaitingSql('o.')} AND o.received_at<=p.created_at
+  AND (carry.id IS NULL OR (carry.state='LINKED' AND carry.address=p.address
+    AND (carry.assigned_to IS NULL OR carry.assigned_to=p.assigned_to)))`;
+type ReadyDelivery = {
+  pickup_id:number; order_id:number; order_no:string; service_name:string|null; baskets:string|null;
+  paired:0|1; status:string; payment_status:string; amount:number;
+};
+type PickupTrip = {
+  id:number; state:string; assigned_to:number|null; user_id:number; order_id:number|null;
+  pickup_booking_id:number|null; pickup_collected_at:string|null; address:string; lat:number|null; lng:number|null;
+  pickup_day:string; pickup_time:string; pickup_end:string|null; pickup_within:number|null;
+  service_id:number; service_name:string;
+};
+
+async function driverCanCollectPayment(driver:number) {
+  const employee = await readEmployee(driver);
+  return employee?.status==='ACTIVE' && employee.permissions.includes('billing');
+}
+
+async function addDelivery(pickup:PickupTrip, orderId:number, user:AuthUser) {
+  if(pickup.state!=='ACCEPTED' || !pickup.assigned_to || pickup.pickup_collected_at)
+    throw new HttpError(409,'Confirm the pickup and assign a driver before adding a delivery.');
+  const order = await db.get<{order_no:string; service_id:number|null; service_name:string|null; payment_status:string; delivery_id:number|null}>(
+    `SELECT o.order_no,o.service_id,o.service_name,o.payment_status,carry.id AS delivery_id
+     ${combinedOrders} WHERE p.id=? AND o.id=? AND ${eligibleDelivery}`,[pickup.id,orderId]);
+  if(!order) throw new HttpError(409,'This order is no longer available to deliver with this pickup.');
+  if(order.payment_status==='DUE' && !await driverCanCollectPayment(pickup.assigned_to))
+    throw new HttpError(409,'Settle the balance at the counter before adding this delivery.');
+  const schedule = [pickup.assigned_to,pickup.id,pickup.pickup_day,pickup.pickup_time,pickup.pickup_end,pickup.pickup_within];
+  if(order.delivery_id){
+    const result = await db.run(`UPDATE home_bookings SET state='DISPATCHED',assigned_to=?,pickup_booking_id=?,
+      pickup_day=?,pickup_time=?,pickup_end=?,pickup_within=?
+      WHERE workspace_id=? AND id=? AND state='LINKED' AND (assigned_to IS NULL OR assigned_to=?)`,
+      [...schedule,workspaceId(),order.delivery_id,pickup.assigned_to]);
+    if(!result.changes) throw new HttpError(409,'This delivery has changed. Please refresh.');
+  } else {
+    await db.run(`INSERT INTO home_bookings(workspace_id,user_id,address,lat,lng,instructions,service_id,service_name,
+      state,order_id,created_at,assigned_to,pickup_booking_id,pickup_day,pickup_time,pickup_end,pickup_within)
+      VALUES(?,?,?,?,?,'',?,?,'DISPATCHED',?,?,?,?,?,?,?,?)`,
+      [workspaceId(),pickup.user_id,pickup.address,pickup.lat,pickup.lng,order.service_id??pickup.service_id,
+        order.service_name??pickup.service_name,orderId,nowIso(),...schedule]);
+  }
+  await logActivity(user.id,'DELIVERY_ADDED_TO_PICKUP','home_booking',pickup.id,order.order_no);
+  await notify(pickup.user_id, order.order_no+' is out for delivery',
+    'We’ll bring your finished laundry when we collect your new pickup. Have your digital slip ready.',orderId);
+}
 function storeHours(settings:Settings){
   if(currentWorkspace().kind!=='RETAIL') return;
   const {store_open,store_close,store_days}=settings;
@@ -143,9 +195,18 @@ router.put('/ops/delivery/:id/assign',handle(async(req,res)=>{
   const id=parse(zId,req.params.id);
   const driver=parse(zId.nullable(),req.body.user_id);
   if(driver && !await db.get(drivers+' AND u.id=?',[workspaceId(),driver])) throw new HttpError(400,'Choose an active driver at this location.');
-  const result=await db.run("UPDATE home_bookings SET assigned_to=? WHERE workspace_id=? AND id=? AND state IN ('REQUESTED','ACCEPTED','LINKED','DISPATCHED')",[driver,workspaceId(),id]);
-  if(!result.changes) throw new HttpError(404,'No active booking found.');
-  await logActivity(actor(req).id,'DRIVER_ASSIGNED','booking',id,String(driver));
+  await db.tx(async()=>{
+    await db.lockRow('home_bookings',id);
+    const trip=await db.get<PickupTrip>("SELECT * FROM home_bookings WHERE id=? AND state!='CANCELLED'",[id]);
+    if(!trip) throw new HttpError(404,'No active booking found.');
+    if(driver===trip.assigned_to) return;
+    if(await db.get(`SELECT b.id FROM home_bookings b WHERE b.id=? AND
+      ((b.${pendingPickup} AND ${hasDelivery}) OR b.pickup_booking_id IN
+        (SELECT id FROM home_bookings WHERE ${pendingPickup}))`,[id]))
+      throw new HttpError(409,'Finish the attached delivery before changing the driver for this trip.');
+    await db.run('UPDATE home_bookings SET assigned_to=? WHERE workspace_id=? AND id=?',[driver,workspaceId(),id]);
+    await logActivity(actor(req).id,'DRIVER_ASSIGNED','booking',id,String(driver));
+  });
   res.json({ok:true});
 }));
 const mine=(req:unknown)=>actor(req).employee?.role_name==='DELIVERY_STAFF'?' AND b.assigned_to='+Number(actor(req).id):'';
@@ -158,10 +219,27 @@ router.get('/ops/delivery/summary',handle(async(req,res)=>{
 router.get('/ops/delivery',handle(async(req,res)=>{
   const offset=parse(z.coerce.number().int().nonnegative().default(0),req.query.offset);
   const filter=parse(z.enum(['ALL','FREE','OUT']).default('ALL'),req.query.filter);
-  const where=active+mine(req)+(filter==='FREE'?' AND b.assigned_to IS NULL':filter==='OUT'?" AND b.state='DISPATCHED'":'');
-  const rows=await db.all(`SELECT b.assigned_to,(SELECT name FROM users WHERE id=b.assigned_to) AS assigned_name,${fields} ${where} ORDER BY b.pickup_day,b.pickup_time,b.id LIMIT 30 OFFSET ?`,[offset]);
+  const grouped = ` AND NOT EXISTS (SELECT 1 FROM home_bookings p WHERE p.id=b.pickup_booking_id AND p.${pendingPickup})`;
+  const where=active+mine(req)+grouped+
+    (filter==='FREE'?' AND b.assigned_to IS NULL':filter==='OUT'?` AND (b.state='DISPATCHED' OR (b.${pendingPickup} AND ${hasDelivery}))`:'');
+  const rows=await db.all<PickupTrip>(`SELECT (SELECT name FROM users WHERE id=b.assigned_to) AS assigned_name,${fields}
+    ${where} ORDER BY b.pickup_day,b.pickup_time,b.id LIMIT 30 OFFSET ?`,[offset]);
   const count=await db.get(`SELECT COUNT(*) AS n ${where}`);
-  res.json({rows,total:Number(count?.n)});
+  const pickupIds=rows.filter(b=>b.state==='REQUESTED'||b.state==='ACCEPTED').map(b=>b.id);
+  const deliveries=pickupIds.length ? await db.all<ReadyDelivery>(`SELECT p.id AS pickup_id,o.id AS order_id,o.order_no,
+    o.service_name,COALESCE(o.basket_cards,o.tag_no) AS baskets,o.status,o.payment_status,o.amount,
+    CASE WHEN carry.pickup_booking_id=p.id THEN 1 ELSE 0 END AS paired
+    ${combinedOrders} WHERE p.id IN (${pickupIds.map(()=>'?').join(',')})
+    AND ((${eligibleDelivery}) OR (carry.pickup_booking_id=p.id AND o.status IN ('READY','DELIVERED') AND o.deleted_at IS NULL))
+    ORDER BY o.received_at,o.id`,pickupIds) : [];
+  const dueDrivers=[...new Set(rows.filter(row=>row.assigned_to && deliveries.some(d=>d.pickup_id===row.id && d.payment_status==='DUE'))
+    .map(row=>row.assigned_to!))];
+  const canCollect=new Set((await Promise.all(dueDrivers.map(async id=>await driverCanCollectPayment(id)?id:null))).filter(Boolean));
+  res.json({
+    rows:rows.map(row=>({...row,can_collect_payment:canCollect.has(row.assigned_to),
+      same_trip_deliveries:deliveries.filter(d=>d.pickup_id===row.id)})),
+    total:Number(count?.n),
+  });
 }));
 
 // A disabled workspace can still complete or cancel outstanding trips.
@@ -169,21 +247,39 @@ router.post(['/me/delivery/bookings/:id','/ops/delivery/:id'],handle(async(req,r
   const id=parse(zId,req.params.id);
   const user=actor(req);
   const own=user.role==='STUDENT';
-  const {action}=parse(z.object({action:z.enum(['ACCEPT','CANCEL','DISPATCH'])}),req.body);
+  const {action,orderId}=parse(z.object({
+    action:z.enum(['ACCEPT','CANCEL','DISPATCH','COLLECT','ADD_DELIVERY']),orderId:zId.optional(),
+  }),req.body);
   if(own && action!=='CANCEL') throw new HttpError(403,'Staff only.');
   await db.tx(async()=>{
     if(own) await allowed(req);
-    const b=await db.get<{user_id:number;order_id:number|null}>('SELECT user_id,order_id FROM home_bookings WHERE id=?',[id]);
-    if(!b || (own && b.user_id!==user.id)) throw new HttpError(404,'Booking not found.');
+    const before=await db.get<PickupTrip>('SELECT * FROM home_bookings WHERE id=?',[id]);
+    const deliveryStaff=user.employee?.role_name==='DELIVERY_STAFF';
+    const canAct=(b:PickupTrip|undefined):b is PickupTrip=>!!b && (!own || b.user_id===user.id) &&
+      (!deliveryStaff || b.assigned_to===user.id);
+    if(!canAct(before)) throw new HttpError(404,'Booking not found.');
+    const lockedOrder=action==='ADD_DELIVERY'?parse(zId,orderId):action==='DISPATCH'?before.order_id:null;
+    if(lockedOrder) await db.lockRow('orders',lockedOrder);
+    await db.lockRow('home_bookings',id);
+    const b=await db.get<PickupTrip>('SELECT * FROM home_bookings WHERE id=?',[id]);
+    if(!canAct(b)) throw new HttpError(404,'Booking not found.');
+    if(action==='ADD_DELIVERY') return addDelivery(b,lockedOrder!,user);
+    if(action==='COLLECT'){
+      if(b.state!=='ACCEPTED' || !b.assigned_to) throw new HttpError(409,'Confirm and assign this pickup first.');
+      if(!b.pickup_collected_at){
+        await db.run('UPDATE home_bookings SET pickup_collected_at=? WHERE workspace_id=? AND id=?',[nowIso(),workspaceId(),id]);
+        await logActivity(user.id,'PICKUP_COLLECTED','home_booking',id);
+      }
+      return;
+    }
     const next={ACCEPT:'ACCEPTED',CANCEL:'CANCELLED',DISPATCH:'DISPATCHED'}[action];
-    const condition={ACCEPT:"state='REQUESTED'",CANCEL:"state IN ('REQUESTED','ACCEPTED')",DISPATCH:"state='LINKED'"}[action];
+    const condition={ACCEPT:"state='REQUESTED'",CANCEL:`${pendingPickup} AND pickup_collected_at IS NULL`,DISPATCH:"state='LINKED'"}[action];
     if(action==='DISPATCH'){
-      if(!b.order_id) throw new HttpError(409,'No order received.');
-      await db.lockRow('orders',b.order_id);
+      if(!b.order_id || b.order_id!==lockedOrder) throw new HttpError(409,'No order received. Please refresh.');
       if(!await db.get("SELECT id FROM orders WHERE id=? AND status='READY' AND deleted_at IS NULL",[b.order_id]))
         throw new HttpError(409,'Laundry must be ready first.');
     }
-    const result=await db.run(`UPDATE home_bookings SET state=? WHERE workspace_id=? AND id=? AND user_id=? AND ${condition}${user.employee?.role_name==='DELIVERY_STAFF'?' AND assigned_to='+Number(user.id):''}`,
+    const result=await db.run(`UPDATE home_bookings SET state=? WHERE workspace_id=? AND id=? AND user_id=? AND ${condition}`,
       [next,workspaceId(),id,b.user_id]);
     if(!result.changes) throw new HttpError(409,'This booking has changed. Please refresh.');
     await logActivity(user.id,'BOOKING_'+next,'home_booking',id);

@@ -101,7 +101,7 @@ export function OrderSheet({ initialChat=false,queueRemaining,onHandedOver,id, c
           </div>
           <StudentLine o={o} />
           {chatAllowed && <div><Button icon="chat" onClick={()=>setMode('chat')}>Order messages</Button></div>}
-          <RequestPayment key={o.id} refresh={d.reload} o={o}/>
+          {!driver && <RequestPayment key={o.id} refresh={d.reload} o={o}/>}
           {o.payment_status === 'DUE' && <p className="order-balance">{translate("Balance due")}{" "}<b>{rupees(o.amount)}</b></p>}
           {!!o.items?.length && <InvoiceSummary quote={{items:o.items, amount:o.amount, subtotal:o.subtotal ?? o.amount,
             express_fee:o.express_fee ?? 0, gst_rate:o.gst_rate ?? 0, gst_amount:o.gst_amount ?? 0}}/>}
@@ -123,7 +123,12 @@ export function OrderSheet({ initialChat=false,queueRemaining,onHandedOver,id, c
           )}
           {o.note && <p className="note-line"><Icon name="tag" size={16} />{o.note}</p>}
           {o.cancel_reason && <p className="note-line bad"><Icon name="x" size={16} />{o.cancel_reason}</p>}
-          {isOpen(o) && (
+          {driver && o.status==='READY' && (
+            <Button tone="primary" size="lg" block icon="check"
+              disabled={!can('edit') || (o.payment_status==='DUE' && !can('billing'))}
+              onClick={()=>setMode('handover')}>{translate("Hand over to")}{" "}{person}</Button>
+          )}
+          {!driver && isOpen(o) && (
             <>
               {isAwaiting(o) && <p className="lane-note"><Icon name="lock" size={18} />{translate("The")}{" "}{person}{" "}{translate("still needs to confirm the drop-off")}{o.dropoff_ack === 'DISPUTED' ? translate(" and has reported a problem") : ''}{translate(". Once confirmed, the order can move on.")}</p>}
               <div className="status-row" role="group" aria-label={translate("Change status")}>
@@ -201,6 +206,7 @@ export function StudentLine({ o, photoSize = 44 }: { o: Pick<Order, 'student_nam
  */
 export function HandOver({ o, payFirst, onDone, onCancel, isAdmin, refresh }: { refresh?:()=>void; o: Order & Partial<InvoiceQuote>; payFirst: boolean; onDone: (o: Order) => void; onCancel?: () => void; isAdmin?: boolean }) {
   const rules = useSignRules();
+  const {driver} = useEmployee();
   const [count, setCount] = useState(String(o.clothes_count));
   const [note, setNote] = useState('');
   const [verified,setVerified]=useState(false);
@@ -258,7 +264,7 @@ export function HandOver({ o, payFirst, onDone, onCancel, isAdmin, refresh }: { 
           <b>{translate("Collect")}{" "}{rupees(o.amount)}{payFirst ? translate(" before handing over") : ''}</b>
           <Segmented label={translate("Payment method")} value={method} onChange={m=>{setMethod(m);setVerified(false)}} options={[{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }]} />
           {method === 'UPI' && <>
-            <RequestPayment refresh={refresh} o={o}/>
+            {!driver && <RequestPayment refresh={refresh} o={o}/>}
             {o.account_tag==='retail' && <Switch label="Credit verified in merchant account" checked={verified} onChange={setVerified}/>}
             <UpiQr amount={o.amount} note={o.order_no} size={180} hint={translate("Verify the credit in the merchant account before confirming payment from the {value1}.", { value1: person })} />
             <input value={ref} onChange={e => setRef(e.target.value)} placeholder={translate("UPI ref / last 4 digits (optional)")} aria-label={translate("UPI reference")} />

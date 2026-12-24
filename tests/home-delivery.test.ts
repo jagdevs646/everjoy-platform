@@ -201,6 +201,85 @@ it('protects saved addresses, snapshots each trip and handles cancellation, inta
   expect((await admin.get(ops).set(retail)).body.total).toBe(0);
 });
 
+it('adds ready counter orders to the assigned pickup while keeping both handovers independent',async()=>{
+  const serviceId=(await a.get('/api/me/home')).body.services.find((s:any)=>s.unit==='KG').id;
+  const addressId=(await a.post(me+'/addresses').set(retail).send(addr).expect(200)).body.id;
+  const counter='/api/ops/retail';
+  async function intake(client:typeof a,mobile:string,paidNow:boolean){
+    const {code}=(await client.get('/api/me/retail/qr').expect(200)).body;
+    const {customerProof}=(await admin.post(counter+'/scan').set(retail).send({code}).expect(200)).body;
+    return (await admin.post(counter+'/orders').set(retail).send({...person,mobile,customerProof,
+      items:[{serviceId,weightKg:1,clothesCount:3}],paymentMode:'CASH',paidNow}).expect(201)).body.id as number;
+  }
+  const ready=await intake(a,person.mobile,true);
+  async function previousHomeOrder(savedAddress:number){
+    const {id:previous}=(await a.post(me+'/bookings').set(retail)
+      .send({...pickup,addressId:savedAddress,serviceId}).expect(201)).body;
+    await admin.post(ops+'/'+previous).set(retail).send({action:'ACCEPT'}).expect(200);
+    return (await admin.post(counter+'/orders').set(retail).send({...person,bookingId:previous,
+      items:[{serviceId,weightKg:1,clothesCount:3}],paymentMode:'CASH',paidNow:false}).expect(201)).body.id as number;
+  }
+  const unpaid=await previousHomeOrder(addressId);
+  const workAddress=(await a.post(me+'/addresses').set(retail).send({...addr,label:'Work',house:'98B'}).expect(200)).body.id;
+  const differentDestination=await previousHomeOrder(workAddress);
+  const washing=await intake(a,person.mobile,true);
+  const other=await intake(b,'9000000101',true);
+  await admin.post('/api/ops/orders/status').set(retail).send({ids:[ready,unpaid,other,differentDestination],status:'READY'}).expect(200);
+  await admin.post('/api/ops/orders/status').set(retail).send({ids:[washing],status:'WASHING'}).expect(200);
+
+  const driver=request.agent(app);
+  const password='courier-temp-26';
+  const loginId='courier-combined-trip';
+  const {id:driverId}=(await admin.post('/api/admin/staff').set(retail)
+    .send({name:'Combined Trip Courier',loginId,password,workspaces:[2]}).expect(201)).body;
+  await admin.put('/api/admin/staff/'+driverId+'/access').set(retail).send({role_name:'DELIVERY_STAFF',workspaces:[2]}).expect(200);
+  await signInStaff(driver,loginId,password);
+  await driver.post('/api/auth/password').set(retail).send({current:password,next:'courier-live-test-26'}).expect(200);
+
+  const {id}=(await a.post(me+'/bookings').set(retail).send({...pickup,addressId,serviceId}).expect(201)).body;
+  const path=ops+'/'+id;
+  const orderPath=(orderId:number)=>'/api/ops/orders/'+orderId;
+  const act=(action:string,orderId?:number)=>driver.post(path).set(retail).send({action,orderId});
+  const queue=async(filter='ALL')=>(await driver.get(ops+'?filter='+filter).set(retail).expect(200)).body;
+  expect((await queue()).rows).toEqual([]);
+  await act('ADD_DELIVERY',ready).expect(404);
+  await admin.put(path+'/assign').set(retail).send({user_id:driverId}).expect(200);
+  await driver.get(orderPath(ready)).set(retail).expect(403);
+  const candidates=(await queue()).rows[0].same_trip_deliveries;
+  expect(candidates.map((o:{order_id:number})=>o.order_id).sort()).toEqual([ready,unpaid].sort());
+  await act('ADD_DELIVERY',ready).expect(409);
+  await act('ACCEPT').expect(200);
+  await act('ADD_DELIVERY',other).expect(409);
+  await act('ADD_DELIVERY',washing).expect(409);
+  await act('ADD_DELIVERY',differentDestination).expect(409);
+  await act('ADD_DELIVERY',unpaid).expect(409);
+  await admin.post(orderPath(unpaid)+'/pay').set(retail).send({method:'CASH'}).expect(200);
+  await a.post(me+'/bookings/'+id).set(retail).send({action:'ADD_DELIVERY',orderId:ready}).expect(403);
+  await act('ADD_DELIVERY',ready).expect(200);
+  await act('ADD_DELIVERY',ready).expect(409);
+  await act('ADD_DELIVERY',unpaid).expect(200);
+  await admin.put(path+'/assign').set(retail).send({user_id:null}).expect(409);
+  expect((await queue('OUT')).rows).toMatchObject([{id,state:'ACCEPTED',same_trip_deliveries:[
+    {order_id:ready,paired:1,status:'READY'},{order_id:unpaid,paired:1,status:'READY'},
+  ]}]);
+
+  const handOver=(orderId:number)=>driver.post(orderPath(orderId)+'/deliver').set(retail).send({returnedCount:3}).expect(200);
+  await handOver(ready);
+  expect((await queue()).rows[0]).toMatchObject({state:'ACCEPTED',pickup_collected_at:null});
+  await act('COLLECT').expect(200);
+  await a.post(me+'/bookings/'+id).set(retail).send({action:'CANCEL'}).expect(409);
+  expect((await driver.get(orderPath(unpaid)).set(retail).expect(200)).body.status).toBe('READY');
+  const {body:received}=await admin.post(counter+'/orders').set(retail).send({...person,bookingId:id,
+    items:[{serviceId,weightKg:1,clothesCount:3}],paymentMode:'CASH',paidNow:false}).expect(201);
+  expect(received.delivery_state).toBe('LINKED');
+  expect((await queue('OUT')).rows).toMatchObject([{order_id:unpaid,state:'DISPATCHED'}]);
+  await handOver(unpaid);
+  expect((await queue('OUT')).rows).toEqual([]);
+  for(const remaining of [washing,received.id,other,differentDestination]){
+    await admin.post(orderPath(remaining)+'/cancel').set(retail).send({reason:'Test order cleanup'}).expect(200);
+  }
+});
+
 it('checks customer IDs and protects staff escalation and account lifecycle',async()=>{
   const staff=request.agent(app);
   await db.run("INSERT INTO staff_workspaces(user_id,workspace_id) SELECT id,2 FROM users WHERE login_id='STAFF1'");

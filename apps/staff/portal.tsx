@@ -169,12 +169,12 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
           newOrder={canReceive ? ()=>go('counter') : undefined}/>}
         {bookings && !canReceive && <section className="sf-page">
           <h1>{driver ? 'My pickups and deliveries' : 'Bookings'}</h1>
-          <DeliveryQueue openOrder={setOrderId}/>
+          <DeliveryQueue openOrder={setOrderId} revision={issueVersion}/>
         </section>}
         {canReceive && (page === 'counter' || bookings) && retail && (retailOrder ? <Created o={retailOrder} onNext={()=>setRetailOrder(null)} onOpen={()=>setOrderId(retailOrder.id)}/> :
           !s ? sum.error ? <ErrorNote error={sum.error} retry={sum.reload}/> : <Loading/> :
-          <RetailCounter initialCustomer={intake?.customer} key={page} bookings={bookings} openOrder={setOrderId} settings={s.settings} services={s.services} onCreated={order=>{setIntake(undefined);setRetailOrder(order);refresh();}}/>)}
-        {canReceive && (page === 'counter' || bookings) && !retail && (s ? <Counter initialStudent={intake?.student} key={page} session={s.office_session} preferred={s.preferred_office} staffId={user.id} bookings={bookings} settings={s.settings} services={s.services} offices={s.laundry_offices ?? []}
+          <RetailCounter initialCustomer={intake?.customer} key={page} bookings={bookings} tripRevision={issueVersion} openOrder={setOrderId} settings={s.settings} services={s.services} onCreated={order=>{setIntake(undefined);setRetailOrder(order);refresh();}}/>)}
+        {canReceive && (page === 'counter' || bookings) && !retail && (s ? <Counter initialStudent={intake?.student} key={page} session={s.office_session} preferred={s.preferred_office} staffId={user.id} bookings={bookings} tripRevision={issueVersion} settings={s.settings} services={s.services} offices={s.laundry_offices ?? []}
           onCreated={refresh} openOrder={setOrderId} openStudent={setStudentId} pending={s.pending_students} notices={s.announcements} />
           : <div className="sf-page"><h1>{translate("New order")}</h1>{sum.error ? <ErrorNote error={sum.error} retry={sum.reload} /> : <Loading />}</div>)}
         {page === 'scan' && <UniversalScan startIntake={canReceive ? startIntake : undefined} canHandOver={canHandOver} retail={retail} settings={s?.settings} onDone={refresh} openOrder={setOrderId} isAdmin={isAdmin} />}
@@ -267,7 +267,7 @@ type Quote = InvoiceQuote & { expected_at:string; cooldown_override_until?: stri
 /** The server's answer when an order is over a free limit: remove kg, or (if allowed) charge for them. */
 type OverLimit = { lineIndex:number; code: 'OVER_LIMIT'; extra_kg: number; keep_kg: number; can_charge: boolean; extra_charge?: number; rate?: number };
 
-function Counter({ initialStudent,session,preferred,staffId, bookings, settings, services, offices, onCreated, openOrder, openStudent, pending, notices }: { initialStudent?:number;session:string;preferred?:number;staffId:number;bookings:boolean; settings?: OpsSettings; services: Service[]; offices: LaundryOffice[]; onCreated: () => void; openOrder: (id: number) => void; openStudent: (id: number) => void; pending: number; notices: Announcement[] }) {
+function Counter({ initialStudent,session,preferred,staffId, bookings, tripRevision, settings, services, offices, onCreated, openOrder, openStudent, pending, notices }: { initialStudent?:number;session:string;preferred?:number;staffId:number;bookings:boolean;tripRevision:number; settings?: OpsSettings; services: Service[]; offices: LaundryOffice[]; onCreated: () => void; openOrder: (id: number) => void; openStudent: (id: number) => void; pending: number; notices: Announcement[] }) {
   const [booking,setBooking]=useState<Booking>();
   const [student, setStudent] = useState<CounterStudent | null>(null);
   const [created, setCreated] = useState<Order | null>(null);
@@ -300,7 +300,7 @@ function Counter({ initialStudent,session,preferred,staffId, bookings, settings,
           {office && <small>{office.location}</small>}
         </div>}
       </header>
-      {bookings && !student && <DeliveryQueue openOrder={openOrder} receive={async b=>{
+      {bookings && !student && <DeliveryQueue openOrder={openOrder} revision={tripRevision} receive={async b=>{
         if(offices.length && !office) throw new Error(translate('Choose a laundry office'));
         const picked=await api<CounterStudent>('/ops/students/'+b.user_id+'?dropoff=1'+(office?'&laundryOfficeId='+office.id:''));
         setBooking(b);setStudent(picked);
