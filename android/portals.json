@@ -1,5 +1,5 @@
 {
-  "customer": {"id":"com.everjoy.laundry.customer","name":"Everjoy Customer","color":"#306BE8","ink":"#FFFFFF"},
+  "customer": {"id":"com.everjoy.laundry.customer","name":"Everjoy Customer","color":"#5B49A3","ink":"#FFFFFF"},
   "staff": {"id":"com.everjoy.laundry.staff","name":"Everjoy Staff","color":"#222931","ink":"#FFB32C"},
   "admin": {"id":"com.everjoy.laundry.admin","name":"Everjoy Admin","color":"#0070F2","ink":"#FFFFFF"}
 }

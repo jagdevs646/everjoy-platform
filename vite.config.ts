@@ -4,14 +4,30 @@ import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
 
 const portals = {
-  customer: {title:'Everjoy Laundry', port:5173, theme:'public', guide:'students'},
-  staff: {title:'Everjoy Laundry – Staff', port:5174, theme:'staff', guide:'staff'},
-  admin: {title:'Everjoy Laundry – Admin', port:5175, theme:'admin', guide:'staff'},
+  customer: {title:'Everjoy Laundry', port:5173, theme:'public', guide:'students', background:'#ECE9FA'},
+  staff: {title:'Everjoy Laundry – Staff', port:5174, theme:'staff', guide:'staff', background:'#222931'},
+  admin: {title:'Everjoy Laundry – Admin', port:5175, theme:'admin', guide:'staff', background:'#F4F6F8'},
 };
 export default defineConfig(({mode}) => {
   const site = mode === 'app' ? (process.env.EJ_PORTAL || 'customer') : ['development','production'].includes(mode) ? 'customer' : mode;
   if (!Object.hasOwn(portals, site)) throw Error('Unknown site');
-  const {title, port, theme, guide} = portals[site as keyof typeof portals];
+  const {title, port, theme, guide, background} = portals[site as keyof typeof portals];
+  const palette = JSON.parse(fs.readFileSync('android/portals.json', 'utf8'))[site];
+  const iconPath = '/icons/'+site;
+  const baseManifest = JSON.parse(fs.readFileSync('public/manifest.webmanifest', 'utf8'));
+  const manifestJson = JSON.stringify({
+    ...baseManifest,
+    name:title,
+    short_name:site === 'customer' ? 'Everjoy' : 'Everjoy '+site,
+    description:site === 'customer' ? 'Laundry services for customers and campus students.' : title+' portal',
+    background_color:background,
+    theme_color:palette.color,
+    icons:[
+      {src:iconPath+'/icon-192.png',type:'image/png',sizes:'192x192',purpose:'any'},
+      {src:iconPath+'/icon-512.png',type:'image/png',sizes:'512x512',purpose:'any'},
+      {src:iconPath+'/icon.svg',type:'image/svg+xml',sizes:'any',purpose:'any'},
+    ],
+  });
   const outDir = mode === 'app' ? 'dist' : 'apps/' + site + '/dist';
   // Keep APKs outside public/ so they never enter a native bundle or an unrelated site.
   const downloads = mode === 'app' ? [] : (site === 'admin' ? ['Admin','Staff','Customer'] : [site === 'staff' ? 'Staff' : 'Customer'])
@@ -22,6 +38,11 @@ export default defineConfig(({mode}) => {
       name: 'everjoy-site',
       configureServer(server) {
         server.middlewares.use((req,res,next)=>{
+          if (req.url==='/manifest.webmanifest') {
+            res.setHeader('Content-Type','application/manifest+json');
+            res.end(manifestJson);
+            return;
+          }
           const filename=downloads.find(file=>req.url==='/downloads/'+file);
           if (!filename) return next();
           res.setHeader('Content-Type','application/vnd.android.package-archive');
@@ -30,9 +51,13 @@ export default defineConfig(({mode}) => {
         });
       },
       transformIndexHtml: {order:'pre', handler(html, ctx) {
-        if (!ctx.filename.endsWith('index.html')) return html;
-        return html.replace('/apps/customer/main.tsx', '/apps/'+site+'/main.tsx')
+        const branded = html
+          .replace(/href="(?:\.\.\/|\/)icon\.svg"/, 'href="'+iconPath+'/icon.svg"')
+          .replace('href="/apple-touch-icon.png"', 'href="'+iconPath+'/icon-180.png"');
+        if (!ctx.filename.endsWith('index.html')) return branded;
+        return branded.replace('/apps/customer/main.tsx', '/apps/'+site+'/main.tsx')
           .replace('data-theme="public"', 'data-theme="'+theme+'"')
+          .replace('name="theme-color" content="#EAF2FB"', 'name="theme-color" content="'+background+'"')
           .replace('<title>Everjoy Laundry</title>', '<title>'+title+'</title>')
           .replace(/<meta name="description".*\/>/, tag => site === 'customer' ? tag : '<meta name="robots" content="noindex,nofollow" />');
       }},
@@ -52,10 +77,7 @@ export default defineConfig(({mode}) => {
         for (const file of fs.readdirSync(imgs)) {
           if (file.startsWith('st-') !== (site === 'customer')) fs.unlinkSync(path.join(imgs, file));
         }
-        const manifest = path.join(outDir, 'manifest.webmanifest');
-        const base = JSON.parse(fs.readFileSync(manifest,'utf8'));
-        fs.writeFileSync(manifest, JSON.stringify({...base, name:title, short_name: site === 'customer' ? 'Everjoy' : 'Everjoy '+site,
-          description: site === 'customer' ? 'Laundry services for customers and campus students.' : title+' portal'}));
+        fs.writeFileSync(path.join(outDir, 'manifest.webmanifest'), manifestJson);
       },
     }],
     build:{outDir, emptyOutDir:true, rolldownOptions: {input: ['index.html','guide/'+guide+'.html']}},
