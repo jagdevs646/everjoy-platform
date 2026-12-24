@@ -23,7 +23,7 @@ import './styles/desktop.css';
 document.documentElement.dataset.device = isApp ? 'app' : 'web';
 
 type Theme = 'public' | 'student' | 'customer' | 'staff' | 'admin';
-const THEME_COLOR: Record<Theme, string> = { public: '#EAF2FB', student: '#EAF2FB', customer: '#ECE9FA', staff: '#1F2327', admin: '#5C1F2E' };
+const THEME_COLOR: Record<Theme, string> = { public: '#EAF2FB', student: '#EAF2FB', customer: '#ECE9FA', staff: '#1F2327', admin: '#0070F2' };
 function useTheme(theme: Theme) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;

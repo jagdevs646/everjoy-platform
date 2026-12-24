@@ -84,6 +84,21 @@ afterAll(async()=>{
 const query=(name:string,scope:number)=>admin.get('/api/admin/'+name+'?'+range).set('x-ej-workspace',String(scope));
 
 describe('manager reports',()=>{
+  it('keeps dashboard metrics, ledger shortcuts and CSV within the selected campus',async()=>{
+    const overview=await admin.get('/api/admin/overview').set('x-ej-workspace','1').expect(200);
+    expect(overview.body.ops).toMatchObject({upi:0,upi_count:0,hostels:1});
+    expect(overview.body.ops.finished).toBeGreaterThan(0);
+    const paid='/api/ops/orders?status=PAID_UPI';
+    expect((await admin.get(paid).set('x-ej-workspace','1').expect(200)).body.total).toBe(0);
+    expect((await admin.get(paid).set('x-ej-workspace',String(campusB)).expect(200)).body.rows)
+      .toMatchObject([{order_no:'REPORT-COLLEGE'}]);
+    expect((await admin.get('/api/ops/orders?status=COOLDOWN').set('x-ej-workspace','1').expect(200)).body.total).toBe(0);
+    const csv=await admin.get('/api/admin/export?format=csv&status=PAID_UPI').set('x-ej-workspace',String(campusB)).expect(200);
+    expect(csv.type).toBe('text/csv');
+    expect(csv.text).toContain('REPORT-COLLEGE');
+    expect(csv.text).not.toContain('REPORT-RETAIL');
+  });
+
   it('reconciles billed, collected, aging, orders and weight across all scopes',async()=>{
     const [all,campuses,a,b,store]=await Promise.all([-1,-2,1,campusB,retail].map(scope=>query('report',scope).expect(200).then(r=>r.body)));
     expect(all.money).toMatchObject({billed:799,collected:489,cash:289,upi:200,due:270,waived:40,due_recent:100,due_mid:90,due_old:80,retained:25});

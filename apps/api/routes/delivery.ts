@@ -1,3 +1,4 @@
+import {pickupOptions} from '../pickup-schedule.js';
 import {withinHours,hoursLabel,nextOpening} from '../../../packages/shared/store-hours.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -7,7 +8,7 @@ import { currentWorkspace, workspaceId } from '../workspace-context.js';
 import { handle, HttpError, nowIso, parse, zId, zText, dayKey, addDays, localDateTimeIso } from '../util.js';
 import { type AuthedRequest, requireRole } from '../auth.js';
 import { has } from '../access.js';
-import { getSettings, listServices } from '../rules.js';
+import { getSettings, listServices, type Settings } from '../rules.js';
 import { customerAccess, deliveryAllowed } from '../delivery.js';
 
 export const deliveryRouter = Router();
@@ -26,9 +27,9 @@ const days = () => ({today:dayKey(),lastDay:addDays(dayKey(),14)});
 const active = `FROM home_bookings b JOIN users u ON u.id=b.user_id LEFT JOIN orders o ON o.id=b.order_id
   WHERE b.state!='CANCELLED' AND (b.order_id IS NULL OR (o.status IN ('RECEIVED','WASHING','READY') AND o.deleted_at IS NULL))`;
 const fields = 'b.*,o.status AS order_status,o.order_no,u.name,u.mobile';
-async function storeHours(){
+function storeHours(settings:Settings){
   if(currentWorkspace().kind!=='RETAIL') return;
-  const {store_open,store_close,store_days}=await getSettings();
+  const {store_open,store_close,store_days}=settings;
   const s={store_open,store_close,store_days};
   const now=new Date();
   const time=now.toLocaleTimeString('en-GB',{timeZone:currentWorkspace().timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -39,15 +40,17 @@ async function storeHours(){
     opensAt:next?localDateTimeIso(next.date,next.time):undefined};
 }
 async function allowed(req:unknown) {
-  if (!await deliveryAllowed(actor(req),await getSettings())) throw new HttpError(403,'Home service is unavailable.');
+  const settings=await getSettings();
+  if (!await deliveryAllowed(actor(req),settings)) throw new HttpError(403,'Home service is unavailable.');
+  return settings;
 }
 router.use('/me/delivery',requireRole('STUDENT'));
 router.get('/me/delivery',handle(async(req,res)=>{
-  await allowed(req);
+  const settings=await allowed(req);
   const user=actor(req).id;
   const addresses=await book(user);
   const rows=await db.all(`SELECT ${fields} ${active} AND b.user_id=? ORDER BY b.id DESC`,[user]);
-  res.json({addresses,rows,...days(),hours:await storeHours()});
+  res.json({addresses,rows,...days(),hours:storeHours(settings)});
 }));
 
 router.post('/me/delivery/addresses',handle(async(req,res)=>{
@@ -87,31 +90,42 @@ router.delete('/me/delivery/addresses/:id',handle(async(req,res)=>{
   res.json({ok:true});
 }));
 
+router.get('/me/delivery/options',handle(async(req,res)=>{
+  const settings=await allowed(req);
+  const address=await db.get<Address>('SELECT * FROM delivery_addresses WHERE user_id=? AND id=?',[actor(req).id,parse(zId,req.query.addressId)]);
+  if(!address) throw missing();
+  res.set('Cache-Control','no-store').json(await pickupOptions(settings.pickup_schedule,storeHours(settings),address));
+}));
+
 router.post('/me/delivery/bookings',handle(async(req,res)=>{
-  const input=parse(z.object({addressId:zId,serviceId:zId,day:z.iso.date(),time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  const input=parse(z.object({addressId:zId,serviceId:zId,day:z.iso.date().optional(),time:z.iso.time({precision:-1}).optional(),
+    end:z.iso.time({precision:-1}).optional(),within:z.number().int().optional(),
     instructions:zText(0,200).default('')}),req.body);
   const user=actor(req).id;
   const id=await db.tx(async()=>{
     await db.lockRow('users',user);
     await db.lockRow('workspaces',workspaceId());
     await checkIntakeLocation();
-    await allowed(req);
-    const hours=await storeHours();
+    const settings=await allowed(req);
+    const hours=storeHours(settings);
     if(hours && !hours.open) throw new HttpError(409,'Bookings are closed. Counter hours: '+hoursLabel(hours));
-    if(hours && !withinHours(hours,input.day,input.time)) throw new HttpError(422,'Choose a pickup during counter hours: '+hoursLabel(hours));
-    if(input.day<dayKey() || input.day>days().lastDay || localDateTimeIso(input.day,input.time)<=nowIso())
-      throw new HttpError(422,'Choose a future pickup time within the next 14 days.');
     const a=await db.get<Address>('SELECT * FROM delivery_addresses WHERE user_id=? AND id=?',[user,input.addressId]);
     if(!a) throw missing();
+    const options=await pickupOptions(settings.pickup_schedule,hours,a);
+    const date=options.within?options.days[0]:options.days.find(d=>d.day===input.day);
+    const slot=options.within?date?.slots[0]:date?.slots.find(s=>s.start===input.time && s.end===input.end);
+    if(!date || !slot || input.within!==options.within || (options.within && (input.day || input.time || input.end)) ||
+       localDateTimeIso(date.day,slot.start)<=nowIso())
+      throw new HttpError(422,options.message || 'Pickup time unavailable. Review the latest pickup options.');
     const service=(await listServices()).find(s=>s.id===input.serviceId);
     if(!service) throw new HttpError(422,'Please select an available service.');
     if(await db.get("SELECT id FROM home_bookings WHERE user_id=? AND state IN ('REQUESTED','ACCEPTED')",[user]))
       throw new HttpError(409,'You already have a pickup scheduled.');
     // Keep this trip's destination intact even if the saved address is changed later.
     const address=[a.house,a.locality,a.city,a.postcode,a.landmark].filter(Boolean).join(', ');
-    const id=await insertId(`INSERT INTO home_bookings(workspace_id,user_id,address,lat,lng,pickup_day,pickup_time,
-      instructions,service_id,service_name,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,'REQUESTED',?)`,
-      [workspaceId(),user,address,a.lat,a.lng,input.day,input.time,input.instructions,service.id,service.name,nowIso()]);
+    const id=await insertId(`INSERT INTO home_bookings(workspace_id,user_id,address,lat,lng,pickup_day,pickup_time,pickup_end,pickup_within,
+      instructions,service_id,service_name,state,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'REQUESTED',?)`,
+      [workspaceId(),user,address,a.lat,a.lng,date.day,slot.start,slot.end??null,options.within??null,input.instructions,service.id,service.name,nowIso()]);
     await logActivity(user,'PICKUP_REQUESTED','home_booking',id);
     return id;
   });

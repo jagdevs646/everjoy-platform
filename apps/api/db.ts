@@ -458,6 +458,14 @@ export async function migrate() {
     );
   `);
 
+  await db.tx(async()=>{
+    const name='pickup-window-v1';
+    if(db.dialect==='postgres') await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
+    if(await db.get('SELECT name FROM schema_versions WHERE name=?',[name])) return;
+    await db.run('ALTER TABLE home_bookings ADD COLUMN pickup_end TEXT');
+    await db.run('ALTER TABLE home_bookings ADD COLUMN pickup_within INTEGER');
+    await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
+  });
   await db.driver.script(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_live_workspace_service ON services(workspace_id, lower(name)) WHERE deleted_at IS NULL;
     DROP INDEX IF EXISTS idx_workspace_service;

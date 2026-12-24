@@ -430,32 +430,32 @@ function MonthUsage({ usage, info }: { usage: MonthlyUsage; info: StudentHome['i
   const uncapped = slots === 0;
   const used = Math.min(slots, usage.orders);
   const summarizeBaskets = slots > 8;
-  const shown = uncapped || summarizeBaskets ? 1 : slots;
-  const remaining=Math.max(0,slots-used);
-  const available=usage.kg_left!==0 && (uncapped || remaining>0);
+  const shown = uncapped ? Math.min(usage.orders, 3) + 1 : summarizeBaskets ? 1 : slots;
+  const shownUsed = uncapped ? shown - 1 : summarizeBaskets ? Number(used === slots) : used;
+  const weightSpent = usage.kg_left === 0;
+  const remaining = weightSpent ? 0 : slots - used;
   const extraWeightPaid = info.allow_paid_extra !== false && !!info.extra_rate_per_kg;
   return (
     <section className="usage" aria-labelledby="student-usage-month">
       <header className="row-between"><h2 id="student-usage-month">{month}</h2>
         {!uncapped && <span className="plan-badge">{translate("{value1} left",{value1:remaining})}</span>}</header>
       <p className="usage-line"><b>{plural(usage.orders, 'order')}</b>, {kg(usage.kg)}{" "}{translate("washed")}{usage.order_limit ? translate(" (limit {value1} orders)", { value1: usage.order_limit }) : ''}</p>
-      <div className="plan-slots">
-        {Array.from({ length: shown }, (_, i) => {
-          const taken = !uncapped && !summarizeBaskets && i<used;
-          const weight=taken ? usage.baskets?.[i] : Math.min(info.max_kg_per_order,usage.kg_left ?? Infinity);
-          return <div key={i} className={taken || !available ? 'spent' : ''}>
-            {taken ? <Icon name="check" size={21}/> : <LaundryBasket/>}
-            <span><b>{uncapped ? translate('No monthly order limit') : summarizeBaskets ? used+' / '+slots+' used' : translate("Order")+' '+(i+1)}</b>
-              <small>{taken ? translate('Used') : !available ? translate('Limit reached') : translate('Available')}
-                {!!weight && (taken || available) && <> · {kg(weight)}</>}</small>
-            </span>
-          </div>;
-        })}
+      <div className="usage-baskets" role="img" aria-label={weightSpent ? translate("Monthly limit of {value1} reached.", {value1:kg(usage.kg_limit)})
+        : uncapped ? translate("No monthly order limit") : translate("{value1} of {value2} monthly orders used", {value1:used, value2:slots})}>
+        {Array.from({length:shown}, (_,i) => (
+          <span key={i} aria-hidden="true" className={i<shownUsed ? 'used' : weightSpent ? 'unavailable' : uncapped ? 'unlimited' : ''}>
+            <LaundryBasket/>
+          </span>
+        ))}
+        {uncapped && <small aria-hidden="true">{weightSpent ? translate('Limit reached') : translate('No monthly order limit')}</small>}
+        {summarizeBaskets && <small aria-hidden="true">{translate("{value1} of {value2} monthly orders used", {value1:used, value2:slots})}</small>}
       </div>
       {usage.kg_limit > 0 && <p className="usage-note">{usage.kg_left ? translate("{value1} left of your {value2} monthly limit.", { value1: kg(usage.kg_left), value2: kg(usage.kg_limit) }) : translate("Monthly limit of {value1} reached.", { value1: kg(usage.kg_limit) })}
         {!extraWeightPaid && usage.kg_left === 0 ? translate(" New orders open next month.") : ''}</p>}
       <details className="usage-details">
         <summary>{translate("Plan details")}<Icon name="next" size={16}/></summary>
+        {!uncapped && !summarizeBaskets && usage.baskets?.map((weight,i) =>
+          <p className="usage-note" key={i}>{translate("Order")} {i+1} · {kg(weight)}</p>)}
         {usage.kg_limit > 0 && extraWeightPaid && <p className="usage-note">{translate(" Extra weight costs {value1} per kg.", { value1: rupees(info.extra_rate_per_kg) })}</p>}
         <p className="usage-note">{translate("Each order is free up to")}{" "}{kg(info.max_kg_per_order)}.{extraWeightPaid ? translate(" Over that, you can pay {value1} per extra kg or take some clothes back.", { value1: rupees(info.extra_rate_per_kg) }) : ''}{info.express_enabled ? translate(" Express (faster) service costs {value1}.", { value1: rupees(info.express_fee) }) : ''}</p>
       </details>

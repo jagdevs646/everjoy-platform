@@ -1,3 +1,5 @@
+import {scheduleOptions,distanceKm} from '../apps/api/pickup-schedule.js';
+import {defaultSettings} from '../apps/api/rules.js';
 import { signInAdmin, signInStaff } from './sign-in.js';
 import {withinHours,nextOpening} from '../packages/shared/store-hours.js';
 import request from 'supertest';
@@ -97,6 +99,56 @@ it.each([false,true])('requires delivery permission for entitlement edits (grant
   await operator.put(path).set(retail).send({allowed:!before.allowed}).expect(granted?200:403);
   const {body:after}=await operator.get(path).set(retail).expect(200);
   expect(after.allowed).toBe(granted?!before.allowed:before.allowed);
+});
+it('rounds up lead and travel time, respects windows and keeps promises within business hours',()=>{
+  const schedule=defaultSettings.pickup_schedule;
+  const now=new Date('2026-12-14T04:00:01Z'); // 09:30:01 IST
+  const h={store_days:[1,2,3,4,5,6],store_open:'08:00',store_close:'19:00'};
+  expect(distanceKm({lat:0,lng:0},{lat:0,lng:1})).toBeCloseTo(111.195,2);
+  expect(scheduleOptions(schedule,h,0,now).days[0].slots[0].start).toBe('10:30');
+  expect(scheduleOptions(schedule,h,12,now).days[0].slots[0].start).toBe('11:00');
+  const promise={...schedule,mode:'within' as const,within:1440};
+  expect(scheduleOptions(promise,h,1,now).days).toEqual([{day:'2026-12-15',slots:[{start:'09:30'}]}]);
+  expect(scheduleOptions({...promise,within:30},h,11,now).days).toHaveLength(0);
+  expect(scheduleOptions({...promise,within:60},h,1,new Date('2026-12-14T13:00Z')).days[0].slots[0].start).toBe('18:59');
+});
+
+it('offers only eligible times, enforces the saved address and snapshots the agreed pickup',async()=>{
+  const schedule=defaultSettings.pickup_schedule;
+  const custom={...schedule,mode:'custom',slots:[{start:'10:00',end:'12:00'},{start:'14:00'}],requirePin:true};
+  await admin.put('/api/admin/settings').set(retail).send({pickup_schedule:{...custom,slots:[...custom.slots,{start:'11:00'}]}}).expect(400);
+  await settings({pickup_schedule:custom});
+  const addressId=(await a.post(me+'/addresses').set(h).send({...addr,lat:null,lng:null}).expect(200)).body.id;
+  const options=me+'/options?addressId='+addressId;
+  await b.get(options).expect(404);
+  expect((await a.get(options)).body.days).toEqual([]);
+  await a.post(me+'/addresses').set(h).send({...addr,id:addressId}).expect(200);
+  await db.run('UPDATE workspaces SET lat=28.62,lng=77.23 WHERE id=2');
+  const result=(await a.get(options).expect(200)).body;
+  expect(result.distance).toBeCloseTo(1.1);
+  await db.run(`INSERT INTO workspaces(kind,name,code,timezone,lat,lng)
+    VALUES ('RETAIL','Nearby','NEARBY','Asia/Kolkata',28.611,77.23)`);
+  expect((await a.get(options)).body.distance).toBeCloseTo(0.1);
+  await db.run("UPDATE workspaces SET status='PAUSED' WHERE code='NEARBY'");
+  expect((await a.get(options)).body.distance).toBeCloseTo(1.1);
+  await db.run("DELETE FROM workspaces WHERE code='NEARBY'");
+  expect(result.days.find((d:any)=>d.day===pickup.day).slots).toEqual(custom.slots);
+  const serviceId=(await a.get('/api/me/home')).body.services[0].id;
+  const book=(fields:object)=>a.post(me+'/bookings').set(h).send({addressId,serviceId,...fields});
+  await book(pickup).expect(422);
+  await book({...pickup,time:'10:00'}).expect(422);
+  const id=(await book({...pickup,time:'10:00',end:'12:00'}).expect(201)).body.id;
+  await settings({pickup_schedule:{...schedule,mode:'within'}});
+  expect((await a.get(me)).body.rows[0].pickup_end).toBe('12:00');
+  const cancel=(id:number)=>a.post(me+'/bookings/'+id).set(h).send({action:'CANCEL'}).expect(200);
+  await cancel(id);
+  await book({within:30}).expect(422);
+  const next=(await book({within:60}).expect(201)).body.id;
+  expect((await admin.get(ops).set(retail)).body.rows[0].pickup_within).toBe(60);
+  await cancel(next);
+  await a.delete(me+'/addresses/'+addressId).set(h).expect(200);
+  await db.run('UPDATE workspaces SET lat=NULL,lng=NULL WHERE id=2');
+  await settings({pickup_schedule:schedule});
 });
 it('protects saved addresses, snapshots each trip and handles cancellation, intake, dispatch and delivery',async()=>{
   const serviceId=(await a.get('/api/me/home')).body.services.find((s:any)=>s.unit==='KG').id;

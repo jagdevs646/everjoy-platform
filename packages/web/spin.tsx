@@ -5,7 +5,7 @@ type Scene='welcome'|'retail'|'campus'|'admin'|'staff'|'hero';
 const ink='#142344', paper='#fffdf3', lemon='#ffce42', red='#ff6949';
 const palettes:Record<Scene,[string,string]>={
   welcome:['#3262ef','#b7d6ff'],hero:['#2453ed','#bfd9ff'],campus:['#2265d9','#a1ddf3'],
-  retail:['#6847c5','#daccff'],admin:['#9e3156','#fcc5ce'],staff:['#de6922','#ffdc8b']
+  retail:['#6847c5','#daccff'],admin:['#0070f2','#cfe7ff'],staff:['#de6922','#ffdc8b']
 };
 
 function Sneaker({color}:{color:string}){
@@ -28,7 +28,7 @@ function Prop({kind}:{kind:Scene}){
   </g>;
   if(kind==='admin') return <g transform="rotate(11)" fill={paper}>
     <rect x="-64" y="-67" width="128" height="149" rx="10"/><rect x="-28" y="-76" width="56" height="20" rx="6" fill={lemon}/>
-    <path d="M-40 27V9H-23V27ZM-9 27V-10H8V27ZM22 27V-32H39V27Z" fill={red}/>
+    <path d="M-40 27V9H-23V27ZM-9 27V-10H8V27ZM22 27V-32H39V27Z" fill={palettes.admin[0]}/>
     <path d="M-40 46H40M-40 62H10" strokeWidth="4"/>
   </g>;
   if(kind==='staff') return <g transform="rotate(10)" fill={paper}>
@@ -48,6 +48,7 @@ function Prop({kind}:{kind:Scene}){
 export function Spin({kind}:{kind:Scene}){
   const cut=useId();
   const [blue,sky]=palettes[kind];
+  const trim=kind==='admin'?'#55b4ff':red;
   const waving=kind==='welcome'||kind==='hero';
   return <svg className="spin-art" aria-hidden="true" viewBox="0 0 620 500" fill="none" stroke={ink} strokeWidth="5" strokeLinecap="round" strokeLinejoin="round">
     <defs><clipPath id={cut}><circle cx="285" cy="256" r="93"/></clipPath></defs>
@@ -62,8 +63,8 @@ export function Spin({kind}:{kind:Scene}){
       <circle cx="160" cy="60" r="13"/><circle cx="559" cy="277" r="10"/><circle cx="93" cy="382" r="8"/>
     </g>
     <g strokeWidth="24"><path d="M248 362Q260 409 214 420M335 349Q345 410 391 417"/></g>
-    <g transform="translate(202 415) scale(-1 1)"><Sneaker color={red}/></g>
-    <g transform="translate(400 416) rotate(-6)"><Sneaker color={red}/></g>
+    <g transform="translate(202 415) scale(-1 1)"><Sneaker color={trim}/></g>
+    <g transform="translate(400 416) rotate(-6)"><Sneaker color={trim}/></g>
     <path d="M173 239C91 227 80 279 118 311M393 246Q500 290 508 192" strokeWidth="19"/>
     <g transform="rotate(-7 300 248)">
       <rect x="167" y="75" width="269" height="303" rx="31" fill={blue}/>
@@ -71,7 +72,7 @@ export function Spin({kind}:{kind:Scene}){
       <path d="M146 144H434M162 357H398" strokeWidth="4"/>
       <rect x="167" y="98" width="87" height="25" rx="6" fill={sky}/>
       <path d="M179 109H227" strokeWidth="4"/>
-      <circle cx="307" cy="110" r="7" fill={red}/><circle cx="331" cy="110" r="7" fill={lemon}/>
+      <circle cx="307" cy="110" r="7" fill={trim}/><circle cx="331" cy="110" r="7" fill={lemon}/>
       <circle cx="378" cy="110" r="20" fill={blue}/><path d="M378 108L386 99" stroke={paper}/>
       <circle cx="285" cy="256" r="111" fill={blue}/>
       <circle cx="285" cy="256" r="93" fill={sky}/>
@@ -90,7 +91,7 @@ export function Spin({kind}:{kind:Scene}){
       <path d="M186 244A100 100 0 0 1 254 160" stroke={paper} strokeWidth="4"/>
       <rect x="379" y="228" width="19" height="55" rx="9" fill={paper}/>
       <path fill={lemon} d="M207 75Q208 57 235 58H337Q362 58 356 75Z"/>
-      <path fill={red} d="M225 58Q211 39 242 37H342Q361 38 352 58Z"/>
+      <path fill={trim} d="M225 58Q211 39 242 37H342Q361 38 352 58Z"/>
       <path d="M244 48H317M231 68H289" strokeWidth="3"/>
     </g>
     <g className="spin-hand"><g transform={waving?'translate(518 147)':'translate(508 155)'}><Prop kind={kind}/></g></g>

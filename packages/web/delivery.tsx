@@ -1,4 +1,4 @@
-import {hoursLabel,withinHours,type Hours} from '../shared/store-hours';
+import {hoursLabel,clock,durationLabel,type PickupOptions,type Hours} from '../shared/store-hours';
 import { FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { api, ApiError, Order, Service } from './api';
 import { translate as t, uiLocale } from './i18n';
@@ -12,14 +12,15 @@ type Address={id:number;label:string;house:string;locality:string;city:string;po
   preferred:number;lat:number|null;lng:number|null};
 export type Booking={
   id:number;user_id:number;name:string;mobile:string;address:string;lat:number|null;lng:number|null;
-  pickup_day:string;pickup_time:string;instructions:string;service_id:number;service_name:string;
+  pickup_day:string;pickup_time:string;pickup_end?:string|null;pickup_within?:number|null;instructions:string;service_id:number;service_name:string;
   state:'REQUESTED'|'ACCEPTED'|'LINKED'|'DISPATCHED';order_id:number|null;order_no:string|null;order_status:Order['status']|null;
 };
 type Data={hours?:Hours & {open:boolean;timezone?:string;opensAt?:string;next?:{date:string;time:string}};addresses:Address[];rows:Booking[];today:string;lastDay:string};
 type Catalog=Pick<Service,'id'|'name'>[];
 const path='/me/delivery';
 const label=(a:Address)=>[a.house,a.locality,a.city,a.postcode,a.landmark].filter(Boolean).join(', ');
-export const tripTime=(b:Booking)=>new Date(b.pickup_day+'T'+b.pickup_time).toLocaleString(uiLocale(),{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
+const dateLabel=(day:string)=>new Date(day+'T12:00:00Z').toLocaleDateString(uiLocale(),{timeZone:'UTC',weekday:'short',day:'numeric',month:'short'});
+export const tripTime=(b:Booking)=>(b.pickup_within?t('By')+' ':'')+dateLabel(b.pickup_day)+' · '+clock(b.pickup_time)+(b.pickup_end?' – '+clock(b.pickup_end):'');
 export const tripStatus=(b:Booking)=>b.state==='REQUESTED'?t('Awaiting confirmation'):b.state==='ACCEPTED'?t('Pickup confirmed'):
   b.state==='DISPATCHED'?t('Out for delivery'):b.order_status==='READY'?t('Ready for delivery'):b.order_status==='WASHING'?t('Washing'):t('Laundry received');
 
@@ -88,12 +89,18 @@ function BookingSheet({data,services,profileAddress,booking,reload,close,estimat
   const [edit,setEdit]=useState<Address|'new'|null>(booking && data.hours?.open!==false && !data.addresses.length?'new':null);
   const [chosen,setChosen]=useState(data.addresses[0]?.id);
   const [service,setService]=useState(estimate?.serviceId ?? services[0]?.id);
-  const [day,setDay]=useState(data.hours?.next?.date??data.today);
-  const [time,setTime]=useState('');
+  const [day,setDay]=useState('');
+  const [selection,select]=useState('');
   const [instructions,setInstructions]=useState(estimate?.instructions ?? '');
   const {busy,error,submit}=useFormAction();
   const address=data.addresses.find(a=>a.id===chosen) || data.addresses[0];
-  const outside=data.hours && (!data.hours.open || !!time && !withinHours(data.hours,day,time));
+  const key=booking && address && !edit ? [address.id,address.lat,address.lng,data.hours?.open].join('/') : '';
+  const options=useLoad(async()=>key?{key,...await api<PickupOptions>(path+'/options?addressId='+address.id)}:null,[key],{every:key?30000:undefined});
+  const offer=options.data?.key===key && !options.error?options.data:null;
+  const date=day?offer?.days.find(d=>d.day===day):offer?.days[0];
+  const slotKey=(start:string,end?:string)=>[key,date?.day,start,end].join('/');
+  const slot=date?.slots.find(x=>slotKey(x.start,x.end)===selection);
+  const outside=data.hours?.open===false || !date || (!slot && !offer?.within);
   async function remove(id:number){
     if(!window.confirm(t('Remove this saved address? Existing bookings keep their original address.'))) return;
     await submit(()=>api(path+'/addresses/'+id,{method:'DELETE'}));
@@ -102,7 +109,9 @@ function BookingSheet({data,services,profileAddress,booking,reload,close,estimat
   async function book(e:FormEvent){
     e.preventDefault();
     if(!booking || !address || busy || outside) return;
-    const result=await submit(()=>api(path+'/bookings',{body:{addressId:address.id,serviceId:service,day,time,instructions}}),t('Pickup requested'));
+    const schedule=offer?.within?{within:offer.within}:{day:date.day,time:slot?.start,end:slot?.end};
+    const result=await submit(()=>api(path+'/bookings',{body:{addressId:address.id,serviceId:service,...schedule,instructions}}),t('Pickup requested'));
+    if(!result) await options.reload();
     await reload();
     if(result) close();
   }
@@ -113,7 +122,7 @@ function BookingSheet({data,services,profileAddress,booking,reload,close,estimat
       {booking && data.hours?.open===false && <p role="status"><b>{bookingStatus(data.hours)}</b><br/>You can prepare your pickup here. Submit it when the counter opens.</p>}
       {booking && <p className="muted small">{t('We’ll collect and return your laundry at the same address.')}</p>}
       {data.addresses.map(a=><div className="delivery-address" key={a.id}>
-        <label>{booking && <input type="radio" name="destination" checked={address.id===a.id} onChange={()=>setChosen(a.id)}/>}
+        <label>{booking && <input type="radio" name="destination" checked={address.id===a.id} onChange={()=>{setChosen(a.id);setDay('');select('');}}/>}
           <span><b>{a.label}</b>{!!a.preferred && <small> · {t('Default')}</small>}<br/>{label(a)}</span>
         </label>
         <div className="delivery-actions">
@@ -127,16 +136,34 @@ function BookingSheet({data,services,profileAddress,booking,reload,close,estimat
         <Field label={t('Service')}><select required value={service} onChange={e=>setService(Number(e.target.value))}>
           {services.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
         </select></Field>
-        <div className="delivery-pair">
-          <Field label={t('Pickup date')}><input type="date" required value={day} min={data.today} max={data.lastDay} onChange={e=>setDay(e.target.value)}/></Field>
-          <Field label={t('Preferred time')}><input type="time" required value={time} onChange={e=>setTime(e.target.value)}/></Field>
-        </div>
+        {options.error?<ErrorNote error={options.error} retry={options.reload}/>:!offer?<Loading/>:
+          <div className="pickup-choice">
+            {offer.within ? <div className="pickup-promise">
+              <strong>Pickup within {durationLabel(offer.within)}</strong>
+              {date && data.hours?.open!==false && <span>Request now for pickup by {dateLabel(date.day)}, {clock(date.slots[0].start)}.</span>}
+              {data.hours?.open===false && <span>The timer starts when you submit your request.</span>}
+            </div> : !!offer.days.length && <>
+              <Field label={t('Pickup date')}><select required value={date?.day??''} onChange={e=>{setDay(e.target.value);select('');}}>
+                <option value="" disabled>Choose a date</option>
+                {offer.days.map(d=><option key={d.day} value={d.day}>{d.day===data.today?'Today · ':''}{dateLabel(d.day)}</option>)}
+              </select></Field>
+              <Field label={t('Preferred time')}><select required disabled={!date} value={slot?selection:''} onChange={e=>select(e.target.value)}>
+                <option value="" disabled>Choose a pickup time</option>
+                {date?.slots.map(x=><option key={x.start} value={slotKey(x.start,x.end)}>{clock(x.start)}{x.end?' – '+clock(x.end):''}</option>)}
+              </select></Field>
+            </>}
+            {offer.message && <span role="status">{offer.message}</span>}
+            {!offer.message && (offer.distance!==null || offer.lead>0) && <small className="muted">
+              {offer.distance!==null && <>About {offer.distance} km away · {offer.travel} min estimated travel. </>}
+              {!!offer.lead && <>Times include {durationLabel(offer.lead)} minimum notice.</>}
+            </small>}
+          </div>}
         <Field label={t('Instructions (optional)')}><textarea rows={3} value={instructions} maxLength={200} onChange={e=>setInstructions(e.target.value)}/></Field>
         <p className="small muted">{t('Staff will confirm your pickup. Final pricing depends on the laundry received.')}</p>
       </>}
       {instructions.length>200 && <p role="alert">Shorten the instructions to 200 characters before booking.</p>}
       {error && <ErrorNote error={error}/>}
-       {booking && data.hours && <p role="status" className="small">{outside && data.hours.open?'Choose a time during opening hours':'Counter hours'} · {hoursLabel(data.hours)}</p>}
+       {booking && data.hours && <p role="status" className="small">Counter hours · {hoursLabel(data.hours)}</p>}
       {booking && address && <Button disabled={outside || instructions.length>200} tone="primary"  busy={busy} type="submit">{t('Request pickup')}</Button>}
     </form>
   </Sheet>;

@@ -354,36 +354,6 @@ html[data-theme='admin'] h1, html[data-theme='admin'] h2 { letter-spacing: -.01e
 }
 
 @media (max-width: 760px) {
-  /* Tables: one card per row */
-  .ad-main .ledger-wrap { overflow: visible; border: 0; background: none; border-radius: 0; }
-  .ad-main .ledger, .ad-main .ledger.fit { min-width: 0 !important; display: block; font-size: .9rem; }
-  .ad-main .ledger thead { display: none; }
-  .ad-main .ledger tbody { display: grid; gap: 10px; }
-  .ad-main .ledger tr {
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 14px; padding: 12px 14px;
-    background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--margin); border-radius: var(--radius);
-  }
-  .ad-main .ledger tr.sel { border-color: var(--accent); background: var(--accent-soft); }
-  .ad-main .ledger tbody tr[tabindex]:hover td { background: none; }
-  .ad-main .ledger td, .ad-main .ledger td:first-child {
-    display: block; padding: 0; border: 0; white-space: normal; min-width: 0; text-align: left; overflow-wrap: anywhere;
-  }
-  .ad-main .ledger td.num { text-align: left; padding-left: 0; }
-  .ad-main .ledger td::before { content: attr(data-label); display: block; margin-bottom: 1px; color: var(--muted); font-size: .72rem; font-weight: 600; }
-  .ad-main .ledger td[data-label='']::before { display: none; }
-  .ad-main .ledger td:empty { display: none; }
-  /* The first column (who / what) heads the card */
-  .ad-main .ledger td:first-child { grid-column: 1 / -1; font-size: 1rem; }
-  .ad-main .ledger td:first-child::before { display: none; }
-  .ad-main .ledger td.detail, .ad-main .ledger td.row-actions { grid-column: 1 / -1; max-width: none; min-width: 0; }
-  .ad-main .ledger td.row-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
-  .ad-main .ledger td.row-actions::before { display: none; }
-  /* Students: the tick box sits in the corner of the card */
-  .ad-main .ledger tr:has(td.check-col) { position: relative; padding-left: 44px; }
-  .ad-main .ledger td.check-col { position: absolute; left: 12px; top: 14px; grid-column: auto; }
-  .ad-main .ledger td.check-col + td { grid-column: 1 / -1; font-size: 1rem; }
-  .ad-main .ledger td.check-col + td::before { display: none; }
-
   /* Rules & pricing tabs and similar: swipe sideways instead of wrapping onto many lines */
   .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .tabs::-webkit-scrollbar { display: none; }
@@ -489,11 +459,6 @@ body.col-resizing { cursor: col-resize; user-select: none; }
   }
   .ledger-wrap.grid.rows-compact .student-directory .student-actions .btn { min-height: 32px; padding: 3px 8px; }
 }
-@media (max-width: 760px) {
-  .ad-main .student-directory td.student-actions { grid-column: 1 / -1; }
-  .ad-main .student-directory td.student-actions::before { display: none; }
-}
-
 @media (min-width: 901px) {
   .grid-column-scroll { position: sticky; top: 0; z-index: 3; }
 }
@@ -511,14 +476,8 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 
 @media (max-width: 760px) {
   .ledger-wrap.grid { max-height: none; overflow: visible; }
-  .ad-main .ledger-wrap.grid .ledger { width: auto !important; table-layout: auto !important; }
   .col-resize { display: none; }
   .grid-view .grid-select, .grid-view .grid-wrap-toggle { display: none; }
-  .ledger-wrap.grid .ledger td { border-right: 0; }
-  .ledger-wrap.grid .ledger tbody tr:nth-child(even) td { background: none; }
-  /* Phone cards always wrap: "Wrap text" is a desktop table setting. One long unwrapped line
-     would make the phone zoom the whole page out to fit it. */
-  .ad-main .ledger-wrap.grid .ledger td, .ad-main .ledger-wrap.grid .ledger td.nowrap { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 }
 
 @media print {
@@ -607,11 +566,6 @@ html[data-theme='admin'] [hidden] { display: none !important; }
   .ad-tabs .tab-icon { width: 42px; }
   .order-search input { flex-basis: 100% !important; }
 }
-@media (max-width: 760px) {
-  .order-ledger tbody td[data-label="Card"], .order-ledger tbody td[data-label="Service"],
-  .order-ledger tbody td[data-label="Clothes"], .order-ledger tbody td[data-label="Kg"], .order-ledger tbody td[data-label="Handed over"],
-  .order-ledger tbody td[data-label="Confirmation"] { display: none; }
-}
 .ad-main, .ad-main > *, .office-today > *, .order-search input { min-width: 0; }
 @media (max-width: 900px) {
   .ad-shell { grid-template-columns: minmax(0, 1fr); }
@@ -651,19 +605,6 @@ html[data-theme='admin'] [hidden] { display: none !important; }
 .check-col input[type=checkbox] { width:17px; height:17px; margin:0; vertical-align:middle; cursor:pointer; accent-color:var(--accent); }
 .check-col label span { display:none; }
 .ad-shell table tbody tr.sel > td, .ledger-wrap.grid .ledger tbody tr.sel:nth-child(n) td { background:var(--accent-soft); }
-@media (max-width:760px) {
-  .ad-main .ledger thead:has(.check-col) { display:block; margin-bottom:8px; }
-  .ad-main .ledger thead:has(.check-col) tr { display:block; padding:0; border:0; background:none; }
-  .ad-main .ledger thead:has(.check-col) th:not(.check-col) { display:none; }
-  .ad-main .ledger thead th.check-col {
-    position:static; display:block; width:100%; padding:0; border:0; border-radius:var(--radius-sm);
-    color:white; background:var(--accent);
-  }
-  .ad-main .ledger th.check-col label { justify-content:flex-start; min-height:44px; padding:6px 12px; white-space:normal; }
-  .ad-main .ledger .check-col label span { display:inline; }
-  .ad-main .ledger td.check-col { width:auto; min-width:0; }
-  .ad-main .ledger .check-col input { width:20px; height:20px; }
-}
 @media print { .check-col, .table-selection { display:none !important; } }
 
 .retail-directory .customer-ledger { min-width: 1480px; }
@@ -742,3 +683,11 @@ html[data-theme='admin'] [hidden] { display: none !important; }
 .semester-item b {flex-basis:100%}
 .semester-item :last-child {margin-left:auto}
 @media(max-width:520px){.hostel-panel :is(th,td){padding-inline:4px}.hostel-panel tr>:first-child{min-width:4rem}.hostel-panel th{white-space:normal}}
+
+.pickup-settings,.pickup-row .field,.pickup-row input {min-width:0}
+.pickup-actions,.pickup-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pickup-slots {display:grid;gap:12px;max-height:330px;overflow:auto;padding:3px}
+.pickup-slots:empty {display:none}
+.pickup-row {align-items:end}
+.pickup-row .field {flex:1 1 112px}
+.pickup-row .btn {margin-bottom:5px}

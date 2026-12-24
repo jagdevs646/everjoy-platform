@@ -42,7 +42,7 @@ export function ScopePicker({ places, selected, change, specific=false }: {place
 
 type Client={id:number;name:string};
 
-export function Campuses({ onChanged }: {onChanged:()=>Promise<void>}) {
+export function Campuses({ onChanged,actions }: {actions?:(children:React.ReactNode)=>React.ReactNode;onChanged:()=>Promise<void>}) {
   const list=useLoad(()=>api<{rows:Place[];clients:Client[]}>('/admin/workspaces'),[]);
   const [,scope,,action,target,child]=useRoute();
   const [name,setName]=useState('');
@@ -86,17 +86,17 @@ export function Campuses({ onChanged }: {onChanged:()=>Promise<void>}) {
       {!rows.length && <p className="ad-card">No campus workspaces yet. Add the first campus for this university.</p>}
     </>:<>
       <section className="ad-card stack">
-        <div className="row-between"><h2>B2B2C-Campus clients</h2><Button tone="primary" icon="plus" onClick={()=>navigate('/add-client')}>Add client</Button></div>
+        <div className="row-between"><h2>B2B2C-Campus Clients</h2>{actions?.(<> <Button icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button><Button tone="primary" icon="plus" onClick={()=>navigate('/add-client')}>Add client</Button></>)}{actions?<small>{clients.length} {clients.length===1?'client':'clients'}</small>:<Button tone="primary" icon="plus" onClick={()=>navigate('/add-client')}>Add client</Button>}</div>
         {!clients.length && <p>Add a university to create its first campus workspace.</p>}
         {clients.map(c=>{
           const campuses=places.filter(w=>w.client_id===c.id && w.kind==='CAMPUS');
           return <a className="client-link" key={c.id} href={base+'/client/'+c.id}>
-            <span><strong>{c.name}</strong><small>{campuses.length} {campuses.length===1?'campus':'campuses'} · {campuses.reduce((n,w)=>n+Number(w.students||0),0)} students</small></span>
+            <span><strong>{c.name}</strong><small>{campuses.length} {campuses.length===1?'campus':'campuses'} · {campuses.map(w=>w.code).join(', ')} · {campuses.reduce((n,w)=>n+Number(w.students||0),0)} students</small></span>
             <span aria-hidden="true">›</span>
           </a>;
         })}
       </section>
-      <div className="row-between"><h2>Retail outlets</h2><Button icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button></div>
+      <div className="row-between"><h2>Retail outlets</h2>{actions?<small>{rows.length} {rows.length===1?'outlet':'outlets'}</small>:<Button icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button>}</div>
     </>}
     {rows.map(w=><section className="ad-card" key={w.id}>
       <div className="row-between"><h2><a href={officeLink(w)}>{w.name}</a></h2><Button size="sm" onClick={()=>navigate('/edit/'+w.id)}>{translate("Edit")}</Button></div>

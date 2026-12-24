@@ -1,15 +1,15 @@
+import {OpsShell, HeaderContent, useOffice, SymbolIcon} from './ops-shell';
+import {PickupSettings} from './pickup-settings';
 import { CustomRolesSheet } from './custom-roles';
 import { ServiceImport } from './service-import';
 import {BillingSettings} from '../../packages/web/billing-settings';
 import {blankBilling,type BillingProfile} from '../../packages/shared/billing';
 import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
 import {employeePortalRole,roleLabels,roleDefaults,permissionLabels,type CustomRole,type EmployeeRole} from '../../packages/shared/access';
-import {ThemePicker} from '../../packages/web/theme-picker';
-import {weekdays,type Hours} from '../../packages/shared/store-hours';
+import {weekdays,type PickupSchedule,type Hours} from '../../packages/shared/store-hours';
 import { AdminTable, PageCheck } from '../../packages/web/admin-table';
 import { LaundryOffices } from '../../packages/web/laundry-offices';
 import { translate, uiLocale } from '../../packages/web/i18n';
-import { LanguagePicker } from '../../packages/web/language-picker';
 import { OfficeStudentForm, type ClaimCode } from '../../packages/web/add-student';
 import { StudentCodeEmails } from '../../packages/web/student-code-actions';
 import { claimCodeClipboardText } from './claim-code-export';
@@ -25,9 +25,11 @@ import { ChangePassword } from '../../packages/web/change-password';
 import { ago, kg, planPeriod, plural, rupees, shiftDay, toast, todayKey, useAction, useFormAction, useLoad, useRoute, useScrollTop, when } from '../../packages/web/lib';
 import { ComplaintSheet, OrderSheet, SemesterPicker, StudentSheet } from '../../packages/web/ops';
 import { GridFrame, useGrid } from '../../packages/web/grid';
-import { Avatar, Brand, Button, Empty, ErrorNote, Field, Icon, IconButton, IconName, invalidatePaymentInfo, Loading, PayPill, Segmented, Sheet, isAwaiting, StatusPill, Switch } from '../../packages/web/ui';
+import { Avatar, Button, Empty, ErrorNote, Field, Icon, IconButton, IconName, invalidatePaymentInfo, Loading, PayPill, Segmented, Sheet, isAwaiting, StatusPill, Switch } from '../../packages/web/ui';
 
-type Overview = {
+export type Overview = {
+  exceptions?:number;
+  ops?:{semesterStart?:string;semesterEnd?:string;hostels:number;twoSided:boolean;delivered:number;upi:number;upi_count:number;overrides:number;verified:number;mismatches:number;finished:number;on_time:number;hours:number|null};
   today: { orders: number; kg: number; delivered: number };
   month: { orders: number; kg: number; revenue: number; students: number };
   open: { in_progress: number; ready: number; late: number; uncollected: number; dues: number; pending_students: number; complaints: number; unsigned?: number; disputed?: number };
@@ -40,31 +42,8 @@ type Overview = {
   recent: { action: string; entity_id: string | null; detail: string; created_at: string; actor_name: string | null }[];
 };
 
-/**
- * On phones the admin tables turn into one card per row (admin.css). Each cell gets its column title
- * as data-label so the card can show "Hostel, room: Boys Hostel 2, B-108". Kept up to date as pages change.
- */
-function useTableLabels(root: React.RefObject<HTMLElement | null>, pageKey: string) {
-  useEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    const label = () => {
-      for (const table of el.querySelectorAll<HTMLTableElement>('table.ledger')) {
-        const heads = [...table.querySelectorAll('thead th')].map(th => (th.textContent ?? '').trim());
-        for (const row of table.querySelectorAll('tbody tr')) {
-          [...row.children].forEach((td, i) => { const t = heads[i] ?? ''; if (td.getAttribute('data-label') !== t) td.setAttribute('data-label', t); });
-        }
-      }
-    };
-    label();
-    const mo = new MutationObserver(label);
-    mo.observe(el, { childList: true, characterData: true, subtree: true });
-    return () => mo.disconnect();
-  }, [root, pageKey]);
-}
-
 /** Bottom tab bar on phones: the pages used most; "More" opens the full menu. */
-const PHONE_TABS = ['', 'register', 'students', 'complaints'];
+const PHONE_TABS = ['', 'register', 'students', 'exceptions'];
 const PORTFOLIO_TABS = ['', 'stats', 'reports', 'campuses'];
 
 const NAV: { key: string; label: string; icon: IconName }[] = [
@@ -84,13 +63,6 @@ const NAV: { key: string; label: string; icon: IconName }[] = [
   { key: 'data', label: 'Data exports', icon: 'database' },
   { key: 'shift-close', label: 'Shift closes', icon: 'rupee' },
   { key: 'activity', label: 'Activity log', icon: 'activity' },
-];
-
-const NAV_GROUPS = [
-  { title: '', pages: [''] },
-  { title: 'Operations', pages: ['register', 'students', 'complaints', 'exceptions', 'notices'] },
-  { title: 'Performance', pages: ['stats', 'reports', 'shift-close'] },
-  { title: 'Administration', pages: ['campuses', 'staff', 'services', 'payments', 'settings', 'data', 'activity'] },
 ];
 
 function officeQuery() {
@@ -143,72 +115,30 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
     const params = officeQuery().toString();
     window.location.hash = officeLink(w, page + (params ? '?' + params : ''));
   };
-  const picker = <ScopePicker places={places} selected={place} change={pick}/>;
-  const [drawer, setDrawer] = useState(false);
   const [orderId, setOrderId] = useState<number | null>(null);
   const [studentId, setStudentId] = useState<number | null>(null);
   const [complaintId, setComplaintId] = useState<number | null>(null);
   const [bump, setBump] = useState(0);
   const [pw, setPw] = useState(false);
-  useEffect(() => setDrawer(false), [page]);
+
   const subpath = useRoute().slice(3).join('/');
   const editorTitle = subpath && (current.key==='services' ? (subpath==='new'?'Add service':subpath==='import'?'Import services':'Edit service')
     : current.key==='payments' ? 'Payment settings' : '');
   useScrollTop(current.key + '/' + subpath);
-  const mainRef = useRef<HTMLElement>(null);
   const mainKey = `${current.key}/${subpath}:${query}`;
-  useTableLabels(mainRef, mainKey);
   const changed = () => setBump(b => b + 1);
   const open = { order: setOrderId, student: setStudentId };
 
   return (
-    <div className={`ad-shell${drawer ? ' drawer-open' : ''}`}>
-      <aside className="ad-side">
-        <div className="ad-side-head"><Brand sub={translate("Office")} /></div>
-
-        <nav aria-label={translate("Admin")}>
-          {NAV_GROUPS.map(group => {
-            const links = group.pages.flatMap(key => nav.filter(item => item.key === key));
-            return links.length > 0 && <div className="ad-nav-group" key={group.title}>
-              {group.title && <p>{translate(group.title)}</p>}
-              {links.map(n => <a key={n.key} href={officeLink(place,n.key)} onClick={e => { if (n.key !== current.key && !permitNavigation()) e.preventDefault(); }} className={current.key === n.key ? 'on' : ''} aria-current={current.key === n.key ? 'page' : undefined}><Icon name={n.icon} size={17} />{translate(n.label)}</a>)}
-            </div>;
-          })}
-        </nav>
-        <div className="ad-side-foot">
-          {!aggregate && can('counter') && onCounter && <button onClick={() => { if (permitNavigation()) onCounter(); }}><Icon name="washer" size={18} />{translate("Open the counter")}</button>}
-          <a href="guide/staff.html"><Icon name="help" size={18} />{translate("Guide")}</a>
-          <button onClick={() => setPw(true)}><Icon name="lock" size={18} />{translate("Change password")}</button>
-          <button onClick={onSignOut}><Icon name="logout" size={18} />{translate("Sign out")}</button>
-          <small>{user.name}</small>
-        </div>
-      </aside>
-      <div className="ad-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
-      <div className="ad-body">
-        <header className="ad-top">
-          <div className="ad-context">
-            <div className="ad-location"><span>{translate("Office")}</span>{picker}</div>
-            <div className="ad-top-actions">
-              {!aggregate && can('counter') && onCounter && <Button icon="washer" onClick={() => { if (permitNavigation()) onCounter(); }} className="ad-counter-btn">{translate("Counter")}</Button>}
-              <details className="ad-account">
-                <summary aria-label={translate("Account menu")}><Icon name="users" size={18} /><span>{user.name}</span></summary>
-                <div><LanguagePicker /><ThemePicker/><button onClick={() => setPw(true)}>{translate("Change password")}</button><a href="guide/staff.html">{translate("Guide")}</a><button onClick={onSignOut}>{translate("Sign out")}</button></div>
-              </details>
-            </div>
-          </div>
-          <div className="ad-page-title">
-            {editorTitle && <a className="master-back" href={officeLink(place,current.key)}><Icon name="back" size={16}/>{translate(current.label)}</a>}
-            <h1>{translate(editorTitle || current.label)}</h1>
-            {current.key === '' && <p>{new Date().toLocaleDateString(uiLocale(), { timeZone: place.timezone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>}
-          </div>
-        </header>
-        <main className="ad-main" key={mainKey} ref={mainRef}>
+    <>
+      <OpsShell {...{nav,current,places,place,pick,user,onSignOut,onCounter,editorTitle,tabs}} version={bump} onPassword={()=>setPw(true)} permit={permitNavigation}>
+        <main className="ad-main" key={mainKey}>
           {!nav.some(n=>n.key===current.key) ? <section className="ad-card"><h2>{translate("Pick a campus or workspace")}</h2><ScopePicker places={places} selected={place} change={pick} specific/></section> : <>
           {current.key === '' && <OverviewPage place={place} version={bump} onPassword={() => setPw(true)} />}
           {current.key === 'register' && <Register open={open} retail={retail} version={bump} place={place} />}
           {current.key === 'students' && (retail ? <CustomersList openOrder={setOrderId} showHeading={false} browse/> : <Students open={open} version={bump} />)}
           {current.key === 'complaints' && <Complaints onOpenOrder={setOrderId} />}
-          {current.key === 'exceptions' && <Exceptions version={bump} openSource={({kind,id}) => {
+          {current.key === 'exceptions' && <Exceptions header={counts=><ExceptionHeader counts={counts}/>} version={bump} openSource={({kind,id}) => {
             if (kind === 'ORDER') setOrderId(id);
             else if (kind === 'STUDENT') setStudentId(id);
             else setComplaintId(id);
@@ -220,27 +150,18 @@ function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh
           {current.key === 'services' && <Master subpath={subpath} base={officeLink(place,current.key)} payments={false}/>}
           {current.key === 'payments' && <Master subpath={subpath} base={officeLink(place,current.key)} payments/>}
           {current.key === 'settings' && <Settings today={officeDate(place)} retail={retail} dirtyRef={dirtySettings} />}
-          {current.key === 'campuses' && <Campuses onChanged={refresh}/>}
+          {current.key === 'campuses' && <Campuses onChanged={refresh} actions={buttons=><HeaderContent>{buttons}</HeaderContent>}/>}
           {current.key === 'data' && <DataExports place={place} />}
           {current.key === 'shift-close' && <ShiftCloses place={place} />}
           {current.key === 'activity' && <Activity />}</>}
         </main>
-      </div>
-      <nav className="ad-tabs" aria-label={translate("Admin, main pages")}>
-        {nav.filter(n => tabs.includes(n.key)).map(n => (
-          <a key={n.key} href={officeLink(place,n.key)} onClick={e => { if (n.key !== current.key && !permitNavigation()) e.preventDefault(); }} className={current.key === n.key ? 'on' : ''} aria-current={current.key === n.key ? 'page' : undefined}>
-            <span className="tab-icon"><Icon name={n.icon} size={22} /></span>{n.key === 'students' ? translate("People") : translate(n.label)}
-          </a>
-        ))}
-        <button type="button" className={!tabs.includes(current.key) ? 'on' : ''} onClick={() => setDrawer(true)} aria-label={translate("More pages")}>
-          <span className="tab-icon"><Icon name="menu" size={22} /></span>{translate("More")}</button>
-      </nav>
+      </OpsShell>
       {complaintId && <ComplaintSheet id={complaintId} close={() => setComplaintId(null)} onChanged={changed}
         onOpenOrder={id => { setComplaintId(null); setOrderId(id); }}/>}
       {orderId && <OrderSheet id={orderId} isAdmin payFirst close={() => setOrderId(null)} onChanged={changed} />}
       {studentId && <StudentSheet id={studentId} isAdmin close={() => setStudentId(null)} onChanged={changed} onOpenOrder={id => { setStudentId(null); setOrderId(id); }} />}
       {pw && <Sheet title={translate("Change password")} onClose={() => setPw(false)} size="sm"><ChangePassword user={user} onDone={u => { onUser(u); setPw(false); }} /></Sheet>}
-    </div>
+    </>
   );
 }
 
@@ -249,9 +170,8 @@ type Openers = { order: (id: number) => void; student: (id: number) => void };
 /* --------------------------------------------------------------- overview */
 
 function OverviewPage({ place, onPassword, version }: { place: Place; onPassword: () => void; version: number }) {
-  const d = useLoad(() => api<Overview>('/admin/overview'), [version], { every: 60_000 });
-  if (!d.data) return d.error ? <ErrorNote error={d.error} retry={d.reload} /> : <Loading />;
-  const o = d.data;
+  const {data:o}=useOffice();
+  if(!o)return <Loading/>;
   const setupLeft = place.id > 0 && place.kind === 'CAMPUS' ? o.setup.filter(s => !s.done) : [];
   const items: { key: keyof Overview['open']; n: number; text: string; to: string; icon: IconName; tone?: string }[] = [
     { key: 'pending_students', n: o.open.pending_students, text: translate('{count} waiting for approval', { count: plural(o.open.pending_students, 'student') }), to: 'students?status=PENDING', icon: 'card' },
@@ -265,6 +185,9 @@ function OverviewPage({ place, onPassword, version }: { place: Place; onPassword
   const attention = items.filter(a => a.n > 0);
 
   return (
+    <>
+    {place.id>0 && <OpsDashboard o={o} place={place}/>}
+    <details className="ops-extra" open={place.id<0}><summary>{place.id<0?'All locations':'More activity & setup'}{setupLeft.length>0 && ' · '+setupLeft.length+' setup steps left'}</summary>
     <div className="ad-overview">
       <div className="ad-grid office-today">
         <section className="ad-card">
@@ -322,28 +245,24 @@ function OverviewPage({ place, onPassword, version }: { place: Place; onPassword
           <a className="more-link" href={officeLink(place,'activity')}>{translate("Full activity log")}</a>
         </section>
       </div>
-    </div>
+    </div></details></>
   );
 }
 
 function HostelBreakdown({ hostels }: { hostels: Overview['hostels'] }) {
   const maxOrders = Math.max(1, ...hostels.map(hostel => hostel.orders));
-  return <table className="hostel-bars">
-    <caption>{translate("By hostel")}</caption>
-    <thead><tr>
+  return <AdminTable selectable={false} className="hostel-bars" detailTitle="Hostel volume" caption={translate("By hostel")} headers={<>
       <th colSpan={2}>{translate("Hostel")}</th>
       <th scope="col" className="num">{translate("Orders")}</th>
       <th scope="col" className="num">{translate("Kg")}</th>
-    </tr></thead>
-    <tbody>
+    </>}>
       {hostels.map(hostel => <tr key={hostel.name}>
         <th scope="row">{hostel.name}</th>
         <td className="hostel-bar" aria-hidden="true"><span className="hbar" style={{ width: `${hostel.orders / maxOrders * 100}%` }} /></td>
         <td className="num">{plural(hostel.orders, 'order')}</td>
         <td className="num muted">{kg(hostel.kg)}</td>
       </tr>)}
-    </tbody>
-  </table>;
+  </AdminTable>;
 }
 
 /** Single-series bar chart. One hue; the title names the series; hover or focus a bar for its numbers. */
@@ -463,6 +382,8 @@ const REGISTER_COLUMN_KEYS = Object.keys(REGISTER_MIN_WIDTHS);
 function Register({ open, retail, version, place }: { open: Openers; retail:boolean; version:number; place: Place }) {
   const defaults = { q: '', account_tag:'', customerType: '', from: officeDate(place).slice(0, 7) + '-01', to: '', status: '', hostel: '', payment: '' };
   const [f, setF] = useState(() => officeFilters(defaults));
+  const {data:overview}=useOffice();
+  const {can}=useEmployee();
   const [expanded, setExpanded] = useState(false);
   const update = (next: typeof f) => { setF(next); replaceOfficeFilters(next); };
   const active = Object.entries(f).filter(([key, value]) => key !== 'q' && value).length;
@@ -474,6 +395,7 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
   const { busy, run } = useAction();
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => update({ ...f, [k]: e.target.value });
   const exportXlsx = () => run(() => download(`/admin/export?${filters}`, 'everjoy-register.xlsx'), translate("Excel file downloaded"));
+  const exportCsv = () => run(() => download('/admin/export?format=csv&'+filters,'everjoy-register.csv'),'CSV downloaded');
   const column = (key: string, label: string, numeric = false) => (
     <th scope="col" data-column={key} style={{ minWidth: REGISTER_MIN_WIDTHS[key] }} className={numeric ? 'num' : undefined}>
       {translate(label)}
@@ -481,14 +403,27 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
   );
   return (
     <div className="stack office-orders">
+      <HeaderContent>
+        {can('reports') && <Button icon="download" busy={busy} onClick={exportCsv}>Export CSV</Button>}
+      </HeaderContent>
+      <HeaderContent info>
+        <Fact title="Records">{list.data?plural(list.data.total,'order'):'…'}</Fact>
+        <Fact title="Period">{f.from||'All dates'}{f.to && ' – '+f.to}</Fact>
+        {overview?.ops?.twoSided && <Fact title="Security"><b className="ops-online">2-Sided Codes Enforced</b></Fact>}
+      </HeaderContent>
+      <div className="ad-card stack ops-filters">
+        <div className="ops-options">
+          {Object.entries({'':'All Orders',READY:'Ready for Pickup',COOLDOWN:'Cooldown Overrides',PAID_UPI:'Paid UPI'}).filter(([k])=>!retail||k!=='COOLDOWN').map(([status,label])=>
+            <button key={status} aria-pressed={status===f.status&&!f.payment} onClick={()=>update({...f,status,payment:''})}>{label}</button>)}
+        </div>
       <div className="filters order-search">
         <input className="grow" type="search" maxLength={200} value={f.q} onChange={set('q')} placeholder={retail ? translate("Search order, name or mobile") : translate("Search order, student, ID, room or mobile")} aria-label={translate("Search orders")} />
         <Button onClick={() => setExpanded(v => !v)} aria-expanded={expanded} icon="sliders">{translate("Filters")}{active ? ` (${active})` : ''}</Button>
-        <Button icon="download" busy={busy} onClick={exportXlsx}>{translate("Excel")}</Button>
       </div>
-      <SavedViews page="register" place={place} filters={f} today={officeDate(place)}
-        apply={fields => update({ ...defaults, from:'', ...fields })}/>
-      {(f.status || f.payment) && <div className="order-queue">
+      </div>
+      {expanded && <SavedViews page="register" place={place} filters={f} today={officeDate(place)}
+        apply={fields => update({ ...defaults, from:'', ...fields })}/>}
+      {(f.payment || !['','READY','COOLDOWN','PAID_UPI'].includes(f.status)) && <div className="order-queue">
         <b>{({ AGED_READY: 'Ready over 3 days', AGED_UNSIGNED: 'Unconfirmed over 12 hours', LATE: 'Past promised time', DISPUTED: 'Disputed drop-off', UNCONFIRMED: 'Awaiting confirmation', OPEN: 'In progress' } as Record<string, string>)[f.status] || f.status.toLowerCase().replaceAll('_', ' ')}{f.payment && `${f.status ? ' · ' : ''}${f.payment === 'DUE' ? 'Payment due' : f.payment.toLowerCase()}`}</b>
         <button className="link-btn" onClick={() => update({ ...f, status: '', payment: '' })}>{translate("Clear queue")}</button>
       </div>}
@@ -497,7 +432,7 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
         <label>{translate("To")}{" "}<input type="date" value={f.to} onChange={set('to')} /></label>
         <select value={f.status} onChange={set('status')} aria-label={translate("Status")}>
           <option value="">{translate("Any status")}</option><option value="OPEN">{translate("In progress")}</option><option value="LATE">{translate("Late")}</option>
-          <option value="UNCONFIRMED">{translate("Awaiting confirmation")}</option><option value="AGED_UNSIGNED">{translate("Unconfirmed over 12 hours")}</option><option value="DISPUTED">{translate("Disputed drop-off")}</option><option value="AGED_READY">{translate("Ready over 3 days")}</option>
+          <option value="UNCONFIRMED">{translate("Awaiting confirmation")}</option><option value="AGED_UNSIGNED">{translate("Unconfirmed over 12 hours")}</option><option value="DISPUTED">{translate("Disputed drop-off")}</option><option value="COOLDOWN">Cooldown Overrides</option><option value="PAID_UPI">Paid UPI</option><option value="AGED_READY">{translate("Ready over 3 days")}</option>
           <option value="RECEIVED">{translate("Received")}</option><option value="WASHING">{translate("Washing")}</option><option value="READY">{translate("Ready")}</option><option value="DELIVERED">{translate("Handed over")}</option><option value="CANCELLED">{translate("Cancelled")}</option>
         </select>
         {!retail && <select value={f.hostel} onChange={set('hostel')} aria-label={translate("Hostel")}>
@@ -511,10 +446,9 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
           <option value="">{translate("Any payment")}</option><option value="DUE">{translate("Due")}</option><option value="PAID">{translate("Paid")}</option><option value="WAIVED">{translate("Waived")}</option><option value="NONE">{translate("No charge")}</option>
         </select>
         <Button onClick={() => update({ ...defaults, from: '' })}>{translate("Clear filters")}</Button>
+        {can('reports') && <Button icon="download" busy={busy} onClick={exportXlsx}>Export Excel</Button>}
       </div>}
       {list.error ? <ErrorNote error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : !list.data.rows.length ? <Empty icon="list" title={translate("No orders match")} action={<Button onClick={() => update({ ...defaults, from: '' })}>{translate("Clear filters")}</Button>} /> : (
-        <>
-          <p className="muted small">{list.data.total} {list.data.total === 1 ? translate("order") : translate("orders")}{f.from ? translate(" from {value1}", { value1: when(`${f.from}T12:00:00`, 'date') }) : ''}{f.to ? translate(" to {value1}", { value1: when(`${f.to}T12:00:00`, 'date') }) : ''}</p>
           <GridFrame grid={grid} total={list.data.total} shown={list.data.rows.length} minWidths={REGISTER_MIN_WIDTHS} scrollLabel={translate("Orders")}>
             <AdminTable className="ledger fit order-ledger" key={filters} total={list.data.total} offset={grid.offset} loading={list.loading} headers={<>
                 {column('order', 'Order')}{column('card', 'Card')}{column('promised', 'Promised by')}{column('person', 'Name')}
@@ -526,7 +460,7 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
                 {!retail && column('cooldown', 'Cooldown')}{column('confirmation', 'Confirmation')}
               </>}>
                 {list.data.rows.map(o => (
-                  <tr key={o.id} onClick={() => open.order(o.id)} tabIndex={0} onKeyDown={e => e.key === 'Enter' && open.order(o.id)}>
+                  <tr key={o.id} onClick={() => open.order(o.id)}>
                     <td className="ord">{o.order_no}</td>
                     <td>{o.tag_no ? <span className="card-no">{o.basket_cards || o.tag_no}</span> : <span className="muted">–</span>}</td>
                     <td>{when(o.expected_at)}</td>
@@ -534,19 +468,18 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
                     <td>{retail ? o.mobile || <span className="muted">–</span>
                       : o.id_card_no ? <span className="ord" title={o.id_card_no}>{o.id_card_no}</span> : <span className="muted">–</span>}</td>
                     {!retail && <><td>{o.room_no || <span className="muted">–</span>}</td><td>{o.hostel_name || <span className="muted">–</span>}</td></>}
-                    <td>{o.service_name || translate("Wash & fold")}{o.charge_note ? <small>{o.charge_note}</small> : null}</td>
+                    <td>{o.service_name || translate("Wash & fold")}</td>
                     <td className="num">{o.clothes_count}{o.returned_count != null && o.returned_count !== o.clothes_count && <small className="bad">{o.returned_count}{" "}{translate("back")}</small>}</td>
                     <td className="num">{Number(o.weight_kg).toFixed(1)}</td>
                     <td><StatusPill status={o.status} delivery={o.delivery_state} late={o.late} awaiting={isAwaiting(o)} /></td>
-                    <td>{o.amount > 0 ? <PayPill o={o} /> : <span className="muted">–</span>}{o.intake_mode && <small>{o.intake_mode}</small>}</td>
-                    <td>{o.delivered_at ? <>{when(o.delivered_at)}<small>{o.delivered_by_name}</small></> : <span className="muted">–</span>}</td>
+                    <td>{o.amount > 0 ? <PayPill o={o} /> : <span className="muted">–</span>}</td>
+                    <td>{o.delivered_at ? when(o.delivered_at) : <span className="muted">–</span>}</td>
                     {!retail && <td>{o.cooldown_override_until ? <span className="pill acc-suspended">{translate("Taken during cooldown")}</span> : <span className="muted">–</span>}</td>}
                     <td><AckMarks o={o} /></td>
                   </tr>
                 ))}
               </AdminTable>
           </GridFrame>
-        </>
       )}
     </div>
   );
@@ -563,7 +496,7 @@ function Complaints({ onOpenOrder }: { onOpenOrder: (id: number) => void }) {
   const [f, setF] = useState({ q: '', status: 'OPEN', category: '' });
   const [openId, setOpenId] = useState<number | null>(null);
   const filters = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-  const grid = useGrid('complaints', [filters], { wrap: true });   // complaints are sentences: wrapped by default
+  const grid = useGrid('complaints', [filters]);
   const qs = `${filters}${filters ? '&' : ''}limit=${grid.size}&offset=${grid.offset}`;
   const list = useLoad(() => api<{ rows: Complaint[]; total: number; categories: string[] }>(`/ops/complaints?${qs}`), [qs], { every: 60_000 });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
@@ -581,18 +514,18 @@ function Complaints({ onOpenOrder }: { onOpenOrder: (id: number) => void }) {
       {!list.data ? (list.error ? <ErrorNote error={list.error} retry={list.reload} /> : <Loading />) : !list.data.rows.length ? (
         <Empty icon="check" title={f.status === 'OPEN' && !f.q && !f.category ? translate("No open complaints") : translate("No complaints match")}>{f.status === 'OPEN' ? translate("When a student reports a problem it shows up here.") : translate("Try other filters.")}</Empty>
       ) : (
-        <GridFrame grid={grid} total={list.data.total} shown={list.data.rows.length}>
+        <GridFrame grid={grid} total={list.data.total} shown={list.data.rows.length} scrollLabel={translate("Complaints")}>
           <AdminTable className="ledger fit" key={filters} total={list.data.total} offset={grid.offset} loading={list.loading} headers={<><th>{translate("Raised")}</th><th>{translate("Student")}</th><th>{translate("Hostel, room")}</th><th>{translate("Order")}</th><th>{translate("Type")}</th><th>{translate("Complaint")}</th><th>{translate("Status")}</th><th>{translate("Last reply")}</th><th>{translate("Updated")}</th></>}>
               {list.data.rows.map(c => (
-                <tr key={c.id} tabIndex={0} onClick={() => setOpenId(c.id)} onKeyDown={e => e.key === 'Enter' && setOpenId(c.id)}>
+                <tr key={c.id} onClick={() => setOpenId(c.id)}>
                   <td className="nowrap">{when(c.created_at)}</td>
                   <td><b>{c.student_name}</b><small>{c.id_card_no}</small></td>
                   <td>{c.hostel_name}<small>{translate("Room")}{" "}{c.room_no}</small></td>
                   <td className="ord">{c.order_no ?? <span className="muted">–</span>}</td>
                   <td>{translate(c.category)}</td>
-                  <td className="detail">{c.description}{c.photo ? <small>{translate("Photo attached")}</small> : null}</td>
+                  <td className="detail"><span className="table-brief">{c.description}</span>{c.photo ? <small>{translate("Photo attached")}</small> : null}</td>
                   <td><span className={`pill ${COMPLAINT_STATUS[c.status]?.cls ?? ''}`}>{translate(COMPLAINT_STATUS[c.status]?.label ?? c.status)}</span></td>
-                  <td className="detail">{c.last_message ?? <span className="muted">{translate("No reply yet")}</span>}</td>
+                  <td className="detail"><span className="table-brief">{c.last_message ?? translate("No reply yet")}</span></td>
                   <td>{ago(c.updated_at)}</td>
                 </tr>
               ))}
@@ -656,6 +589,7 @@ function Students({ open, version }: { open: Openers; version: number }) {
     setF({ ...f, [k]: e.target.value });
   };
   const label: Record<string, string> = { ACTIVE: 'Approved', PENDING: 'Waiting', REJECTED: 'Rejected', SUSPENDED: 'On hold' };
+  const {data:overview}=useOffice();
   const current = list.data?.qs === qs ? list.data : undefined;
   const rows = current?.rows ?? [];
   const allOn = rows.length > 0 && rows.every(r => sel.has(r.id));
@@ -740,15 +674,24 @@ function Students({ open, version }: { open: Openers; version: number }) {
 
   return (
     <div className="stack">
+      <HeaderContent>
+        <Button icon="clock" onClick={() => setSheet('plan')}>{translate("Plan dates")}</Button>
+        <Button icon="plus" onClick={() => setSheet('add')}>{translate("Add student")}</Button>
+        <Button busy={busy} onClick={emailUnclaimed}>{translate("Resend unclaimed")}</Button>
+        <Button tone="primary" icon="plus" onClick={() => setSheet('import')}>{translate("Add from Excel")}</Button>
+      </HeaderContent>
+      <HeaderContent info>
+        <Fact title="Total Students">{overview?.totals.students.toLocaleString()??'—'} enrolled</Fact>
+        <Fact title="Hostel Coverage">{hostels.data?.hostels.length??'—'} hostels</Fact>
+        <Fact title="Default Plan">{overview?.ops?.semesterStart && overview.ops.semesterEnd?planPeriod(overview.ops.semesterStart,overview.ops.semesterEnd):'No dates'}</Fact>
+        <Fact title="Showing">{current?plural(current.total,'student'):'…'}</Fact>
+        <Fact title="Account access">Registration codes</Fact>
+      </HeaderContent>
       <div className="filters">
         <input className="grow" value={f.q} onChange={set('q')} placeholder={translate("Search name, ID card, mobile or room")} aria-label={translate("Search students")} />
         <select value={f.status} onChange={set('status')} aria-label={translate("Account status")}><option value="">{translate("Everyone on the list")}</option><option value="UNCLAIMED">{translate("Unclaimed")}</option><option value="PENDING">{translate("Waiting for approval")}</option><option value="ROOM_CHANGES">{translate("Room changes")}</option><option value="ACTIVE">{translate("Approved")}</option><option value="REJECTED">{translate("Rejected")}</option><option value="SUSPENDED">{translate("On hold")}</option><option value="LEFT">{translate("Left hostel (removed)")}</option></select>
         <select value={f.hostelId} onChange={set('hostelId')} aria-label={translate("Hostel")}><option value="">{translate("All hostels")}</option>{hostels.data?.hostels.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}</select>
         <select value={f.plan} onChange={set('plan')} aria-label={translate("Hostel plan")}><option value="">{translate("Any plan")}</option><option value="VALID">{translate("Plan valid")}</option><option value="UPCOMING">{translate("Plan not started")}</option><option value="EXPIRED">{translate("Plan ended")}</option><option value="WALKIN">{translate("Walk-ins")}</option></select>
-        <Button icon="clock" onClick={() => setSheet('plan')}>{translate("Plan dates")}</Button>
-        <Button onClick={() => setSheet('add')}>{translate("Add student")}</Button>
-        <Button busy={busy} onClick={emailUnclaimed}>{translate("Resend codes to unclaimed students")}</Button>
-        <Button tone="primary" icon="plus" onClick={() => setSheet('import')}>{translate("Add from Excel")}</Button>
         {leftView && <Button tone="danger" icon="trash" disabled={!sel.size} busy={busy} onClick={() => setDeleteIds([...sel])}>{translate("Delete permanently")}</Button>}
       </div>
       {deleteIds && <Sheet title={translate("Delete permanently")} onClose={() => { if (!busy) setDeleteIds(null); }}>
@@ -771,7 +714,7 @@ function Students({ open, version }: { open: Openers; version: number }) {
       {temp && <div className="temp-pass" role="status"><span>{translate("Temporary password for")}{" "}{temp.name}</span><b>{temp.pass}</b><small>{translate("Tell them in person. It works for 7 days; they choose a new one at sign-in.")}</small></div>}
       {list.error ? <ErrorNote error={list.error} retry={list.reload} /> : !current ? <Loading /> : !rows.length ? <Empty icon="users" title={leftView ? translate("Nobody has been removed") : translate("No students found")}>{leftView ? translate("Students you remove because they left the hostel appear here.") : translate("Students appear here after they register or are added from Excel.")}</Empty> : (
         <>
-          <div className="row-between student-selection">
+          {sel.size>0 && <div className="row-between student-selection">
             <p className="muted small">{plural(current.total, 'student')}{leftView ? translate(" removed from the hostel list") : ''}</p>
             <div className="student-selection-actions">
               {sel.size > 0 && <>
@@ -779,7 +722,7 @@ function Students({ open, version }: { open: Openers; version: number }) {
                 <Button size="sm" tone="plain" disabled={busy} onClick={clearSelection}>{translate("Clear")}</Button>
               </>}
             </div>
-          </div>
+          </div>}
           {!leftView && sel.size > 0 && <div className="student-bulk-actions btn-pair" role="region" aria-label={translate("Selected students")}>
             {!!eligible.size && <>
               <Button icon="lock" busy={busy} onClick={() => void reissue([...eligible])}>{translate("Generate or reissue access codes")}</Button>
@@ -802,7 +745,7 @@ function Students({ open, version }: { open: Openers; version: number }) {
               </tr></thead>
               <tbody>
                 {rows.map(s => (
-                  <tr key={s.id} className={sel.has(s.id) ? 'sel' : ''} onClick={() => open.student(s.id)} tabIndex={0} onKeyDown={e => e.key === 'Enter' && open.student(s.id)}>
+                  <tr key={s.id} className={sel.has(s.id) ? 'sel' : ''} onClick={() => open.student(s.id)} aria-haspopup="dialog" tabIndex={0} onKeyDown={e => {if(!e.repeat && e.target===e.currentTarget && (e.key==='Enter'||e.key===' ')) {e.preventDefault();open.student(s.id)}}}>
                     <td className="check-col" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
                       <input type="checkbox" checked={sel.has(s.id)} disabled={busy}
                         onChange={e => toggle([s.id], e.target.checked)} aria-label={translate("Select {value1}", { value1: s.name })} />
@@ -914,12 +857,12 @@ function Staff({ me, readOnly, places }: { me: User; readOnly:boolean; places:Pl
   };
   return (
     <div className="stack">
-      <div className="row-between"><p className="muted">{translate("People who can sign in to the counter or this office. Switch someone off when they leave; their history stays.")}</p><div className="btn-pair">
+      <HeaderContent info><p className="muted">{translate("People who can sign in to the counter or this office. Switch someone off when they leave; their history stays.")}</p></HeaderContent><HeaderContent>
         {superAdmin && <Button icon="edit" onClick={()=>setManagingRoles(true)}>Custom roles</Button>}
         {!readOnly && <><Button icon="download" onClick={() => setImporting(true)}>{translate("Add from Excel")}</Button><Button tone="primary" icon="plus" onClick={() => setAdding(true)}>{translate("Add staff")}</Button></>}
-      </div></div>
+      </HeaderContent>
       {!list.data ? <Loading /> : (
-        <GridFrame grid={grid} total={list.data.rows.length} shown={staffRows.length}>
+        <GridFrame grid={grid} total={list.data.rows.length} shown={staffRows.length} scrollLabel={translate("Team & access")}>
           <AdminTable className="ledger fit staff-directory" total={list.data.rows.length} offset={grid.offset} headers={<>
               {STAFF_COLUMNS.map(column => <th key={column.key} scope="col" data-column={column.key} className={column.numeric ? 'num' : undefined}>{translate(column.label)}</th>)}
             </>}>
@@ -929,7 +872,7 @@ function Staff({ me, readOnly, places }: { me: User; readOnly:boolean; places:Pl
                   <td className="ord">{s.login_id}</td>
                   <td>{s.mobile || <span className="muted">–</span>}</td>
                   <td>{s.custom_role_name ?? roleLabels[s.role_name] ?? s.role}</td>
-                  <td>{workspacesFor(s)}</td>
+                  <td><span className="table-brief">{workspacesFor(s)}</span></td>
                   <td>{when(s.created_at, 'date')}</td>
                   <td className="num">{s.month_received}</td>
                   <td className="num">{s.month_delivered}</td>
@@ -1083,6 +1026,7 @@ function AddStaff({ close, onDone, places, roles }: { places:Place[]; roles:Cust
 /* ---------------------------------------------------------------- notices */
 
 function Notices({ retail }: { retail:boolean }) {
+  const office=useOffice();
   const list = useLoad(() => api<{ rows: Announcement[] }>('/admin/announcements'), []);
   const hostels = useLoad(() => api<{ hostels: Hostel[] }>('/public/info'), []);
   const [f, setF] = useState({ title: '', body: '', hostelId: '', expiresOn: '', notify: true });
@@ -1099,7 +1043,7 @@ function Notices({ retail }: { retail:boolean }) {
   return (
     <div className="ad-two">
       <form className="ad-card stack" onSubmit={post}>
-        <h2>{translate("Post a notice")}</h2>
+        <div className="row-between"><h2>{translate("Post a notice")}</h2><small className="muted">{office.place.name}</small></div>
         <Field label={translate("Title")}><input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder={translate("e.g. Counter closed on Sunday")} maxLength={80} /></Field>
         <Field label={translate("Message")}><textarea rows={4} value={f.body} onChange={e => setF({ ...f, body: e.target.value })} maxLength={600} placeholder={translate("Message for this workspace")} /></Field>
         <div className="field-row">
@@ -1115,9 +1059,9 @@ function Notices({ retail }: { retail:boolean }) {
         {error && <ErrorNote error={error} />}
         <Button tone="primary" busy={busy} icon="megaphone" disabled={f.title.trim().length < 3 || f.body.trim().length < 3}>{translate("Post notice")}</Button>
       </form>
-      <section className="stack">
-        <h2 className="sub">{translate("Showing to")}{" "}{retail?translate("customers"):translate("students")}</h2>
-        {list.error ? <ErrorNote error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : !list.data.rows.length ? <Empty icon="megaphone" title={translate("No notices")}>{translate("Post holidays, closures or timing changes here.")}</Empty> : list.data.rows.map(a => (
+      <section className="stack ad-card ops-notices">
+        <div className="row-between"><h2>{translate("Showing to")}{" "}{retail?translate("customers"):translate("students")}</h2><small className="muted">{list.data?.rows.filter(row=>!row.expired).length??'—'} active</small></div>
+        {list.error ? <ErrorNote error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : !list.data.rows.length ? <Empty icon="megaphone" title={translate("No active notices")}>{translate("Post holidays, closures or timing changes here.")}</Empty> : list.data.rows.map(a => (
           <article key={a.id} className={`ad-card notice-item${a.expired ? ' expired' : ''}`}>
             <div className="row-between"><b>{a.title}</b><Button size="sm" tone="plain" icon="x" onClick={() => remove(a)} aria-label={translate("Remove {value1}", { value1: a.title })} /></div>
             <p>{a.body}</p>
@@ -1157,11 +1101,14 @@ function Reports({ retail, place }: { retail:boolean; place: Place }) {
   const t = rep.data;
   return (
     <div className="stack admin-report-layout">
-      <div className="filters">
+      <HeaderContent>
         <Segmented label={translate("Period")} value={presets.find(p => p.from === r.from && p.to === r.to)?.key ?? ''} onChange={k => { const p = presets.find(x => x.key === k)!; setR({ from: p.from, to: p.to }); }} options={presets.map(p => ({ value: p.key, label: p.label }))} />
+        <Button tone="primary" icon="download" busy={busy} disabled={!r.from || !r.to || r.from > r.to} onClick={() => run(() => download(`/admin/export?${new URLSearchParams({ ...r, ...(section === 'money' ? { summary: 'money' } : {}) })}`, 'everjoy-register.xlsx'), translate("Excel file downloaded"))}>{section === 'money' ? translate("Download money report (Excel)") : translate("Download register (Excel)")}</Button>
+      </HeaderContent>
+      <details className="ops-extra"><summary>Custom dates, saved views &amp; {section==='laundry'?'money reports':'laundry reports'}</summary>
+      <div className="filters">
         <label>{translate("From")}{" "}<input type="date" value={r.from} onChange={e => setR({ ...r, from: e.target.value })} /></label>
         <label>{translate("To")}{" "}<input type="date" value={r.to} onChange={e => setR({ ...r, to: e.target.value })} /></label>
-        <Button tone="primary" icon="download" busy={busy} disabled={!r.from || !r.to || r.from > r.to} onClick={() => run(() => download(`/admin/export?${new URLSearchParams({ ...r, ...(section === 'money' ? { summary: 'money' } : {}) })}`, 'everjoy-register.xlsx'), translate("Excel file downloaded"))}>{section === 'money' ? translate("Download money report (Excel)") : translate("Download register (Excel)")}</Button>
       </div>
       <SavedViews page="reports" place={place} filters={{ ...r, section }} today={today} apply={fields => {
         const next = { from:fields.from || '', to:fields.to || '' };
@@ -1173,10 +1120,11 @@ function Reports({ retail, place }: { retail:boolean; place: Place }) {
       <Segmented label={translate("Report section")} value={section} onChange={next => { setSection(next); replaceOfficeFilters({ ...r, section: next }); }}
         options={[{ value: 'laundry', label: 'Laundry' }, { value: 'money', label: 'Money' }]} />
       <p className="muted small">{place.name} · {r.from || translate("Choose a start date")}{" "}{translate("to")}{" "}{r.to || translate("Choose an end date")}</p>
+      </details>
       {rep.error ? <ErrorNote error={rep.error} retry={rep.reload} /> : !t || rep.loading ? <Loading /> : (
         <>
           <div className="ad-grid">
-            {section === 'laundry' && <ReportBlock title={translate("Laundry")}>
+            {section === 'laundry' && <ReportBlock title={translate("Laundry Summary")}>
               <Row k="Orders" v={t.totals.orders} /><Row k="Clothes" v={t.totals.clothes} /><Row k="Weight" v={kg(t.totals.kg)} />
               <Row k="Handed over" v={t.totals.delivered} /><Row k="Cancelled" v={t.totals.cancelled} /><Row k={retail?"Customers":"People served"} v={t.totals.students} />
               <Row k="Count mismatches at pickup" v={t.totals.mismatches} warn={t.totals.mismatches > 0} />
@@ -1200,18 +1148,18 @@ function Reports({ retail, place }: { retail:boolean; place: Place }) {
               <p className="muted small">{translate("Grouped by when payment was recorded in each workspace’s local time.")}</p>
               {t.receipts.undated > 0 && <p className="muted small">{rupees(t.receipts.undated)}{" "}{translate("in older receipts have no recorded payment date and are outside the dated totals.")}</p>}
             </ReportBlock>}
-            {section === 'laundry' && <ReportBlock title={translate("Staff")}>
+            {section === 'laundry' && <ReportBlock title={translate("Staff Output")}>
               {t.byStaff.length ? t.byStaff.map(s => <Row key={s.name} k={s.name} v={`${s.received} taken, ${s.delivered} handed over`} />) : <p className="muted">{translate("No activity.")}</p>}
             </ReportBlock>}
           </div>
           {section === 'laundry' && !!t.byService?.length && (
             <ReportBlock title={translate("By service")}>
-              <AdminTable key={r.from + r.to} className="mini-table" headers={<><th>{translate("Service")}</th><th className="num">{translate("Orders")}</th><th className="num">{translate("Clothes")}</th><th className="num">{translate("Kg")}</th><th className="num">{translate("Paid service value")}</th></>}>{t.byService.map(x => <tr key={x.name}><td>{x.name}</td><td className="num">{x.orders}</td><td className="num">{x.clothes}</td><td className="num">{x.kg}</td><td className="num">{rupees(x.collected)}</td></tr>)}</AdminTable>
+              <AdminTable detailTitle="Service totals" key={r.from + r.to} className="mini-table" headers={<><th>{translate("Service")}</th><th className="num">{translate("Orders")}</th><th className="num">{translate("Clothes")}</th><th className="num">{translate("Kg")}</th><th className="num">{translate("Paid service value")}</th></>}>{t.byService.map(x => <tr key={x.name}><td>{x.name}</td><td className="num">{x.orders}</td><td className="num">{x.clothes}</td><td className="num">{x.kg}</td><td className="num">{rupees(x.collected)}</td></tr>)}</AdminTable>
             </ReportBlock>
           )}
           {section === 'laundry' &&          <div className="ad-grid">
             {!retail && <ReportBlock title={translate("By hostel")}>
-              {t.byHostel.length ? <AdminTable key={r.from + r.to} className="mini-table" headers={<><th>{translate("Hostel")}</th><th className="num">{translate("Orders")}</th><th className="num">{translate("Clothes")}</th><th className="num">{translate("Kg")}</th></>}>{t.byHostel.map(h => <tr key={h.name}><td>{h.name}</td><td className="num">{h.orders}</td><td className="num">{h.clothes}</td><td className="num">{h.kg}</td></tr>)}</AdminTable> : <p className="muted">{translate("No orders.")}</p>}
+              {t.byHostel.length ? <AdminTable detailTitle="Hostel totals" key={r.from + r.to} className="mini-table" headers={<><th>{translate("Hostel")}</th><th className="num">{translate("Orders")}</th><th className="num">{translate("Clothes")}</th><th className="num">{translate("Kg")}</th></>}>{t.byHostel.map(h => <tr key={h.name}><td>{h.name}</td><td className="num">{h.orders}</td><td className="num">{h.clothes}</td><td className="num">{h.kg}</td></tr>)}</AdminTable> : <p className="muted">{translate("No orders.")}</p>}
             </ReportBlock>}
             <ReportBlock title={translate("Heaviest users")}>
               {t.topStudents.length ? <AdminTable key={r.from + r.to} className="mini-table" headers={<><th>{translate("Name")}</th><th className="num">{translate("Orders")}</th><th className="num">{translate("Kg")}</th></>}>{t.topStudents.map(s => <tr key={s.id}><td>{s.name}{s.id_card_no && <small>{s.id_card_no}</small>}</td><td className="num">{s.orders}</td><td className="num">{s.kg}</td></tr>)}</AdminTable> : <p className="muted">{translate("No orders.")}</p>}
@@ -1229,6 +1177,8 @@ type ExportJob = { id: string; dataset: keyof typeof exportLabels; state: keyof 
 
 function DataExports({ place }: { place: Place }) {
   const action = useAction();
+  const history=useLoad(()=>api<{rows:Overview['recent']}>('/admin/activity?q=BACKUP_DOWNLOADED&limit=1'),[place.id]);
+  const lastBackup=history.data?.rows.find(r=>r.action==='BACKUP_DOWNLOADED');
   const [dataset, setDataset] = useState<keyof typeof exportLabels>('orders');
   const [from, setFrom] = useState(shiftDay(todayKey(), -30));
   const [to, setTo] = useState(todayKey());
@@ -1241,8 +1191,8 @@ function DataExports({ place }: { place: Place }) {
       await jobs.reload();
     });
   }
-  return <div className="stack">
-    <ReportBlock title={translate("Selected scope")}>
+  return <div className="ops-exports">
+    <ReportBlock title={translate("Selected Scope CSV")}>
       <p>{translate("Download records for")}{" "}<b>{place.name}</b>{" "}{translate("as CSV.")}</p>
       <form className="stack" onSubmit={queue}>
         <div className="filters">
@@ -1278,8 +1228,9 @@ function DataExports({ place }: { place: Place }) {
       </div>
     </ReportBlock>
     <ReportBlock title={translate("Whole-business backup")}>
-      <p>{translate("Includes data for every workspace. The server supplies the backup format.")}</p>
-      <Button icon="database" busy={action.busy} onClick={() => action.run(() => download('/admin/backup', 'everjoy-backup.json'), translate("Backup downloaded"))}>{translate("Download whole-business backup")}</Button>
+      <p>Includes orders, student records, verification logs and settings across all workspaces. Store the file securely.</p>
+      {lastBackup && <p className="ops-backup">Last download in this scope · {ago(lastBackup.created_at)} by {lastBackup.actor_name||'System'}</p>}
+      <Button icon="database" busy={action.busy} onClick={() => action.run(async () => {await download('/admin/backup', 'everjoy-backup.json');await history.reload()}, translate("Backup downloaded"))}>{translate("Download whole-business backup")}</Button>
     </ReportBlock>
   </div>;
 }
@@ -1289,6 +1240,7 @@ const Row = ({ k, v, warn }: { k: string; v: ReactNode; warn?: boolean }) => <di
 /* --------------------------------------------------------------- settings */
 
 type Settings = Hours & {
+  pickup_schedule:PickupSchedule;
   billing:BillingProfile;
   retail_support:boolean; home_delivery:boolean; delivery_selected_only:boolean;
   gst_rate:number;
@@ -1317,6 +1269,7 @@ type SettingTab = typeof SETTING_TABS[number]['key'];
 const time12 = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 
 function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; dirtyRef: React.RefObject<boolean> }) {
+  const {reload}=useOffice();
   const s = useLoad(() => api<Settings>('/admin/settings'), []);
   const [draft, setDraft] = useState<Settings | null>(null);
   const availableTabs = SETTING_TABS.filter(t => t.key==='billing' ? retail : !retail || (t.key !== 'students' && t.key !== 'laundry'));
@@ -1343,7 +1296,7 @@ function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; d
     e.preventDefault();
     const {gst_rate,upi_id,upi_name,upi_qr_file,pay_before_pickup,...rules}=draft;
     const r = await submit(() => api<Settings>('/admin/settings', { method: 'PUT', body: rules }), translate("Rules saved. They apply to new orders from now."));
-    if (r) { setDraft(r); s.set(r); }
+    if (r) { setDraft(r); s.set(r); void reload(); }
   };
   const example = (() => {
     const d = new Date();
@@ -1354,14 +1307,14 @@ function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; d
 
   return (
     <div className="settings-page">
-      <nav className="tabs" role="tablist" aria-label={translate("Rules and pricing")}>
+      <HeaderContent info><nav className="tabs" role="tablist" aria-label={translate("Rules and pricing")}>
         {availableTabs.map(t => <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? 'on' : ''} onClick={() => setTab(t.key)}>{retail && t.key==='timings'?'Store hours':translate(t.label)}</button>)}
-      </nav>
+      </nav></HeaderContent>
 
-      <form onSubmit={save} className="settings-form">
+      <form id="workspace-rules" onSubmit={save} className="settings-form">
         {tab==='billing' && retail && <BillingSettings p={draft.billing??blankBilling} set={billing=>setDraft({...draft,billing})} rate={draft.gst_rate}/>}
         {tab === 'orders' && (
-          <div className="settings-cards">
+          <div className={retail?"settings-cards":"settings-cards ops-rules"}>
             <section className="ad-card settings-group">
               <h2>{translate("Home service")}</h2>
               <Switch label={translate("Home pickup and delivery")} checked={draft.home_delivery}
@@ -1386,7 +1339,7 @@ function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; d
               </div>
             </section>
             <section className="ad-card settings-group">
-              <h2>{translate("Free washing each month")}</h2>
+              <h2>{translate("Monthly Allowance")}</h2>
               <div className="field-grid">
                 <Field label={translate("Free kg per month")} hint={translate("0 = no monthly limit")}><input type="number" step="0.5" min="0" value={draft.monthly_kg_limit} onChange={num('monthly_kg_limit')} /></Field>
                 <Field label={translate("Free orders per month")} hint={translate("0 = no limit")}><input type="number" min="0" value={draft.monthly_order_limit} onChange={num('monthly_order_limit')} /></Field>
@@ -1398,7 +1351,7 @@ function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; d
               {draft.allow_paid_extra && <Field label={translate("Price per extra kg (₹)")}><input type="number" min="0" value={draft.extra_rate_per_kg} onChange={num('extra_rate_per_kg')} /></Field>}
             </section>
             </>}<section className="ad-card settings-group">
-              <h2>{retail?translate("Customer confirmation"):translate("Student confirmation (two-sided register)")}</h2>
+              <h2>{retail?translate("Customer confirmation"):translate("2-Sided Verification")}</h2>
               <p className="muted small">{translate("The app shows a six-digit code that staff type at the counter. Each confirmation records the statement, time and staff member.")}</p>
               <Switch checked={draft.sign_dropoff} onChange={v => setDraft({ ...draft, sign_dropoff: v })} label={retail?translate("Registered customer confirms drop-off with a code"):translate("Student confirms every drop-off with a code")}
                 hint={translate("The account holder reads the code from their phone. They can report a problem on the same screen.")}  />
@@ -1452,6 +1405,7 @@ function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; d
               </div>
               <Field label={translate("Days the counter is open (text)")} hint={translate("Shown on the sign-in page and in student Help")}><input value={draft.counter_hours} onChange={text('counter_hours')} placeholder={translate("e.g. Mon–Sat")} /></Field></>}
             </section>
+            <PickupSettings retail={retail} value={draft.pickup_schedule} onChange={pickup_schedule=>setDraft({...draft,pickup_schedule})}/>
             <section className="ad-card settings-group">
               <h2>{translate("When laundry is ready")}</h2>
               <Field label={translate("Ready after (days)")} hint={retail?"Ready at opening time on the next applicable working day.":translate("Counted from the day it is given in; ready at the start of collection hours.")}>
@@ -1508,12 +1462,12 @@ function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; d
         )}
 
         {tab !== 'laundry' && (
-          <div className={`save-bar${dirty ? ' dirty' : ''}`}>
+          <HeaderContent>
             {error && <ErrorNote error={error} />}
             <span>{dirty ? translate("You have unsaved changes.") : translate("All changes saved.")}</span>
             <Button type="button" tone="plain" disabled={!dirty} onClick={() => { setDraft(s.data!); setError(''); }}>{translate("Undo")}</Button>
-            <Button tone="primary" busy={busy} disabled={!dirty}>{translate("Save rules")}</Button>
-          </div>
+            <Button type="submit" form="workspace-rules" tone="primary" busy={busy} disabled={!dirty}><SymbolIcon name="save"/>Save Rules</Button>
+          </HeaderContent>
         )}
       </form>
 
@@ -1566,6 +1520,12 @@ function Hostels() {
   const [name,setName]=useState('');
   const [search,setSearch]=useState('');
   const [edit,setEdit]=useState<Hostel|null>(null);
+  const [selected,setSelected]=useState<Hostel|null>(null);
+  function rename(h:Hostel) {
+    setSelected(null);
+    setEdit(h);
+    setName(h.name);
+  }
   const {busy,error,submit}=useFormAction();
   const rows=(list.data?.rows??[]).filter(h=>h.name.toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a,b)=>Number(b.active)-Number(a.active)||a.name.localeCompare(b.name,undefined,{numeric:true}));
@@ -1592,14 +1552,26 @@ function Hostels() {
     {error&&<ErrorNote error={error}/>}
     {list.error?<ErrorNote error={list.error} retry={list.reload}/>:!list.data?<Loading/>:
       <div className="campus-table hostel-panel" tabIndex={0} aria-label="Hostel directory">
-        <table><thead><tr><th>Hostel</th><th>Active students</th><th>Actions</th></tr></thead>
-        <tbody>{rows.map(h=><tr key={h.id}>
+        <AdminTable selectable={false} headers={<><th>Hostel</th><th>Active students</th><th>Actions</th></>}>
+        {rows.map(h=><tr key={h.id} onClick={()=>setSelected(h)}>
           <td><b>{h.name}</b>{!h.active&&<small>Hidden</small>}</td><td>{h.students??0}</td>
-          <td><Button size="sm" tone="plain" icon="edit" disabled={busy} aria-label={'Rename '+h.name} onClick={()=>{setEdit(h);setName(h.name)}}/>
+          <td><Button size="sm" tone="plain" icon="edit" disabled={busy} aria-label={'Rename '+h.name} onClick={()=>rename(h)}/>
             <Button size="sm" disabled={busy} onClick={()=>toggle(h)}>{h.active?'Hide':'Show'}</Button></td>
-        </tr>)}</tbody></table>
+        </tr>)}</AdminTable>
         {!rows.length&&<p className="muted">No matching hostels</p>}
       </div>}
+    {selected && <Sheet title={selected.name} size="sm" onClose={()=>setSelected(null)}>
+      <div className="stack">
+        <dl className="facts">
+          <div><dt>Active students</dt><dd>{selected.students ?? 0}</dd></div>
+          <div><dt>Student registration</dt><dd>{selected.active ? 'Visible' : 'Hidden'}</dd></div>
+        </dl>
+        <div className="btn-pair">
+          <Button icon="edit" disabled={busy} onClick={()=>rename(selected)}>Rename</Button>
+          <Button disabled={busy} onClick={()=>{setSelected(null);void toggle(selected)}}>{selected.active?'Hide':'Show'}</Button>
+        </div>
+      </div>
+    </Sheet>}
   </section>;
 }
 
@@ -1619,19 +1591,19 @@ function Activity() {
     <div className="stack">
       <div className="filters">
         <input className="grow" value={q} onChange={e => setQ(e.target.value)} placeholder={translate("Search by order no., ID card, person or action")} aria-label={translate("Search activity")} />
-        {page === 0 && <span className="live-dot" title={translate("New entries appear automatically")}>{translate("Live")}</span>}
+        <HeaderContent><span className="ops-tag success">{page===0?'● Live · ':''}{total} events</span></HeaderContent>
       </div>
-      <p className="muted small">{translate("Every important action is recorded here, with who did it and when. Records cannot be edited.")}</p>
+      <HeaderContent info><p className="muted">Every important action is recorded here, with who did it and when. Records cannot be edited.</p></HeaderContent>
       {!list.data ? (list.error ? <ErrorNote error={list.error} retry={list.reload} /> : <Loading />) : (
-        <GridFrame grid={grid} total={total} shown={list.data.rows.length}>
-          <AdminTable className="ledger fit activity-table" key={q} total={total} offset={grid.offset} loading={list.loading} headers={<><th className="num">#</th><th>{translate("When")}</th><th>{translate("Who")}</th><th>{translate("What")}</th><th>{translate("Details")}</th></>}>
+        <GridFrame grid={grid} total={total} shown={list.data.rows.length} scrollLabel={translate("Activity log")}>
+          <AdminTable className="ledger fit activity-table" detailTitle="Activity details" key={q} total={total} offset={grid.offset} loading={list.loading} headers={<><th className="num">#</th><th>{translate("When")}</th><th>{translate("Who")}</th><th>{translate("What")}</th><th>{translate("Details")}</th></>}>
               {list.data.rows.map((a, i) => (
                 <tr key={a.id}>
                   <td className="num muted">{first + i}</td>
                   <td className="nowrap">{when(a.created_at)}<small>{ago(a.created_at)}</small></td>
                   <td>{a.actor_name ?? translate("System")}<small>{a.actor_role === 'STUDENT' ? translate("Student") : a.actor_role === 'ADMIN' ? translate("Admin") : a.actor_role ? translate("Staff") : translate("Automatic")}</small></td>
                   <td><b>{actionText(a.action)}</b> {a.entity_id && <span className="ord">{a.entity_id}</span>}</td>
-                  <td className="detail">{a.detail}</td>
+                  <td className="detail"><span className="table-brief">{a.detail||"–"}</span></td>
                 </tr>
               ))}
             </AdminTable>
@@ -1750,12 +1722,12 @@ function Master({payments,base,subpath}:{payments:boolean;base:string;subpath:st
     return <ErrorNote error="This entry is unavailable. Return to the list to choose another." retry={close}/>;
   }
   return <section className="ad-card stack master">
-    <div className="row-between"><p className="muted">{payments?'Apply GST, UPI and collection rules to one or more locations.':'Matching services and rates are grouped across your workspaces.'}</p>
+    <HeaderContent info><p className="muted">{payments?'Apply GST, UPI and collection rules to one or more locations.':'Matching services and rates are grouped across your workspaces.'}</p></HeaderContent><HeaderContent>
       {!payments && can('create','edit') && <div className="btn-pair">
         <Button icon="download" onClick={()=>{window.location.hash=base+'/import';}}>Import services</Button>
         <Button icon="plus" tone="primary" onClick={()=>{window.location.hash=base+'/new';}}>Add service</Button>
       </div>}
-    </div>
+    </HeaderContent>
     <input className="filter-input" type="search" aria-label="Search master list" value={search} onChange={e=>setSearch(e.target.value)} placeholder={payments?'Search location or UPI ID':'Search service or location'}/>
     <div>
       {payments?filtered.map(r=><div key={r.place.id} className="master-entry">
@@ -2615,16 +2587,16 @@ const fmtH = (h: number | null) => (h === null ? '–' : h < 48 ? `${h} h` : `${
 function OfficeQueues(){
   type Row={id:number|null;name:string;location:string;received:number;washing:number;ready:number;late:number};
   const d=useLoad(()=>api<{rows:Row[]}>('/admin/stats/offices'),[],{every:30000});
-  return <section className="ad-card stack">
+  return <section className="ad-card stack ops-queues">
     <div className="row-between"><h2>Laundry offices · now</h2><Button size="sm" onClick={d.reload}>Refresh</Button></div>
     <p className="muted small">All open orders, regardless of the date filter. Late orders are also counted in Received or Washing. Updates every 30 seconds.</p>
     {d.error?<ErrorNote error={d.error} retry={d.reload}/>:!d.data?<Loading/>:!d.data.rows.length?<p>No laundry offices yet.</p>:
-    <div className="campus-table"><table><thead><tr>
+    <div className="campus-table"><AdminTable selectable={false} detailTitle="Office workload" headers={<>
       <th>Office</th><th>Location</th><th>Received</th><th>Washing</th><th>Ready for pickup</th><th>Late</th>
-    </tr></thead><tbody>{d.data.rows.map(o=><tr key={o.id??'other'}>
+    </>}>{d.data.rows.map(o=><tr key={o.id??'other'}>
       <td><b>{o.name}</b></td><td>{o.location}</td><td>{o.received}</td><td>{o.washing}</td><td>{o.ready}</td>
       <td className={Number(o.late)?'bad':''}>{o.late}</td>
-    </tr>)}</tbody></table></div>}
+    </tr>)}</AdminTable></div>}
   </section>;
 }
 
@@ -2644,10 +2616,10 @@ function Stats({ place }: { place: Place }) {
   const maxReady = Math.max(1, ...(t?.byService.map(x => x.to_ready_h ?? 0) ?? [1]));
   return (
     <div className="stack admin-report-layout">
-      <div className="filters">
+      <HeaderContent>
         <Segmented label={translate("Period")} value={p.key} onChange={k => setP(presets.find(x => x.key === k)!)} options={presets.map(x => ({ value: x.key, label: x.label }))} />
         <span className="muted small">{when(`${p.from}T12:00:00`, 'date')} – {when(`${p.to}T12:00:00`, 'date')}</span>
-      </div>
+      </HeaderContent>
       <Segmented label={translate("Analytics section")} value={view} onChange={setView}
         options={[{ value: 'operations', label: 'Operations' }, { value: 'people', label: 'People' }, { value: 'business', label: place.id < 0 ? 'Workspaces' : place.kind === 'RETAIL' ? 'Retail' : 'Campus' }]} />
       {!t ? (d.error ? <ErrorNote error={d.error} retry={d.reload} /> : <Loading />) : (
@@ -2723,3 +2695,104 @@ function Stats({ place }: { place: Place }) {
 const Kpi = ({ label, value, note, warn }: { label: string; value: string; note?: string; warn?: boolean }) => (
   <div className={`kpi${warn ? ' warn' : ''}`}><span>{translate(label)}</span><b>{value}</b>{note && <small>{translate(note)}</small>}</div>
 );
+
+function Fact({title,children}:{title:string;children:ReactNode}) {
+  return <span className="ops-fact"><small>{title}</small>{children}</span>;
+}
+
+function OpsDashboard({o,place}:{o:Overview;place:Place}){
+  const {can,all}=useEmployee();
+  const backup=useAction();
+  const campus=place.kind==='CAMPUS';
+  const offices=useLoad(()=>campus && can('reports')?api<{rows:{id:number|null;name:string;location:string;received:number;washing:number;ready:number}[]}>('/admin/stats/offices'):Promise.resolve(undefined),[],{every:30000});
+  const {ops,month,open}=o;
+  const today=officeDate(place);
+  const percent=(value:number,total:number)=>total?Math.round(value*100/total)+'%':'—';
+  const queue=(name:string,n:number,status:string,desc:string,icon:string,tone:string)=>
+    <a className="ops-task" href={can('orders')?officeLink(place,'register?status='+status+(status==='COOLDOWN'?'':'&from=')):undefined}>
+      <span>{name}<small className={tone}><SymbolIcon name={icon}/>{desc}</small></span><strong>{n}</strong></a>;
+  const panel=(name:string,content:ReactNode,cls='',action?:ReactNode)=>
+    <section className={'ad-card ops-panel '+cls}><header><h2>{name}<SymbolIcon name="lightbulb"/></h2>{action}</header>{content}</section>;
+  const bar=(value:number,total:number,color='var(--accent)')=><div className="ops-bar"><i style={{width:total?percent(value,total):'0%',background:color}}/></div>;
+  const rows=offices.data?.rows;
+  const people=campus?'Students':'Customers';
+  return <>
+    <HeaderContent>
+      {all && <Button busy={backup.busy} icon="download" onClick={()=>backup.run(()=>download('/admin/backup','everjoy-backup.json'),'Backup downloaded')}>Download Backup</Button>}
+      {can('orders') && <a className="btn btn-primary" href={officeLink(place,'register')}><SymbolIcon name="receipt_long"/>Open Order Ledger</a>}
+    </HeaderContent>
+    <HeaderContent info>
+      <Fact title="Status"><span className="ops-online">●</span> {place.status==='ACTIVE'?(rows?plural(rows.filter(r=>r.id!=null).length,'office')+' configured':'Active'):'Paused'}</Fact>
+      <Fact title={campus?'Campus ID':'Outlet ID'}>{place.code}</Fact>
+      <Fact title="Period">{when(today.slice(0,8)+'01T12:00:00','date')} – {when(today+'T12:00:00','date')}</Fact>
+      <Fact title="Coverage">{campus && ops && ops.hostels+' Hostels · '}{o.totals.students.toLocaleString()} {people}</Fact>
+      <Fact title="Verification">{ops?.twoSided?<b className="ops-online">2-Sided Codes Enforced</b>:<span>See workspace rules</span>}</Fact>
+    </HeaderContent>
+    <div className="ops-dashboard">
+      <div>
+        {panel('Items to Complete',<>
+          {queue('Uncollected > 3 Days',open.uncollected,'AGED_READY','Pending pickup','warning','warn')}
+          {campus && ops && queue('Cooldown Overrides',ops.overrides,'COOLDOWN','This month','error','bad')}
+          {queue('Ready for Pickup',open.ready,'READY','At counter','inventory_2','blue')}
+          {!!open.late && queue('Late Orders',open.late,'LATE','Past promised time','schedule','bad')}
+        </>,'tasks')}
+        {ops && panel('Code Integrity',<div className="ops-figures">
+          <Fact title="In ✓ Verified"><strong>{percent(ops.verified,month.orders)}</strong></Fact>
+          <Fact title="Count mismatches"><strong>{ops.mismatches}</strong></Fact>
+        </div>,'integrity',can('orders') && <a href={officeLink(place,'register')}>View All</a>)}
+      </div>
+      <div>
+        {ops && panel('Turnaround & SLA',<>
+          {!!open.uncollected && <a className="ops-alert" href={can('orders')?officeLink(place,'register?status=AGED_READY&from='):undefined}><SymbolIcon name="warning"/>{open.uncollected} awaiting pickup over 3 days</a>}
+          <div className="ops-line"><strong>{ops.hours==null?'—':Number(ops.hours).toFixed(1)+' h'}</strong>Avg. turnaround</div>
+          {bar(ops.on_time,ops.finished,'var(--good)')}
+          <div className="ops-line">By promised time <b className="ops-online">{percent(ops.on_time,ops.finished)} on time</b></div>
+        </>,'sla')}
+        {panel('Weight Washed',<>
+          <div className="ops-line"><b>{kg(month.kg)}</b>This month</div>
+          {bar(o.today.kg,month.kg,'var(--good)')}
+          <div className="ops-line">Today <b>{kg(o.today.kg)} kg</b></div>
+        </>,'weight')}
+      </div>
+      <div>
+        {panel('Orders & UPI',<>
+          {ops && <><div className="ops-stacked"><i style={{flex:ops.delivered}}/><i style={{flex:Math.max(month.orders-ops.delivered,0)}}/></div>
+            <p>{ops.upi_count} of {month.orders} orders paid by UPI · <b className="ops-online">{rupees(ops.upi)}</b></p></>}
+          <div className="ops-figures">
+            <Fact title="Handed Over">{ops?.delivered??'—'} orders</Fact><Fact title="Ready Pickup">{open.ready} orders</Fact>
+            <Fact title="Weight">{kg(month.kg)}</Fact><Fact title="Served">{month.students} / {o.totals.students.toLocaleString()}</Fact>
+          </div>
+        </>,'upi')}
+        {campus && can('reports') && panel('Laundry Offices',<>
+          <div className="ops-line">Office · location<span>Open / Ready</span></div>
+          {offices.error?<ErrorNote error={offices.error} retry={offices.reload}/>:!rows?<Loading/>:!rows.length?'No offices yet':rows.map(r=>
+            <a className="ops-task" href={officeLink(place,'stats')} key={r.id??'other'}><span>{r.name}<small>{r.location}</small></span>
+              <b>{Number(r.received)+Number(r.washing)+Number(r.ready)} / {r.ready}</b></a>)}
+        </>,'offices',<a href={officeLink(place,'stats')}>View Details</a>)}
+      </div>
+      <div>
+        {panel('Security Audit Feed',<>
+          {o.recent.slice(0,5).map((r,i)=><div className="ops-task" key={i}><span>{actionText(r.action)}<small>{r.actor_name||'System'} · {ago(r.created_at)}</small></span><b className="blue">{r.entity_id}</b></div>)}
+          {!o.recent.length && 'No recent events'}
+        </>,'audit',all && <a href={officeLink(place,'activity')}>Full log</a>)}
+        {campus && panel('Volume by Hostel',<>
+          {o.hostels.slice(0,6).map(h=><div key={h.name}><div className="ops-line"><b>{h.name}</b>{percent(h.kg,month.kg)} · {kg(h.kg)}</div>{bar(h.kg,month.kg)}</div>)}
+          {!o.hostels.length && 'No hostel orders this month'}
+        </>,'volume',<span>{kg(month.kg)}</span>)}
+      </div>
+    </div>
+  </>;
+}
+
+function ExceptionHeader({counts}:{counts?:{open:number;unassigned:number;overdue:number}}){
+  const {place,data}=useOffice();
+  return <>
+    <HeaderContent><a className="btn btn-primary" href={officeLink(place,'register')}><SymbolIcon name="receipt_long"/>Open Order Ledger</a></HeaderContent>
+    <HeaderContent info>
+      <Fact title="Open Exceptions">{counts?.open??'—'} open · {data?.open.uncollected??'—'} uncollected</Fact>
+      <Fact title="Unassigned">{counts?.unassigned??'—'} cases</Fact>
+      <Fact title="Overdue">{counts?.overdue??'—'} follow-ups</Fact>
+      <Fact title="Policy">Ready &gt; 3 days escalation</Fact>
+    </HeaderContent>
+  </>;
+}

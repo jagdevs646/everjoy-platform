@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireRole, type AuthedRequest } from '../auth.js';
 import { db, insertId, logActivity } from '../db.js';
-import { orderWhere } from '../queries.js';
+import { inboxSources } from '../queries.js';
 import { dayKey, handle, HttpError, nowIso, parse, zDate, zId } from '../util.js';
 import { currentWorkspace, workspaceId } from '../workspace-context.js';
 
@@ -18,7 +18,7 @@ const savedView = z.object({
   dateMode,
   filters: z.object({
     from: optionalDate, to: optionalDate,
-    status: z.enum(['', 'OPEN', 'LATE', 'UNCONFIRMED', 'AGED_UNSIGNED', 'DISPUTED', 'AGED_READY', 'RECEIVED',
+    status: z.enum(['', 'OPEN', 'LATE', 'UNCONFIRMED', 'AGED_UNSIGNED', 'DISPUTED', 'AGED_READY', 'COOLDOWN', 'PAID_UPI', 'RECEIVED',
       'WASHING', 'READY', 'DELIVERED', 'CANCELLED']).optional(),
     hostel: z.string().trim().max(100).optional(),
     account_tag:z.enum(['','campus','retail','walk_in']).optional(), customerType: z.enum(['', 'STUDENT', 'NON_STUDENT']).optional(),
@@ -88,28 +88,6 @@ const followUpState = z.enum(['OPEN', 'FOLLOWING_UP']);
 type InboxSource = { id:number; kind:z.infer<typeof sourceKind>; label:string; created_at:string; reason:string|null; open:number };
 type Exception = InboxSource & { assignee_id:number|null; assignee_name:string|null; due_on:string|null; follow_up:z.infer<typeof followUpState>|'RESOLVED' };
 
-function inboxSources(now: string) {
-  const queues = [
-    { filter:{ status:'DISPUTED' }, reason:'Disputed drop-off' },
-    { filter:{ status:'AGED_UNSIGNED' }, reason:'Unconfirmed over 12 hours' },
-    { filter:{ status:'LATE' }, reason:'Past promised time' },
-    { filter:{ status:'AGED_READY' }, reason:'Ready over 3 days' },
-    { filter:{ payment:'DUE' }, reason:'Payment due' },
-  ].map(({filter,reason}) => ({ ...orderWhere(filter, now),reason }));
-  const cases = queues.map(({ sql }) => 'WHEN (' + sql.slice(6) + ') THEN CAST(? AS TEXT)').join(' ');
-  return {
-    sql: `SELECT id,'ORDER' AS kind,label,created_at,reason,CASE WHEN reason IS NULL THEN 0 ELSE 1 END AS open
-      FROM (SELECT o.id,o.order_no AS label,o.received_at AS created_at,CASE ${cases} END AS reason FROM orders o) with_reason
-      UNION ALL
-      SELECT c.id,'COMPLAINT',c.category,c.created_at,NULL,CASE WHEN c.status!='RESOLVED' THEN 1 ELSE 0 END
-      FROM complaints c
-      UNION ALL
-      SELECT s.user_id,'STUDENT',u.name,u.created_at,NULL,CASE WHEN s.status='PENDING' AND s.kind!='WALKIN' AND s.left_at IS NULL AND u.active=1 THEN 1 ELSE 0 END
-      FROM students s JOIN users u ON u.id=s.user_id`,
-    params: queues.flatMap(queue => [...queue.p,queue.reason]),
-  };
-}
-
 const eligibleAssignees = () => db.all<{ id:number; name:string }>(
   `SELECT id,name FROM users WHERE role IN ('ADMIN','STAFF') AND active=1 ORDER BY LOWER(name),id`);
 
@@ -129,18 +107,31 @@ const exceptionList = (personal:boolean) => handle(async (req, res) => {
     resolved: 's.open=0 AND e.source_id IS NOT NULL',
   }[filter];
   const filterValues = filter === 'mine' ? [actor(req).id] : filter === 'overdue' ? [today] : [];
-  const [rows, assignees] = await Promise.all([
-    db.all<Exception & { matched:number }>(`SELECT COUNT(*) OVER() AS matched,s.*,u.id AS assignee_id,u.name AS assignee_name,e.due_on,
-      CASE WHEN s.open=0 THEN 'RESOLVED' ELSE COALESCE(e.follow_up,'OPEN') END AS follow_up
-      FROM (${sources.sql}) s
+  const inbox = `FROM (${sources.sql}) s
       LEFT JOIN office_exceptions e ON e.workspace_id=? AND e.source_kind=s.kind AND e.source_id=s.id
-      LEFT JOIN users u ON u.id=e.assignee_id AND u.active=1 AND u.role IN ('ADMIN','STAFF')
+      LEFT JOIN users u ON u.id=e.assignee_id AND u.active=1 AND u.role IN ('ADMIN','STAFF')`;
+  const params = [...sources.params,workspaceId()];
+  const [rows, assignees,counts] = await Promise.all([
+    db.all<Exception & { matched:number }>(`SELECT COUNT(*) OVER() AS matched,s.*,u.id AS assignee_id,u.name AS assignee_name,e.due_on,
+      ${personal?'':'customer.name AS customer_name,o.hostel_name,o.room_no,o.basket_cards,lo.name AS office_name,'}
+      CASE WHEN s.open=0 THEN 'RESOLVED' ELSE COALESCE(e.follow_up,'OPEN') END AS follow_up
+      ${inbox}
+      ${personal?'':`LEFT JOIN orders o ON s.kind='ORDER' AND o.id=s.id
+        LEFT JOIN users customer ON customer.id=o.student_id
+        LEFT JOIN laundry_offices lo ON lo.workspace_id=o.workspace_id AND lo.id=o.laundry_office_id`}
       WHERE ${criteria}
       ORDER BY CASE WHEN e.due_on IS NULL THEN 1 ELSE 0 END,e.due_on,s.created_at,s.kind,s.id LIMIT 51 OFFSET ?`,
-    [...sources.params, workspaceId(), ...filterValues, offset]),
+    [...params, ...filterValues, offset]),
     personal ? [] : eligibleAssignees(),
+    personal ? undefined : db.get(`SELECT
+      COUNT(CASE WHEN s.open=1 THEN 1 END) AS open,
+      COUNT(CASE WHEN s.open=1 AND u.id=? THEN 1 END) AS mine,
+      COUNT(CASE WHEN s.open=1 AND u.id IS NULL THEN 1 END) AS unassigned,
+      COUNT(CASE WHEN s.open=1 AND e.due_on<? THEN 1 END) AS overdue,
+      COUNT(CASE WHEN s.open=0 AND e.source_id IS NOT NULL THEN 1 END) AS resolved
+      ${inbox}`,[actor(req).id,today,...params]),
   ]);
-  res.json({ total: Number(rows[0]?.matched ?? 0), rows: rows.slice(0,50).map(({matched, ...row}) => row), more: rows.length > 50, assignees, today, canEdit: currentWorkspace().status === 'ACTIVE' });
+  res.json({ counts, total: Number(rows[0]?.matched ?? 0), rows: rows.slice(0,50).map(({matched, ...row}) => row), more: rows.length > 50, assignees, today, canEdit: currentWorkspace().status === 'ACTIVE' });
 });
 officeWorkflowRouter.get('/admin/exceptions', exceptionList(false));
 officeWorkflowRouter.get('/ops/exceptions', exceptionList(true));

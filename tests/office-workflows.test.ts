@@ -72,7 +72,7 @@ it('scopes an assigned exception, treats identical retries as one update, and fo
   expect((await admin.get(path + '?filter=unassigned')).body.rows).toEqual(expect.arrayContaining([
     expect.objectContaining({ id,kind:'COMPLAINT' }),
     expect.objectContaining({ id:person,kind:'STUDENT' }),
-    expect.objectContaining({ id:order,kind:'ORDER',reason:'Past promised time' }),
+    expect.objectContaining({ id:order,kind:'ORDER',reason:'Past promised time',customer_name:'Test account',hostel_name:'Inbox hostel',room_no:'1' }),
   ]));
   expect((await staff.get(path)).status).toBe(403);
   expect((await edit(retailStaffId)).status).toBe(400);
@@ -81,6 +81,7 @@ it('scopes an assigned exception, treats identical retries as one update, and fo
   expect((await edit(adminId)).status).toBe(204);
   const activity = await db.get<{ total:number }>(`SELECT COUNT(*) AS total FROM activity WHERE action='EXCEPTION_FOLLOW_UP_UPDATED'`);
   expect(activity?.total).toBe(1);
+  expect((await admin.get(path)).body.counts).toMatchObject({mine:1,overdue:1,unassigned:2,open:3});
   for (const filter of ['mine','overdue']) {
     expect((await admin.get(path + '?filter=' + filter)).body.rows).toEqual([expect.objectContaining({ id,assignee_id:adminId,follow_up:'FOLLOWING_UP' })]);
   }

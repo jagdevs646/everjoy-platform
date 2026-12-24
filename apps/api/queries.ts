@@ -42,6 +42,8 @@ export function orderWhere(f: OrderFilters, now: string) {
   else if (f.status === 'UNCONFIRMED' || f.status === 'UNSIGNED') where.push(waiting);
   else if (f.status === 'DISPUTED') where.push(`o.status IN ('RECEIVED','WASHING','READY') AND o.dropoff_ack = 'DISPUTED'`);
   else if (f.status === 'LATE') { where.push(`o.status IN ('RECEIVED','WASHING') AND o.expected_at < ?`); p.push(now); }
+  else if (f.status==='COOLDOWN') where.push("o.cooldown_override_until IS NOT NULL AND o.status!='CANCELLED'");
+  else if (f.status==='PAID_UPI') where.push("o.paid_method='UPI' AND o.payment_status='PAID' AND o.status!='CANCELLED'");
   else if (f.status==='MESSAGES') where.push(`o.status IN ('RECEIVED','WASHING','READY') AND ${needsStaffReply}`);
   else if (f.status) { where.push('o.status = ?'); p.push(f.status); }
   if (f.laundryOffice===0) where.push('o.laundry_office_id IS NULL');
@@ -275,4 +277,27 @@ export async function listComplaints(f: { studentId?: number; status?: string; q
       (SELECT message FROM complaint_updates cu WHERE cu.complaint_id = c.id AND cu.message IS NOT NULL ORDER BY cu.id DESC LIMIT 1) AS last_message
     ${from} ORDER BY CASE c.status WHEN 'RESOLVED' THEN 1 ELSE 0 END, c.updated_at DESC LIMIT ${limit} OFFSET ${offset}`, p)
     .then(async rows => Object.assign(rows, { total: Number((await db.get<{ c: number }>(`SELECT COUNT(*) AS c ${from}`, p))?.c ?? 0) }));
+}
+
+// Each order contributes at most one exception, even if several rules apply.
+export function inboxSources(now: string) {
+  const queues = [
+    { filter:{ status:'DISPUTED' }, reason:'Disputed drop-off' },
+    { filter:{ status:'AGED_UNSIGNED' }, reason:'Unconfirmed over 12 hours' },
+    { filter:{ status:'LATE' }, reason:'Past promised time' },
+    { filter:{ status:'AGED_READY' }, reason:'Ready over 3 days' },
+    { filter:{ payment:'DUE' }, reason:'Payment due' },
+  ].map(({filter,reason}) => ({ ...orderWhere(filter, now),reason }));
+  const cases = queues.map(({ sql }) => 'WHEN (' + sql.slice(6) + ') THEN CAST(? AS TEXT)').join(' ');
+  return {
+    sql: `SELECT id,'ORDER' AS kind,label,created_at,reason,CASE WHEN reason IS NULL THEN 0 ELSE 1 END AS open
+      FROM (SELECT o.id,o.order_no AS label,o.received_at AS created_at,CASE ${cases} END AS reason FROM orders o) with_reason
+      UNION ALL
+      SELECT c.id,'COMPLAINT',c.category,c.created_at,NULL,CASE WHEN c.status!='RESOLVED' THEN 1 ELSE 0 END
+      FROM complaints c
+      UNION ALL
+      SELECT s.user_id,'STUDENT',u.name,u.created_at,NULL,CASE WHEN s.status='PENDING' AND s.kind!='WALKIN' AND s.left_at IS NULL AND u.active=1 THEN 1 ELSE 0 END
+      FROM students s JOIN users u ON u.id=s.user_id`,
+    params: queues.flatMap(queue => [...queue.p,queue.reason]),
+  };
 }

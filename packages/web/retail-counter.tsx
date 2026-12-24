@@ -51,8 +51,8 @@ function CustomerDirectory({ query, type, onPick }: { query: string; type: strin
       <th>{translate('Name')}</th><th>{translate('Mobile phone')}</th><th>{translate('Address')}</th><th>Customer type</th>
       <th>Email</th><th>Created</th><th>Logins</th><th>Last login</th><th>Orders</th><th>Avg. rating</th><th>Status</th><th>Actions</th>
     </>}>
-      {rows.map(c => <tr key={c.user_id} tabIndex={0} onClick={() => onPick(c)} onKeyDown={e => e.key === 'Enter' && onPick(c)}>
-        <td><b>{c.name}</b></td><td>{c.mobile}</td><td>{c.address}</td><td>{retailLabel(c.account_type)}</td>
+      {rows.map(c => <tr key={c.user_id} onClick={() => onPick(c)}>
+        <td><b>{c.name}</b></td><td>{c.mobile}</td><td><span className="table-brief">{c.address}</span></td><td>{retailLabel(c.account_type)}</td>
         <td>{c.email||'–'}</td><td>{when(c.created_at,'date')}</td><td>{c.logins}</td><td>{c.last_login?when(c.last_login,'short'):'–'}</td>
         <td>{c.orders}</td><td>{rating(c)}</td><td>{status(c)}</td>
         <td><Button size="sm" onClick={e=>{e.stopPropagation();onPick(c);}}>Open</Button></td>

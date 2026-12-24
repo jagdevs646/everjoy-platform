@@ -46,9 +46,12 @@ function IntakeHeatmap({slots}:{slots:number[][]}) {
   const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   const max=Math.max(...slots.flat());
   if(!max) return <section className="ad-card"><h2>{translate("Counter traffic")}</h2><p>{translate("No orders received in this period.")}</p></section>;
-  return <section className="ad-card"><h2>{translate("Counter traffic")}</h2>
+  const peak=slots.flat().indexOf(max);
+  const hour=(h:number)=>String(h).padStart(2,'0')+':00';
+  return <section className="ad-card"><div className="row-between"><h2>{translate("Counter traffic")} · Rush Hours</h2>
+    <b className="ops-chip">Peak {days[Math.floor(peak/24)]} {hour(peak%24)}</b></div>
     <p className="muted small">{translate("Drop-offs by weekday and hour in each counter’s local time. Darker cells indicate more orders.")}</p>
-    <div className="intake-heatmap" tabIndex={0} aria-label={translate("Orders by weekday and hour")}><AdminTable headers={<><th scope="col">{translate("Day")}</th>{slots[0].map((_,h)=><th scope="col" key={h}>{String(h).padStart(2,'0')}</th>)}</>}>{slots.map((hours,d)=><tr key={days[d]}><th scope="row">{days[d]}</th>{hours.map((n,h)=><td key={h} style={{backgroundColor:n?`rgba(105,33,51,${0.1+0.85*n/max})`:undefined,color:n/max>0.55?'white':undefined}}>{n||'·'}</td>)}</tr>)}</AdminTable></div>
+    <div className="intake-heatmap" tabIndex={0} aria-label={translate("Orders by weekday and hour")}><AdminTable detailTitle="Hourly drop-offs" headers={<><th scope="col">{translate("Day")}</th>{slots[0].map((_,h)=><th scope="col" key={h}>{String(h).padStart(2,'0')}</th>)}</>}>{slots.map((hours,d)=><tr key={days[d]}><th scope="row">{days[d]}</th>{hours.map((n,h)=><td key={h} style={{backgroundColor:n?`rgba(0,112,242,${0.1+0.85*n/max})`:undefined,color:n/max>0.55?'white':undefined}}>{n||'·'}</td>)}</tr>)}</AdminTable></div>
   </section>;
 }
 

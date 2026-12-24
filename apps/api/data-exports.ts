@@ -38,7 +38,7 @@ const batch = 250;
 let running = false;
 const expires = () => new Date(Date.now()+24*3600_000).toISOString();
 
-function csv(values: unknown[]) {
+export function csv(values: unknown[]) {
   return values.map(value => {
     if (typeof value === 'number') return String(value);
     const input = value == null ? '' : String(value);

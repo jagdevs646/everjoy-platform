@@ -2,7 +2,7 @@ import { employeePortalRole } from '../../../packages/shared/access.js';
 import {checkWindow} from '../billing.js';
 import {insertEmployee,lockRoleChanges,readCustomRole,checkIdentity,employeeEmail,validateLocations,updateEmployee} from '../access.js';
 import { canEnrolStudents } from '../staff-permissions.js';
-import { cancelDataExport, exportDatasets, listDataExports, queueDataExport, sendDataExport } from '../data-exports.js';
+import { csv, cancelDataExport, exportDatasets, listDataExports, queueDataExport, sendDataExport } from '../data-exports.js';
 import { downloadLegacyBackup } from '../legacy-backup.js';
 import { removeFile, readFileRecord } from '../file-records.js';
 import { laundryOffices, saveLaundryOffice } from '../campus-laundries.js';
@@ -22,7 +22,7 @@ import { photoUpload, savePhoto } from '../files.js';
 import { readUpload, writeXlsx, XLSX_TYPE } from '../sheets.js';
 import { mailConfigured } from '../mail.js';
 import { checkStudentEmail } from '../otp.js';
-import { announcementsFor, listOrders, MAX_STUDENT_DELETION, orderQueueTotal } from '../queries.js';
+import { announcementsFor, inboxSources, listOrders, MAX_STUDENT_DELETION, orderQueueTotal } from '../queries.js';
 import { addDays, dayKey, handle, HttpError, likeContains, localDateTimeIso, nowIso, parse, weekStart, zDate, zId, zText } from '../util.js';
 import { zPassword } from '../password.js';
 import { normaliseLogin, zIdCard, zMobile, zRoom } from './public.js';
@@ -76,8 +76,20 @@ router.get('/admin/overview', handle(async (_req, res) => {
   const today = dayKey(now);
   const month = today.slice(0, 7);
   const places = await officePlaces();
+  const sources=inboxSources(now.toISOString());
   const d = await together({
+    exceptions:workspaceId()>0 ? one(`SELECT COUNT(*) AS c FROM (${sources.sql}) cases WHERE cases.open=1`,...sources.params) : undefined,
     volumes: overviewVolumes(places,now),
+    ops: workspaceId() < 0 ? Promise.resolve(null) : db.get(`SELECT
+      COUNT(CASE WHEN status='DELIVERED' THEN 1 END) AS delivered,
+      COUNT(CASE WHEN payment_status='PAID' AND paid_method='UPI' THEN 1 END) AS upi_count,
+      COALESCE(SUM(CASE WHEN payment_status='PAID' AND paid_method='UPI' THEN amount ELSE 0 END),0) AS upi,
+      COUNT(CASE WHEN cooldown_override_until IS NOT NULL THEN 1 END) AS overrides,
+      COUNT(CASE WHEN dropoff_ack IN ('CODE','SIGNATURE','PHONE','COUNTER') THEN 1 END) AS verified,
+      COUNT(CASE WHEN returned_count<>clothes_count THEN 1 END) AS mismatches,
+      COUNT(ready_at) AS finished, COUNT(CASE WHEN ready_at<=expected_at THEN 1 END) AS on_time,
+      AVG(${db.dialect==='postgres'?'EXTRACT(EPOCH FROM (ready_at::timestamptz-received_at::timestamptz))/3600':'(julianday(ready_at)-julianday(received_at))*24'}) AS hours
+      FROM orders WHERE month_key=? AND status!='CANCELLED' AND deleted_at IS NULL`,[month]),
     series: db.all<{ day: string; orders: number; kg: number }>(`SELECT day_key AS day, COUNT(*) AS orders, ROUND(CAST(SUM(weight_kg) AS NUMERIC), 1) AS kg FROM orders
       WHERE day_key >= ? AND status != 'CANCELLED' GROUP BY day_key ORDER BY day_key`, [daysAgo(13)]),
     hostels: db.all(`SELECT hostel_name AS name, COUNT(*) AS orders, ROUND(CAST(SUM(weight_kg) AS NUMERIC), 1) AS kg FROM orders
@@ -103,6 +115,8 @@ router.get('/admin/overview', handle(async (_req, res) => {
   const days = Array.from({ length: 14 }, (_, i) => daysAgo(13 - i)).map(day => byDay.get(day) ?? { day, orders: 0, kg: 0 });
   res.json({
     ...d.volumes,
+    ops: d.ops ? {...d.ops,semesterStart:d.settings.semester_start,semesterEnd:d.settings.semester_end,hostels:d.setup.hostels,twoSided:!!(d.settings.sign_dropoff && d.settings.sign_pickup)} : undefined,
+    exceptions:d.exceptions,
     open: d.open,
     attentionByWorkspace: d.attentionByWorkspace,
     totals: d.totals,
@@ -348,10 +362,10 @@ const ackText = (ack: unknown, at: unknown) => {
 router.get('/admin/export', handle(async (req, res) => {
   const r = parse(z.object({
     from: zDate.optional(), to: zDate.optional(), status: z.string().optional(), hostel: z.string().optional(),
-    account_tag:z.enum(['','campus','retail','walk_in']).optional(), summary: z.literal('money').optional(), payment: z.string().optional(), customerType: z.enum(['STUDENT','NON_STUDENT']).optional(), q: z.string().max(200).optional(),
+    account_tag:z.enum(['','campus','retail','walk_in']).optional(), summary: z.literal('money').optional(), format:z.literal('csv').optional(), payment: z.string().optional(), customerType: z.enum(['STUDENT','NON_STUDENT']).optional(), q: z.string().max(200).optional(),
   }).refine(r => !r.from || !r.to || r.from <= r.to, 'Start date must be before end date'), req.query);
   if (r.summary && (!r.from || !r.to)) throw new HttpError(400, 'Choose a date range for the money report.');
-  const { rows, total } = r.summary ? { rows: [], total: 0 } : await listOrders({ ...r, limit: 5000, includeDeleted: true });
+  const { rows, total } = r.summary ? { rows: [], total: 0 } : await listOrders({ ...r, limit: 5000, includeDeleted: r.format!=='csv' });
   if (total > 5000) throw new HttpError(400, 'More than 5,000 rows match. Narrow the range before exporting.');
   if (!rows.length && !r.summary) throw new HttpError(404, 'No orders match these filters.');
   const t = (v: unknown) => (v ? new Date(String(v)).toLocaleString('en-IN', { timeZone: currentWorkspace().timezone, dateStyle: 'medium', timeStyle: 'short' }) : '');
@@ -391,6 +405,12 @@ router.get('/admin/export', handle(async (req, res) => {
     'Note': [o.note, o.cancel_reason].filter(Boolean).join(' · '),
   }));
   const header = Object.keys(sheet[0] ?? { 'Order No': null });
+  if(r.format==='csv'){
+    if(r.summary) throw new HttpError(400,'CSV is only available for the order register.');
+    const body=sheet.map(row=>csv(header.map(key=>row[key as keyof typeof row]))).join('');
+    await logActivity(actor(req).id,'EXPORTED','report',null,`CSV · ${rows.length} orders`);
+    return res.attachment('everjoy-register.csv').type('text/csv').send('\ufeff'+csv(header)+body);
+  }
   const orderIds = (rows as {id:number}[]).map(order => order.id);
   const lineItems = !orderIds.length ? [] : await db.all<Row>(`SELECT o.order_no, i.line_no, i.service_name, i.garment, i.unit, i.rate, i.weight_kg,
     i.clothes_count, i.within_kg, i.extra_kg, i.amount, i.tag_no, i.condition_note, i.care_note FROM invoice_items i JOIN orders o ON o.id=i.order_id

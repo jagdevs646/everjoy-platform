@@ -19,3 +19,7 @@
 .ej-map-pin span {display:block;width:30px;height:30px;background:var(--accent);border:3px solid white;box-shadow:0 3px 7px #0005;border-radius:50% 50% 50% 0;transform:rotate(-45deg) translate(3px,-3px)}
 .ej-map-pin span::after {content:'';position:absolute;inset:7px;background:white;border-radius:50%}
 .delivery-job a {color:var(--accent-text);text-decoration:underline}
+.pickup-choice {display:grid;gap:12px;min-width:0}
+.pickup-choice select {min-width:0;width:100%}
+.pickup-promise {display:grid;gap:4px;padding:14px;border-radius:var(--radius-sm);background:var(--accent-soft);color:var(--accent-text)}
+.pickup-promise span {font-size:.9rem;color:var(--ink-2)}

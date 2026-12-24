@@ -81,11 +81,12 @@ export function SavedViews({ page, place, filters, today, apply }: {
 }
 
 type Exception = {
+  customer_name?:string; hostel_name?:string;room_no?:string;basket_cards?:string;office_name?:string;
   kind:'ORDER'|'COMPLAINT'|'STUDENT'; id:number; label:string; created_at:string; reason:string|null;
   assignee_id:number|null; assignee_name:string|null; due_on:string|null; follow_up:'OPEN'|'FOLLOWING_UP'|'RESOLVED';
 };
 type Assignee = { id:number; name:string };
-type Inbox = { total:number; rows:Exception[]; assignees:Assignee[]; more:boolean; today:string; canEdit:boolean };
+type Inbox = { counts?:Record<InboxFilter,number>; total:number; rows:Exception[]; assignees:Assignee[]; more:boolean; today:string; canEdit:boolean };
 const filters = [
   { value:'open', label:'All open' }, { value:'mine', label:'Assigned to me' },
   { value:'unassigned', label:'Unassigned' }, { value:'overdue', label:'Overdue' }, { value:'resolved', label:'Resolved' },
@@ -94,7 +95,7 @@ const sourceLabels = { ORDER:'Order', COMPLAINT:'Complaint', STUDENT:'Student ap
 const states = { OPEN:'Open', FOLLOWING_UP:'Following up', RESOLVED:'Resolved' };
 type InboxFilter = typeof filters[number]['value'];
 
-export function Exceptions({ personal = false, version, openSource }: { personal?:boolean; version:number; openSource:(source:Exception)=>void }) {
+export function Exceptions({ personal = false, version, openSource, header }: { header?:(counts?:Inbox['counts'])=>React.ReactNode;personal?:boolean; version:number; openSource:(source:Exception)=>void }) {
   const [filter, setFilter] = useState<InboxFilter>('open');
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<Exception|null>(null);
@@ -102,8 +103,9 @@ export function Exceptions({ personal = false, version, openSource }: { personal
   const list = useLoad(() => api<Inbox>(`${path}?filter=${filter}&offset=${offset}`), [path, filter, offset, version], { every: 60_000 });
   const data = list.data;
   return <div className="stack">
+    {header?.(data?.counts)}
     {!personal && <Segmented label={translate('Exceptions')} value={filter} onChange={next => { setFilter(next); setOffset(0); }}
-      options={[...filters]}/>}
+      options={filters.map(f=>({...f,label:translate(f.label)+(data?.counts?' ('+data.counts[f.value]+')':'')}))}/>}
     {list.error ? <ErrorNote error={list.error} retry={list.reload}/> : !data ? <Loading/> :
       data.rows.length === 0 ? <Empty icon="check" title={translate('No exceptions in this view')}/> :
       personal ? <ul className="complaint-list">
@@ -115,15 +117,15 @@ export function Exceptions({ personal = false, version, openSource }: { personal
           </button>
           {data.canEdit && <Button size="sm" onClick={() => setEditing(row)}>{translate('Edit follow-up')}</Button>}
         </li>)}
-      </ul> : <div className="ledger-wrap"><AdminTable className="ledger fit" key={filter} total={data.total} offset={offset} loading={list.loading} headers={<>{['Source case','Created','Assigned to','Follow-up due','Status','Actions'].map(label => <th key={label}>{translate(label)}</th>)}</>}>{data.rows.map(row => <tr key={row.kind + row.id}>
-          <td><button className="link-btn" onClick={() => openSource(row)}>{translate(sourceLabels[row.kind])} · {sourceLabel(row)}</button>
-            {row.reason && <small>{translate(row.reason)}</small>}</td>
+      </ul> : <div className="ledger-wrap"><AdminTable className="ledger fit ops-exceptions" key={filter} total={data.total} offset={offset} loading={list.loading} headers={<>{['Source case','Created','Assigned to','Follow-up due','Status','Actions'].map(label => <th key={label}>{translate(label)}</th>)}</>}>{data.rows.map(row => <tr key={row.kind + row.id} onClick={()=>openSource(row)}>
+          <td><b>{translate(row.reason||sourceLabels[row.kind])}</b>
+            <button className="link-btn" onClick={() => openSource(row)}>{sourceLabel(row)}{row.basket_cards && ' · '+row.basket_cards}</button></td>
           <td>{when(row.created_at, 'date')}</td>
           <td>{row.assignee_name || translate('Unassigned')}</td>
           <td className={row.follow_up !== 'RESOLVED' && row.due_on && row.due_on < data.today ? 'bad' : undefined}>
             {row.due_on ? when(row.due_on + 'T12:00:00', 'date') : '–'}
           </td>
-          <td>{translate(states[row.follow_up])}</td>
+          <td><span className={'ops-tag '+(row.follow_up==='RESOLVED'?'success':'')}>{translate(states[row.follow_up])}</span></td>
           <td>{row.follow_up !== 'RESOLVED' && data.canEdit && <Button size="sm" onClick={() => setEditing(row)}>{translate('Edit follow-up')}</Button>}</td>
         </tr>)}</AdminTable></div>}
     {(offset > 0 || data?.more) && <div className="filters">
@@ -155,6 +157,7 @@ function ExceptionEditor({ personal, path, row, assignees, close, saved }: {
   };
   return <Sheet title={translate('Edit follow-up')} onClose={() => { if (!busy) close(); }} size="sm">
     <form className="stack" onSubmit={event => { event.preventDefault(); void save(); }}>
+      {!personal && row.customer_name && <p><b>{row.customer_name}</b><br/>{[row.hostel_name,row.room_no,row.office_name].filter(Boolean).join(' · ')}</p>}
       {!personal && <>
       <Field label={translate('Assigned to')}><select aria-label={translate('Assigned to')} value={assignee} onChange={event => setAssignee(event.target.value)}>
         <option value="">{translate('Unassigned')}</option>{assignees.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}

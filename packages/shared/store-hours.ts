@@ -6,7 +6,7 @@ export function openDay(s:Hours,day:string){
 export function withinHours(s:Hours,day:string,time:string){
   return openDay(s,day) && (s.store_open===s.store_close || (time>=s.store_open && time<s.store_close));
 }
-function clock(t:string){
+export function clock(t:string){
   const h=Number(t.slice(0,2));
   return (h%12||12)+t.slice(2)+(h<12?' AM':' PM');
 }
@@ -25,4 +25,24 @@ export function nextOpening(s:Hours,today:string,time:string){
     if((i>0 || time<start) && openDay(s,date)) return {date,time:start};
     day.setUTCDate(day.getUTCDate()+1);
   }
+}
+
+export type PickupSlot={start:string;end?:string};
+export type PickupSchedule={
+  mode:'interval'|'custom'|'within';
+  interval:number;lead:number;within:number;perKm:number;requirePin:boolean;
+  slots:PickupSlot[];
+};
+export type PickupOptions={
+  days:{day:string;slots:PickupSlot[]}[];
+  within?:number;
+  travel:number;
+  distance:number|null;
+  lead:number;
+  message?:string;
+};
+export function durationLabel(minutes:number){
+  if(minutes===1440) return '1 day';
+  const h=Math.floor(minutes/60),m=minutes%60;
+  return [h && (h===1?'1 hour':h+' hours'),m && m+' min'].filter(Boolean).join(' ');
 }

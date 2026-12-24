@@ -11,9 +11,9 @@ import './styles/internal-login.css';
 
 type Mode = 'password' | 'otp' | 'reset';
 type Challenge = { challenge: string; mfa: boolean; setup?: { uri: string; secret: string } };
-type Props = { portal: 'admin' | 'staff'; onSignedIn: (user: User) => void };
+type Props = { intro?:React.ReactNode;mark?:React.ReactNode;portal: 'admin' | 'staff'; onSignedIn: (user: User) => void };
 
-export function InternalLogin({ portal, onSignedIn }: Props) {
+export function InternalLogin({ intro, mark, portal, onSignedIn }: Props) {
   const admin = portal === 'admin';
   const [mode, setMode] = useState<Mode>('password');
   const [login, setLogin] = useState('');
@@ -86,19 +86,19 @@ export function InternalLogin({ portal, onSignedIn }: Props) {
   }
 
   const title = setup ? 'Set up an authenticator' : challenge?.mfa ? 'Verify your sign-in'
-    : reset ? 'Reset password' : challenge ? 'Enter your code' : admin ? 'Admin sign in' : 'Staff sign in';
+    : reset ? 'Reset password' : challenge ? 'Enter your code' : admin ? 'Admin Sign In' : 'Staff sign in';
   const action = challenge ? (reset ? 'Save new password' : 'Verify and sign in') : mode === 'password' ? 'Sign in' : 'Send code';
 
   return (
     <div className="employee-login login-layout">
       <header>
-        <Brand />
+        {mark?<div className="ops-brand">{mark} Everjoy Laundry</div>:<Brand/>}
         <div className="employee-tools"><LanguagePicker /><ThemePicker /></div>
       </header>
-      <LoginScene kind={portal}/>
+      {intro ?? <LoginScene kind={portal}/>}
       <main>
         <form onSubmit={signIn}>
-          <div className="employee-label"><Icon name={admin ? 'lock' : 'washer'} size={18} />{t(admin ? 'Office' : 'Counter')}</div>
+          <div className="employee-label"><Icon name={admin ? 'lock' : 'washer'} size={18} />{t(admin ? 'Office Portal' : 'Counter')}</div>
           <h1>{t(title)}</h1>
           {saved && <p role="status">{t('Password saved. Sign in with your new password.')}</p>}
           {!challenge ? <>

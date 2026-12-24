@@ -92,6 +92,15 @@ export const settingsSchema = z.object({
     if (x.reset === 'FY' && !has('{FY}')) bad('Order numbers start again every financial year, so put {FY} (e.g. 26-27) in the order no. Otherwise numbers would repeat.');
     if (x.reset === 'MONTHLY' && !(has('{MM}') && has('{YYYY}', '{YY}', '{FY}'))) bad('Order numbers start again every month, so put the month and year ({MM} and {YY}) in the order no. Otherwise numbers would repeat.');
   }),
+  pickup_schedule:z.object({
+    mode:z.enum(['interval','custom','within']),
+    interval:z.number().int().min(5).max(720),
+    lead:z.number().int().min(0).max(1440),
+    within:z.number().int().min(1).max(1440),
+    perKm:z.number().min(0).max(60),
+    requirePin:z.boolean(),
+    slots:z.array(z.object({start:z.iso.time({precision:-1}),end:z.iso.time({precision:-1}).optional()})).max(96)
+  }),
   store_open:z.iso.time({precision:-1}), store_close:z.iso.time({precision:-1}),
   store_days:z.array(z.number().int().min(1).max(7)).min(1,'Select at least one working day.').max(7).refine(days=>new Set(days).size===days.length),
   counter_hours: z.string().trim().max(120),
@@ -136,6 +145,7 @@ export const defaultSettings: Settings = {
   card_required: false,
   card_series: [],
   order_no_format: { prefix: 'EJ-', suffix: '', pad: 0, start: 1001, reset: 'NEVER' },
+  pickup_schedule:{mode:'interval',interval:30,lead:30,within:60,perKm:3,requirePin:false,slots:[]},
   store_open:'08:00',store_close:'19:00',store_days:[1,2,3,4,5,6],
   counter_hours: 'Mon–Sat, 8:00 AM – 7:00 PM',
   dropoff_from: '18:00',
@@ -219,6 +229,21 @@ export async function saveSettings(actorId: number, input: unknown): Promise<Set
     if (lookAlike) throw new HttpError(400, `Card series ${seriesLabel(lookAlike)} looks like your order numbers (${formatOrderNo(next.order_no_format, next.order_no_format.start)}). Use other letters or signs for cards, so a card is never mixed up with an order.`);
     if(currentWorkspace().kind==='RETAIL' && next.store_close<next.store_open)
       throw new HttpError(400,'Closing time must be later than opening time.');
+    const schedule=next.pickup_schedule;
+    if(schedule.mode==='custom'){
+      if(!schedule.slots.length) throw new HttpError(400,'Add at least one pickup time.');
+      const limited=currentWorkspace().kind==='RETAIL' && next.store_open!==next.store_close;
+      const sorted=[...schedule.slots].sort((a,b)=>a.start.localeCompare(b.start));
+      sorted.forEach(({start,end},i)=>{
+        if(end && end<=start) throw new HttpError(400,'End each pickup window after its start.');
+        if(limited && (start<next.store_open || start>=next.store_close || (end && end>next.store_close)))
+          throw new HttpError(400,'Keep pickup times and windows inside counter hours.');
+        const prev=sorted[i-1];
+        if(prev && (prev.start===start || (prev.end && prev.end>start)))
+          throw new HttpError(400,'Remove duplicate or overlapping pickup times.');
+      });
+      schedule.slots=sorted;
+    }
     const changed = (Object.keys(next) as (keyof Settings)[]).filter(k => JSON.stringify(next[k]) !== JSON.stringify(before[k]));
     for (const k of changed) {
       await db.run('INSERT INTO workspace_settings (workspace_id, key, value, updated_at, updated_by) VALUES (?,?,?,?,?) ON CONFLICT(workspace_id,key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by',
