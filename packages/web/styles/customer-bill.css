@@ -3,6 +3,14 @@
 .ej-bill header {border-radius:16px;background:var(--accent-soft);padding:16px;color:var(--accent-text)}
 .ej-bill header div:last-child {text-align:right}
 .ej-bill header strong {font-size:1.2rem}
+.ej-bill-actions {display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
+.ej-bill-actions .btn {min-height:44px}
+.ej-bill-actions .ej-bill-download {width:48px;padding-inline:0;color:var(--accent-text)}
+.ej-bill-parties {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:16px}
+.ej-bill-parties address {font-style:normal}
+.ej-bill-notes {color:var(--muted);font-size:.86rem}
+.ej-bill-notes p {margin:0}
+.ej-bill-notes p+p {margin-top:8px}
 .ej-bill small,.ej-bill dt {display:block;color:var(--muted);font-size:.86rem;margin-top:4px}
 .ej-bill section {border-top:1px solid var(--line);padding-top:16px}
 .ej-bill h3 {font-size:1.05rem;margin:0 0 8px}

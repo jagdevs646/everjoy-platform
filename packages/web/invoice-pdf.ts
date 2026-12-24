@@ -97,13 +97,7 @@ export async function downloadBill(m:BillModel,id:number){
  rect(596,y,532,64,tint);text('Bill total',614,y+42,240,26,true,purple);text(money(m.amount),1111,y+42,246,26,true,purple,true);
  y=Math.max(y+96,anchor+92+spelled.length*31);
  space(180);rule();y+=25;
- const notes:string[]=[];
- if(m.kind==='regular')notes.push('Tax payable under reverse charge — No');
- if(m.kind==='composition')notes.push('Composition taxable person, not eligible to collect tax on supplies.');
- if(m.kind==='summary')notes.push('Order summary only. This document is not a tax invoice.');
- if(m.cancelled)notes.push('Cancelled order. Do not pay against this document.');
- if(m.terms)notes.push('Terms — '+m.terms);
- for(const note of notes){
+ for(const note of m.notes){
    for(const s of wrap(note,1050)){space(34);text(s,62,y+23,1050,21,false,muted);y+=32}
    y+=10;
  }
