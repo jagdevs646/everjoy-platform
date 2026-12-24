@@ -1,3 +1,4 @@
+import {tableParameter} from '../table-page.js';
 import { staffDashboard } from '../staff-dashboard.js';
 import {photoDecision,resetPhotoReview,reviewPhoto} from '../photo-review.js';
 import { removeFile } from '../file-records.js';
@@ -112,7 +113,7 @@ async function pickSettings() {
 /* ---------------------------------------------------------------- students */
 
 router.get('/ops/students', handle(async (req, res) => {
-  const q = parse(z.object({ q: z.string().optional(), status: z.enum(['PENDING', 'ACTIVE', 'REJECTED', 'SUSPENDED', 'LEFT', 'UNCLAIMED', 'ROOM_CHANGES']).optional().or(z.literal('')), hostelId: z.coerce.number().int().positive().max(MAX_ID).optional(), plan: z.enum(['EXPIRED', 'VALID', 'UPCOMING', 'WALKIN', '']).optional(), limit: z.coerce.number().int().optional(), offset: z.coerce.number().int().min(0).optional(), selection: z.enum(['REMOVED', 'MATCHING']).optional() }), req.query);
+  const q = parse(z.object({ q: z.string().optional(), status: z.enum(['PENDING', 'ACTIVE', 'REJECTED', 'SUSPENDED', 'LEFT', 'UNCLAIMED', 'ROOM_CHANGES']).optional().or(z.literal('')), hostelId: z.coerce.number().int().positive().max(MAX_ID).optional(), plan: z.enum(['EXPIRED', 'VALID', 'UPCOMING', 'WALKIN', '']).optional(), limit: z.coerce.number().int().optional(), offset: z.coerce.number().int().min(0).optional(), selection: z.enum(['REMOVED', 'MATCHING']).optional(), columns:tableParameter }), req.query);
   if (q.selection) {
     if (actor(req).role !== 'ADMIN' || currentWorkspace().kind !== 'CAMPUS') throw new HttpError(403, 'Only a campus admin can select students across pages.');
     return res.json(await matchingStudentSelection({ ...q, status: q.selection === 'REMOVED' ? 'LEFT' : q.status }));
@@ -331,6 +332,7 @@ router.post('/ops/orders', handle(async (req, res) => {
 }));
 
 const orderFilters = z.object({
+  columns:tableParameter,
   account_tag:z.enum(['','campus','retail','walk_in']).optional(), 
   customerType:z.enum(['STUDENT','NON_STUDENT']).optional(), customerId:zId.optional(),
   status: z.string().optional(), q: z.string().optional(), from: z.string().optional(), to: z.string().optional(),
@@ -342,7 +344,8 @@ router.get('/ops/orders', handle(async (req, res) => {
   const user = actor(req);
   if (f.status==='MESSAGES' && (!has(user,'people') || user.employee?.role_name==='LAUNDRY_STAFF'))
     throw new HttpError(403,'You do not have access to order messages.');
-  res.json(await listOrders(Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '' && v !== undefined))));
+  const fields=Object.fromEntries(Object.entries(f).filter(([,v])=>v!==''&&v!==undefined));
+  res.json(await listOrders({...fields,directoryFields:user.role==='ADMIN'&&has(user,'people')}));
 }));
 
 router.get('/ops/orders/:id', handle(async (req, res) => res.json(await orderDetail(parse(zId, req.params.id)))));
@@ -648,7 +651,7 @@ router.delete('/ops/students/:id/photo', handle(async (req, res) => {
 router.get('/ops/complaints', handle(async (req, res) => {
   const f = parse(z.object({
     status: z.enum(['OPEN', 'NEW', 'IN_PROGRESS', 'RESOLVED', '']).optional(),
-    q: z.string().max(80).optional(), category: z.string().max(60).optional(),
+    q: z.string().max(80).optional(), category: z.string().max(60).optional(), columns:tableParameter,
     limit: z.coerce.number().int().min(1).max(1000).optional(), offset: z.coerce.number().int().min(0).optional(),
   }), req.query);
   const rows = await listComplaints({ ...f, status: f.status || undefined });

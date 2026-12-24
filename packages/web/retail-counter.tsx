@@ -1,3 +1,4 @@
+import {useTableView} from './table-view';
 import {states} from '../shared/billing';
 import { retailLabel, useEmployee } from './employee';
 import { CustomerAccess, DeliveryQueue } from './delivery-queue';
@@ -39,15 +40,16 @@ function ContactFields({contact,change,locked=false,lockMobile=false}:{
 }
 
 function CustomerDirectory({ query, type, onPick }: { query: string; type: string; onPick: (customer: Customer) => void }) {
-  const grid = useGrid('customers', [], { height:'compact' });
-  const list = useLoad(() => api<{rows: Customer[]; total: number}>(
-    `/ops/customers?browse=1&account_tag=${type}&q=${encodeURIComponent(query)}&limit=${grid.size}&offset=${grid.offset}`
-  ), [grid.size, grid.offset]);
-  if (!list.data) return list.error ? <ErrorNote error={list.error} retry={list.reload}/> : <Loading/>;
+  const tableView=useTableView('customers');
+  const grid = useGrid('customers', [query,type,tableView.query], {height:'compact'});
+  const params=new URLSearchParams({browse:'1',account_tag:type,q:query,limit:String(grid.size),offset:String(grid.offset),
+    ...(tableView.query?{columns:tableView.query}:{})});
+  const list = useLoad(() => api<{rows: Customer[]; total: number}>(`/ops/customers?${params}`),[params.toString()]);
+  if (list.error) return <ErrorNote error={list.error} retry={list.reload}/>;
+  if (!list.data) return <Loading/>;
   const {rows, total} = list.data;
-  if (!total) return <p className="muted">{query ? translate("No matching customers.") : translate("No customers yet.")}</p>;
   return <GridFrame grid={grid} total={total} shown={rows.length} scrollLabel={translate('Customers')}>
-    <AdminTable className="ledger customer-ledger" customers total={total} offset={grid.offset} loading={list.loading} headers={<>
+    <AdminTable className="ledger customer-ledger" key={tableView.query} tableView={tableView} serverColumns customers total={total} offset={grid.offset} loading={list.loading} headers={<>
       <th>{translate('Name')}</th><th>{translate('Mobile phone')}</th><th>{translate('Address')}</th><th>Customer type</th>
       <th>Email</th><th>Created</th><th>Logins</th><th>Last login</th><th>Orders</th><th>Avg. rating</th><th>Status</th><th>Actions</th>
     </>}>
@@ -186,7 +188,12 @@ export function RetailCounter({initialCustomer,bookings,tripRevision,settings,se
       const c=await api<Customer>('/ops/customers/'+b.user_id);
       setBooking(b);setCustomer(c);setAccount('CUSTOMER');
     }}/>}
-    {booking && <p>{translate('Home pickup')} · {booking.address} · {booking.service_name} {booking.instructions}</p>}
+    {booking && <dl className="retail-booking-summary">
+      <div><dt>Customer</dt><dd><b>{customer?.name??booking.name}</b><br/>{customer?.mobile??booking.mobile}</dd></div>
+      <div><dt>Pickup address</dt><dd>{booking.address}</dd></div>
+      <div><dt>Requested service</dt><dd>{booking.service_name}</dd></div>
+      {booking.instructions&&<div><dt>Booking notes</dt><dd>{booking.instructions}</dd></div>}
+    </dl>}
     {!bookings && <div className="retail-choices" role="group" aria-label={translate("Customer type")}>
       <Button size="lg" icon="users" tone={account==='CUSTOMER'?'primary':'quiet'} aria-pressed={account==='CUSTOMER'} onClick={()=>chooseAccount('CUSTOMER')}>{translate("Registered customer")}</Button>
       <Button size="lg" icon="plus" tone={account==='GUEST'?'primary':'quiet'} aria-pressed={account==='GUEST'} onClick={()=>chooseAccount('GUEST')}>{translate("Unregistered customer")}</Button>
@@ -225,7 +232,7 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
   const [price,setPrice]=useState<{params:string;quote?:InvoiceQuote;error?:string}>();
   const canQuote=(!registered || !!(booking || customer?.customerProof)) && validContact(contact) && (!!customer || (!!lookup && !lookup.error && (!matched || prefilled===matched.mobile))) && items.length>0 && items.every(line=>{
     const svc=services.find(s=>s.id===line.serviceId);
-    return svc && line.clothesCount>0 && (svc.unit!=='KG' || line.weightKg>0) && (!svc.garment_rates?.length || !!line.garment);
+    return svc && (line.tagNo===undefined||!!line.tagNo.trim()) && line.clothesCount>0 && (svc.unit!=='KG' || line.weightKg>0) && (!svc.garment_rates?.length || !!line.garment);
   });
   useEffect(()=>setPaidNow(false),[items,express,contact.mobile,refreshQuote]);
   const payload=JSON.stringify({...contact,bookingId:booking?.id,items,express,paymentMode,paymentAt,...buyer,paidNow:paymentAt==="BOOKING" && paidNow,note,tagNo:tag});
@@ -260,7 +267,7 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
   if(!services.length) return <Empty title={translate("No services available")} icon="washer">{translate("Add an active service in Rules & pricing.")}</Empty>;
   return <form className="retail-order" onSubmit={save}>
     <fieldset className="retail-form stack" disabled={busy}>
-      {booking ? <p><b>{contact.name}</b> · {contact.mobile}</p> : <ContactFields contact={contact} change={next=>{
+      {!booking && <ContactFields contact={contact} change={next=>{
         if(next.mobile!==contact.mobile && prefilled) {
           setContact(emptyContact(next.mobile));
           setPrefilled('');
@@ -275,7 +282,7 @@ function RetailOrderForm({settings,services,customer,onCreated,booking}:{booking
       <Field label={translate("Note (optional)")}><input value={note} maxLength={200} onChange={e=>setNote(e.target.value)}/></Field>
     </fieldset>
     <aside className="retail-bill stack" aria-label={translate("Invoice and payment")}>
-      <InvoiceSummary quote={validPrice?.quote ?? null}/>
+      <InvoiceSummary tabular quote={validPrice?.quote ?? null}/>
       {(validPrice?.error || error) && <ErrorNote error={validPrice?.error || error}/>}
       <details className="stack"><summary>Billing address &amp; place of supply</summary>
         <Field label="Place of supply"><select value={buyer.place} onChange={e=>setBuyer({...buyer,place:e.target.value})}>

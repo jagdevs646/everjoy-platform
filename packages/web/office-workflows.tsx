@@ -1,5 +1,6 @@
 import { AdminTable } from './admin-table';
-import { useState } from 'react';
+import { useEffect,useState } from 'react';
+import {useTableView} from './table-view';
 import { api } from './api';
 import { translate } from './i18n';
 import { shiftDay, useAction, useLoad, when } from './lib';
@@ -100,14 +101,17 @@ export function Exceptions({ personal = false, version, openSource, header }: { 
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<Exception|null>(null);
   const path = personal ? '/ops/exceptions' : '/admin/exceptions';
-  const list = useLoad(() => api<Inbox>(`${path}?filter=${filter}&offset=${offset}`), [path, filter, offset, version], { every: 60_000 });
+  const tableView=useTableView('exceptions');
+  useEffect(()=>setOffset(0),[tableView.query]);
+  const params=new URLSearchParams({filter,offset:String(offset),...(tableView.query&&!personal?{columns:tableView.query}:{})});
+  const list = useLoad(() => api<Inbox>(`${path}?${params}`), [path, params.toString(), version], { every: 60_000 });
   const data = list.data;
   return <div className="stack">
     {header?.(data?.counts)}
     {!personal && <Segmented label={translate('Exceptions')} value={filter} onChange={next => { setFilter(next); setOffset(0); }}
       options={filters.map(f=>({...f,label:translate(f.label)+(data?.counts?' ('+data.counts[f.value]+')':'')}))}/>}
     {list.error ? <ErrorNote error={list.error} retry={list.reload}/> : !data ? <Loading/> :
-      data.rows.length === 0 ? <Empty icon="check" title={translate('No exceptions in this view')}/> :
+      personal && data.rows.length === 0 ? <Empty icon="check" title={translate('No exceptions in this view')}/> :
       personal ? <ul className="complaint-list">
         {data.rows.map(row => <li key={row.kind + row.id}>
           <button type="button" onClick={() => openSource(row)}>
@@ -117,7 +121,7 @@ export function Exceptions({ personal = false, version, openSource, header }: { 
           </button>
           {data.canEdit && <Button size="sm" onClick={() => setEditing(row)}>{translate('Edit follow-up')}</Button>}
         </li>)}
-      </ul> : <div className="ledger-wrap"><AdminTable className="ledger fit ops-exceptions" key={filter} total={data.total} offset={offset} loading={list.loading} headers={<>{['Source case','Created','Assigned to','Follow-up due','Status','Actions'].map(label => <th key={label}>{translate(label)}</th>)}</>}>{data.rows.map(row => <tr key={row.kind + row.id} onClick={()=>openSource(row)}>
+      </ul> : <div className="ledger-wrap"><AdminTable className="ledger fit ops-exceptions" key={filter+tableView.query} tableView={tableView} serverColumns total={data.total} offset={offset} loading={list.loading} headers={<>{['Source case','Created','Assigned to','Follow-up due','Status','Actions'].map(label => <th key={label}>{translate(label)}</th>)}</>}>{data.rows.map(row => <tr key={row.kind + row.id} onClick={()=>openSource(row)}>
           <td><b>{translate(row.reason||sourceLabels[row.kind])}</b>
             <button className="link-btn" onClick={() => openSource(row)}>{sourceLabel(row)}{row.basket_cards && ' · '+row.basket_cards}</button></td>
           <td>{when(row.created_at, 'date')}</td>

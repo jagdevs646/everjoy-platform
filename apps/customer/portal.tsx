@@ -1,3 +1,4 @@
+import type {CounterAvailability} from '../../packages/shared/store-hours';
 import {MyOrders} from './order-history';
 import {Prices} from './prices';
 import { OrderChat } from '../../packages/web/order-chat';
@@ -30,7 +31,7 @@ type StudentHome = {
   profile: Student; plan?: Plan; services?: Service[]; usage: MonthlyUsage; open: Order[]; due: number; unread: number; open_complaints: number; announcements: Announcement[];
   pending?: Pending;
   laundry_office?: LaundryOffice | null; laundry_offices_enabled?: boolean;
-  info: { max_kg_per_order: number; counter_hours: string; upi_id: string; upi_name: string; pay_before_pickup: boolean; express_enabled: boolean; express_fee: number;
+  info: { max_kg_per_order: number; counter_hours: string; counter_availability?:CounterAvailability; upi_id: string; upi_name: string; pay_before_pickup: boolean; express_enabled: boolean; express_fee: number;
     monthly_kg_limit: number; monthly_order_limit: number; allow_paid_extra?: boolean; extra_rate_per_kg: number; has_upi_qr?: boolean;
     dropoff_from?: string; dropoff_to?: string; pickup_from?: string; pickup_to?: string };
 };
@@ -41,7 +42,7 @@ type CustomerService = Pick<Service,'id'|'name'|'unit'|'rate'> & { garment_rates
 type CustomerHome = Omit<StudentHome,'profile'|'usage'|'plan'|'info'|'services'|'laundry_office'|'laundry_offices_enabled'> & {
   services?: CustomerService[];
   profile: CustomerProfile;
-  info: Pick<StudentHome['info'], 'counter_hours'|'upi_id'|'upi_name'|'has_upi_qr'|'pay_before_pickup'|'express_enabled'|'express_fee'|'dropoff_from'|'dropoff_to'|'pickup_from'|'pickup_to'>;
+  info: Pick<StudentHome['info'], 'counter_hours'|'counter_availability'|'upi_id'|'upi_name'|'has_upi_qr'|'pay_before_pickup'|'express_enabled'|'express_fee'|'dropoff_from'|'dropoff_to'|'pickup_from'|'pickup_to'>;
 };
 type Home = StudentHome | CustomerHome;
 function isCustomerHome(home: Home): home is CustomerHome {
@@ -244,6 +245,13 @@ function HomePage({ home, paymentScope, pending, onOpenCodes }: { home: Home; pa
       </div>
 
       <div className="home-side">
+        {info.counter_availability && (info.counter_availability.scheduled || info.counter_availability.override || info.counter_availability.paused) &&
+          <p className="timings-line"><Icon name="clock" size={16}/><span>
+            <b>{info.counter_availability.open?'Counter open':'Counter closed'}</b>
+            {info.counter_availability.opensAt && ' · Reopens '+new Date(info.counter_availability.opensAt).toLocaleString(undefined,{
+              timeZone:info.counter_availability.timezone,dateStyle:'medium',timeStyle:'short',
+            })}
+          </span></p>}
         {customer && !home.home_delivery && <p className="timings-line"><Icon name="clock" size={16}/><span>Counter hours · {info.counter_hours}</span></p>}
         {customer && <RetailPayments/>}
         {home.home_delivery && active && <HomeDelivery services={home.services??[]} profileAddress={customer?home.profile.address:undefined}/>}

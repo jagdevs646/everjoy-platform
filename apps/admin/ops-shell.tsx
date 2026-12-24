@@ -32,7 +32,7 @@ export function OfficeIntro(){
   </section>;
 }
 
-const names:Record<string,string>={'':'Operations Home',register:'Orders & Audit Ledger',students:'Students Directory',exceptions:'Exceptions & Follow-ups',notices:'Notices & Student Broadcasts',stats:'Analytics & Counter Traffic',reports:'Reports & Shift Register',campuses:'Workspaces & Campuses',staff:'Team & Access',services:'Prices & Services',payments:'Payments & UPI Rules',settings:'Workspace Settings',data:'Data Exports & Backups',activity:'Security Activity Log'};
+const names:Record<string,string>={'':'Operations Home',register:'Orders & Audit Ledger',students:'Students Directory',exceptions:'Exceptions & Follow-ups',notices:'Notices & Student Broadcasts',stats:'Analytics & Counter Traffic',reports:'Reports & Shift Register',campuses:'Workspaces',staff:'Team & Access',services:'Prices & Services',payments:'Payments & UPI Rules',settings:'Workspace Settings',data:'Data Exports & Backups',activity:'Security Activity Log'};
 const mobile:Record<string,string>={'':'Everjoy Ops',register:'Orders Ledger',stats:'Analytics',data:'Data Exports',activity:'Activity Log',payments:'Payments & UPI',settings:'Settings'};
 const icons:Record<string,string>={'':'home',register:'receipt_long',students:'group',exceptions:'warning',stats:'policy',reports:'table_view',campuses:'storefront'};
 const groups=[['','register','students','exceptions','notices','stats','reports'],['campuses','staff','services','payments','settings','data','activity']];

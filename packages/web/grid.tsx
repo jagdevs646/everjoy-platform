@@ -89,7 +89,7 @@ export function GridFrame({ grid, total, shown, children, extra, minWidths, scro
   const applyWidths = (widths: Record<string, number>) => {
     const table = box.current?.querySelector('table');
     if (!table) return;
-    const ths = [...table.querySelectorAll<HTMLTableCellElement>('thead th')];
+    const ths = [...table.querySelectorAll<HTMLTableCellElement>('thead th:not([hidden])')];
     const fixed = wide() && ths.some((th, i) => widths[columnKey(th, i)] !== undefined);
     if (!fixed || ths.some((th, i) => widths[columnKey(th, i)] === undefined)) {
       table.style.tableLayout = ''; table.style.width = ''; table.style.minWidth = '';
@@ -114,7 +114,7 @@ export function GridFrame({ grid, total, shown, children, extra, minWidths, scro
   useLayoutEffect(() => {
     const table = box.current?.querySelector('table');
     if (!table) return;
-    const ths = [...table.querySelectorAll<HTMLTableCellElement>('thead th')];
+    const ths = [...table.querySelectorAll<HTMLTableCellElement>('thead th:not([hidden])')];
     ths.forEach((th, i) => {
       if (th.classList.contains('check-col') || th.querySelector(':scope > .col-resize')) return;
       const key = columnKey(th, i);
@@ -129,7 +129,7 @@ export function GridFrame({ grid, total, shown, children, extra, minWidths, scro
         try { handle.setPointerCapture(e.pointerId); } catch { /* the page-wide listeners below still follow the pointer */ }
         const startX = e.clientX;
         // Freeze the current widths of all columns first.
-        const headers = [...table.querySelectorAll<HTMLTableCellElement>('thead th')];
+        const headers = [...table.querySelectorAll<HTMLTableCellElement>('thead th:not([hidden])')];
         const all = Object.fromEntries(headers.map((t, j) => {
           const k = columnKey(t, j);
           const current = t.getBoundingClientRect().width;

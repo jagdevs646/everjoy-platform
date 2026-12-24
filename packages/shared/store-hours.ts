@@ -1,4 +1,7 @@
 export type Hours = {store_open:string;store_close:string;store_days:number[]};
+export type CounterOverride = {state:'OPEN'|'CLOSED';until:string};
+export type CounterAvailability = {open:boolean;scheduled:boolean;override:CounterOverride|null;opensAt?:string;timezone:string;paused:boolean};
+export const defaultCounterHours:Hours={store_open:'08:00',store_close:'19:00',store_days:[1,2,3,4,5,6]};
 export const weekdays=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 export function openDay(s:Hours,day:string){
   return s.store_days.includes(new Date(day+'T12:00Z').getUTCDay()||7);

@@ -170,7 +170,13 @@ it('protects saved addresses, snapshots each trip and handles cancellation, inta
   const first=(await a.post(me+'/bookings').set(h).send(body).expect(201)).body.id;
   expect((await admin.get(ops+'/summary').set(retail)).body).toMatchObject({pending:1,latest:first});
   expect((await admin.get(ops+'/summary').set(h)).body.pending).toBe(0);
+  await settings({store_override:{state:'CLOSED',until:new Date(Date.now()+3600000).toISOString()}});
+  const closed=(await a.get(me).expect(200)).body;
+  expect(closed.hours).toMatchObject({open:false,override:{state:'CLOSED'}});
+  expect(closed.rows).toContainEqual(expect.objectContaining({id:first,state:'REQUESTED'}));
   await a.post(me+'/bookings/'+first).set(h).send({action:'CANCEL'}).expect(200);
+  await a.post(me+'/bookings').set(h).send(body).expect(409);
+  await settings({store_override:null});
   const bookingId=(await a.post(me+'/bookings').set(h).send(body).expect(201)).body.id;
   await a.post(me+'/bookings').set(h).send(body).expect(409);
   await a.delete(me+'/addresses/'+addressId).set(h).expect(200);

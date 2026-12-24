@@ -1,6 +1,6 @@
 import {billingSchema} from './billing.js';
 import {blankBilling} from '../../packages/shared/billing.js';
-import { openDay, hoursLabel } from '../../packages/shared/store-hours.js';
+import { defaultCounterHours, openDay, hoursLabel } from '../../packages/shared/store-hours.js';
 import { dropoffOffice } from './campus-laundries.js';
 import { assertOrderPrefix, checkIntakeLocation } from './workspaces.js';
 import { currentWorkspace, inWorkspace, outsideWorkspace, workspaceId, type Workspace } from './workspace-context.js';
@@ -101,6 +101,8 @@ export const settingsSchema = z.object({
     requirePin:z.boolean(),
     slots:z.array(z.object({start:z.iso.time({precision:-1}),end:z.iso.time({precision:-1}).optional()})).max(96)
   }),
+  store_hours_enabled:z.boolean(),
+  store_override:z.object({state:z.enum(['OPEN','CLOSED']),until:z.iso.datetime()}).nullable(),
   store_open:z.iso.time({precision:-1}), store_close:z.iso.time({precision:-1}),
   store_days:z.array(z.number().int().min(1).max(7)).min(1,'Select at least one working day.').max(7).refine(days=>new Set(days).size===days.length),
   counter_hours: z.string().trim().max(120),
@@ -146,7 +148,8 @@ export const defaultSettings: Settings = {
   card_series: [],
   order_no_format: { prefix: 'EJ-', suffix: '', pad: 0, start: 1001, reset: 'NEVER' },
   pickup_schedule:{mode:'interval',interval:30,lead:30,within:60,perKm:3,requirePin:false,slots:[]},
-  store_open:'08:00',store_close:'19:00',store_days:[1,2,3,4,5,6],
+  store_hours_enabled:false,store_override:null,
+  ...defaultCounterHours,
   counter_hours: 'Mon–Sat, 8:00 AM – 7:00 PM',
   dropoff_from: '18:00',
   dropoff_to: '20:00',
@@ -227,12 +230,16 @@ export async function saveSettings(actorId: number, input: unknown): Promise<Set
       await assertOrderPrefix(workspaceId(), next.order_no_format.prefix, next.order_no_format.suffix);
     const lookAlike = next.card_series.find(x => cardLooksLikeOrderNo(x, next.order_no_format));
     if (lookAlike) throw new HttpError(400, `Card series ${seriesLabel(lookAlike)} looks like your order numbers (${formatOrderNo(next.order_no_format, next.order_no_format.start)}). Use other letters or signs for cards, so a card is never mixed up with an order.`);
-    if(currentWorkspace().kind==='RETAIL' && next.store_close<next.store_open)
+    const counterScheduled=currentWorkspace().kind==='RETAIL'||next.store_hours_enabled;
+    if(next.store_override && JSON.stringify(next.store_override)!==JSON.stringify(before.store_override) &&
+       Date.parse(next.store_override.until)<=Date.now())
+      throw new HttpError(400,'Choose a future time for the counter override to end.');
+    if(counterScheduled && next.store_close<next.store_open)
       throw new HttpError(400,'Closing time must be later than opening time.');
     const schedule=next.pickup_schedule;
     if(schedule.mode==='custom'){
       if(!schedule.slots.length) throw new HttpError(400,'Add at least one pickup time.');
-      const limited=currentWorkspace().kind==='RETAIL' && next.store_open!==next.store_close;
+      const limited=counterScheduled && next.store_open!==next.store_close;
       const sorted=[...schedule.slots].sort((a,b)=>a.start.localeCompare(b.start));
       sorted.forEach(({start,end},i)=>{
         if(end && end<=start) throw new HttpError(400,'End each pickup window after its start.');

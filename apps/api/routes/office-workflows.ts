@@ -1,3 +1,4 @@
+import {tablePage,tableParameter} from '../table-page.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireRole, type AuthedRequest } from '../auth.js';
@@ -92,8 +93,9 @@ const eligibleAssignees = () => db.all<{ id:number; name:string }>(
   `SELECT id,name FROM users WHERE role IN ('ADMIN','STAFF') AND active=1 ORDER BY LOWER(name),id`);
 
 const exceptionList = (personal:boolean) => handle(async (req, res) => {
-  const { filter: requested, offset } = parse(z.object({
+  const { filter: requested, offset, columns } = parse(z.object({
     filter: z.enum(['open','mine','unassigned','overdue','resolved']).default('open'),
+    columns:tableParameter,
     offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
   }), req.query);
   const filter = personal ? 'mine' : requested;
@@ -111,17 +113,25 @@ const exceptionList = (personal:boolean) => handle(async (req, res) => {
       LEFT JOIN office_exceptions e ON e.workspace_id=? AND e.source_kind=s.kind AND e.source_id=s.id
       LEFT JOIN users u ON u.id=e.assignee_id AND u.active=1 AND u.role IN ('ADMIN','STAFF')`;
   const params = [...sources.params,workspaceId()];
-  const [rows, assignees,counts] = await Promise.all([
-    db.all<Exception & { matched:number }>(`SELECT COUNT(*) OVER() AS matched,s.*,u.id AS assignee_id,u.name AS assignee_name,e.due_on,
-      ${personal?'':'customer.name AS customer_name,o.hostel_name,o.room_no,o.basket_cards,lo.name AS office_name,'}
-      CASE WHEN s.open=0 THEN 'RESOLVED' ELSE COALESCE(e.follow_up,'OPEN') END AS follow_up
-      ${inbox}
-      ${personal?'':`LEFT JOIN orders o ON s.kind='ORDER' AND o.id=s.id
-        LEFT JOIN users customer ON customer.id=o.student_id
-        LEFT JOIN laundry_offices lo ON lo.workspace_id=o.workspace_id AND lo.id=o.laundry_office_id`}
-      WHERE ${criteria}
-      ORDER BY CASE WHEN e.due_on IS NULL THEN 1 ELSE 0 END,e.due_on,s.created_at,s.kind,s.id LIMIT 51 OFFSET ?`,
-    [...params, ...filterValues, offset]),
+  const source=`SELECT s.*,u.id AS assignee_id,u.name AS assignee_name,e.due_on,
+    ${personal?'':'customer.name AS customer_name,o.hostel_name,o.room_no,o.basket_cards,lo.name AS office_name,'}
+    CASE WHEN s.open=0 THEN 'RESOLVED' ELSE COALESCE(e.follow_up,'OPEN') END AS follow_up
+    ${inbox}
+    ${personal?'':`LEFT JOIN orders o ON s.kind='ORDER' AND o.id=s.id
+      LEFT JOIN users customer ON customer.id=o.student_id
+      LEFT JOIN laundry_offices lo ON lo.workspace_id=o.workspace_id AND lo.id=o.laundry_office_id`}
+    WHERE ${criteria}`;
+  const values=[...params,...filterValues];
+  const defaultOrder='CASE WHEN due_on IS NULL THEN 1 ELSE 0 END,due_on,created_at,kind,id';
+  const page=columns&&!personal?tablePage<Exception>(source,values,columns,{
+    '0':"COALESCE(reason,'') || ' ' || label",'1':'created_at','2':"COALESCE(assignee_name,'Unassigned')",
+    '3':'due_on','4':"CASE follow_up WHEN 'FOLLOWING_UP' THEN 'Following up' ELSE follow_up END",
+  },defaultOrder,50,offset):db.all<Exception & {matched:number}>(
+    `SELECT COUNT(*) OVER() AS matched, inbox_page.* FROM (${source}) inbox_page ORDER BY ${defaultOrder} LIMIT 51 OFFSET ?`,
+    [...values,offset],
+  ).then(rows=>({rows:rows.map(({matched,...row})=>row),total:Number(rows[0]?.matched??0)}));
+  const [{rows,total},assignees,counts] = await Promise.all([
+    page,
     personal ? [] : eligibleAssignees(),
     personal ? undefined : db.get(`SELECT
       COUNT(CASE WHEN s.open=1 THEN 1 END) AS open,
@@ -131,7 +141,7 @@ const exceptionList = (personal:boolean) => handle(async (req, res) => {
       COUNT(CASE WHEN s.open=0 AND e.source_id IS NOT NULL THEN 1 END) AS resolved
       ${inbox}`,[actor(req).id,today,...params]),
   ]);
-  res.json({ counts, total: Number(rows[0]?.matched ?? 0), rows: rows.slice(0,50).map(({matched, ...row}) => row), more: rows.length > 50, assignees, today, canEdit: currentWorkspace().status === 'ACTIVE' });
+  res.json({ counts, total, rows: rows.slice(0,50), more: total > offset+50, assignees, today, canEdit: currentWorkspace().status === 'ACTIVE' });
 });
 officeWorkflowRouter.get('/admin/exceptions', exceptionList(false));
 officeWorkflowRouter.get('/ops/exceptions', exceptionList(true));

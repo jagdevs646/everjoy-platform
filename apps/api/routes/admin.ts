@@ -1,6 +1,8 @@
+import {counterAvailability} from '../counter-hours.js';
+import {tablePage,tableParameter} from '../table-page.js';
 import { employeePortalRole } from '../../../packages/shared/access.js';
 import {checkWindow} from '../billing.js';
-import {insertEmployee,lockRoleChanges,readCustomRole,checkIdentity,employeeEmail,validateLocations,updateEmployee} from '../access.js';
+import {has,insertEmployee,lockRoleChanges,readCustomRole,checkIdentity,employeeEmail,validateLocations,updateEmployee} from '../access.js';
 import { canEnrolStudents } from '../staff-permissions.js';
 import { csv, cancelDataExport, exportDatasets, listDataExports, queueDataExport, sendDataExport } from '../data-exports.js';
 import { downloadLegacyBackup } from '../legacy-backup.js';
@@ -135,7 +137,10 @@ router.get('/admin/overview', handle(async (_req, res) => {
 
 /* ---------------------------------------------------------------- settings */
 
-router.get('/admin/settings', handle(async (_req, res) => res.json(await getSettings())));
+router.get('/admin/settings', handle(async (_req, res) => {
+  const settings=await getSettings();
+  res.json({...settings,counter_availability:counterAvailability(settings)});
+}));
 /** The last order no. given and the next one, in the saved style (for the Order numbers tab). */
 router.get('/admin/order-no', handle(async (_req, res) => {
   const last = await db.get<{ order_no: string; received_at: string }>('SELECT order_no, received_at FROM orders ORDER BY id DESC LIMIT 1');
@@ -150,7 +155,8 @@ router.get('/admin/mail-status', handle(async (_req, res) => {
 router.put('/admin/settings', handle(async (req, res) => {
   // The UPI QR image is set only by uploading it.
   const { upi_qr_file: _ignored, ...rest } = (req.body ?? {}) as Record<string, unknown>;
-  res.json(await saveSettings(actor(req).id, rest));
+  const settings=await saveSettings(actor(req).id,rest);
+  res.json({...settings,counter_availability:counterAvailability(settings)});
 }));
 
 /* ----------------------------------------------------------------- hostels */
@@ -361,15 +367,16 @@ const ackText = (ack: unknown, at: unknown) => {
 /** Excel export that mirrors the old paper register, one row per order. */
 router.get('/admin/export', handle(async (req, res) => {
   const r = parse(z.object({
-    from: zDate.optional(), to: zDate.optional(), status: z.string().optional(), hostel: z.string().optional(),
+    columns:tableParameter, from: zDate.optional(), to: zDate.optional(), status: z.string().optional(), hostel: z.string().optional(),
     account_tag:z.enum(['','campus','retail','walk_in']).optional(), summary: z.literal('money').optional(), format:z.literal('csv').optional(), payment: z.string().optional(), customerType: z.enum(['STUDENT','NON_STUDENT']).optional(), q: z.string().max(200).optional(),
   }).refine(r => !r.from || !r.to || r.from <= r.to, 'Start date must be before end date'), req.query);
   if (r.summary && (!r.from || !r.to)) throw new HttpError(400, 'Choose a date range for the money report.');
-  const { rows, total } = r.summary ? { rows: [], total: 0 } : await listOrders({ ...r, limit: 5000, includeDeleted: r.format!=='csv' });
+  const { rows, total } = r.summary ? { rows: [], total: 0 } : await listOrders({ ...r, limit: 5000, includeDeleted: r.format!=='csv', directoryFields:has(actor(req),'people') });
   if (total > 5000) throw new HttpError(400, 'More than 5,000 rows match. Narrow the range before exporting.');
   if (!rows.length && !r.summary) throw new HttpError(404, 'No orders match these filters.');
   const t = (v: unknown) => (v ? new Date(String(v)).toLocaleString('en-IN', { timeZone: currentWorkspace().timezone, dateStyle: 'medium', timeStyle: 'short' }) : '');
-  const sheet = (rows as Record<string, unknown>[]).reverse().map(o => ({
+  const exportRows=rows as Record<string,unknown>[];
+  const sheet=(r.columns?exportRows:[...exportRows].reverse()).map(o=>({
     'Order No': o.order_no,
     'Card No': o.basket_cards ?? o.tag_no ?? '',
     'Date In': t(o.received_at),
@@ -453,11 +460,17 @@ router.get('/admin/export', handle(async (req, res) => {
 /* ---------------------------------------------------------- activity, backup */
 
 router.get('/admin/activity', handle(async (req, res) => {
-  const q = parse(z.object({ q: z.string().optional(), limit: z.coerce.number().int().min(1).max(1000).default(100), offset: z.coerce.number().int().min(0).default(0) }), req.query);
+  const q = parse(z.object({ columns:tableParameter, q: z.string().optional(), limit: z.coerce.number().int().min(1).max(1000).default(100), offset: z.coerce.number().int().min(0).default(0) }), req.query);
   const like = likeContains(q.q ?? '');
   const where = q.q ? `WHERE LOWER(a.action) LIKE LOWER(?) ESCAPE '\\' OR LOWER(a.entity_id) LIKE LOWER(?) ESCAPE '\\' OR LOWER(a.detail) LIKE LOWER(?) ESCAPE '\\' OR LOWER(u.name) LIKE LOWER(?) ESCAPE '\\'` : '';
   // limit and offset are integers checked by zod above, so they are safe to put in the SQL.
   const params = q.q ? [like, like, like, like] : [];
+  if(q.columns){
+    const source=`SELECT a.id,a.action,a.entity,a.entity_id,a.detail,a.created_at,u.name AS actor_name,u.role AS actor_role
+      FROM activity a LEFT JOIN users u ON u.id=a.actor_id ${where}`;
+    const columns={'0':'id','1':'created_at','2':"COALESCE(actor_name,'System')",'3':"action || ' ' || COALESCE(entity_id,'')",'4':'detail'};
+    return res.json(await tablePage(source,params,q.columns,columns,'id DESC',q.limit,q.offset));
+  }
   const [rows, total] = await Promise.all([
     db.all(`SELECT a.id, a.action, a.entity, a.entity_id, a.detail, a.created_at, u.name AS actor_name, u.role AS actor_role
       FROM activity a LEFT JOIN users u ON u.id = a.actor_id ${where} ORDER BY a.id DESC LIMIT ${q.limit} OFFSET ${q.offset}`, params),
@@ -779,12 +792,19 @@ router.post('/admin/import/:type', sheetUpload.single('file'), handle(async (req
 /** What one staff member did in a period: orders, handovers, money, approvals, complaints. */
 router.get('/admin/staff/:id/report', handle(async (req, res) => {
   const id = parse(zId, req.params.id);
-  const r = parse(z.object({ from: zDate, to: zDate, page:z.coerce.number().int().min(0).max(1000000).default(0) }).refine(x => x.from <= x.to, 'Start date must be before end date'), req.query);
+  const r = parse(z.object({ from: zDate, to: zDate, page:z.coerce.number().int().min(0).max(1000000).default(0), columns:tableParameter }).refine(x => x.from <= x.to, 'Start date must be before end date'), req.query);
   const person = await db.get<Row>(`SELECT id, name, login_id, mobile, role, active, created_at FROM users WHERE id = ? AND role IN ('STAFF','ADMIN')`, [id]);
   if (!person) throw new HttpError(404, 'Staff account not found.');
   // Timestamps are UTC ISO strings; compare whole days with a small margin and filter by campus day in JS where it matters.
   const fromIso = `${shiftDayKey(r.from, -1)}T18:30:00.000Z`;
   const toIso = `${r.to}T18:30:00.000Z`;
+  const orderSource=`SELECT id,order_no,received_at,weight_kg,CASE WHEN payment_status='PAID' THEN amount ELSE 0 END AS collected FROM orders
+    WHERE received_by=? AND day_key BETWEEN ? AND ? AND status!='CANCELLED'`;
+  const orderPage=r.columns?tablePage<Row>(orderSource,[id,r.from,r.to],r.columns,{
+    '0':'order_no','1':'received_at','2':'weight_kg','3':'collected',
+  },'received_at DESC,id DESC',10,r.page*10).then(({rows,total})=>({rows,total,more:total>(r.page+1)*10})):
+    db.all<Row>(orderSource+' ORDER BY received_at DESC,id DESC LIMIT 11 OFFSET ?',[id,r.from,r.to,r.page*10])
+      .then(rows=>({rows:rows.slice(0,10),total:undefined,more:rows.length>10}));
   const [taken, delivered, money, approvals, complaints, roomChanges, lastActive, byDay, page] = await Promise.all([
     db.get<Row>(`SELECT COUNT(*) AS orders, COALESCE(SUM(clothes_count),0) AS clothes, COALESCE(ROUND(CAST(SUM(weight_kg) AS NUMERIC), 1),0) AS kg
       FROM orders WHERE received_by = ? AND day_key BETWEEN ? AND ? AND status != 'CANCELLED'`, [id, r.from, r.to]),
@@ -802,10 +822,9 @@ router.get('/admin/staff/:id/report', handle(async (req, res) => {
     db.get<Row>('SELECT MAX(created_at) AS at FROM activity WHERE actor_id = ?', [id]),
     db.all<Row>(`SELECT day_key AS day, COUNT(*) AS orders, COALESCE(ROUND(CAST(SUM(weight_kg) AS NUMERIC), 1),0) AS kg FROM orders
       WHERE received_by = ? AND day_key BETWEEN ? AND ? AND status != 'CANCELLED' GROUP BY day_key ORDER BY day_key`, [id, r.from, r.to]),
-    db.all<Row>(`SELECT id,order_no,received_at,weight_kg,CASE WHEN payment_status='PAID' THEN amount ELSE 0 END AS collected FROM orders
-      WHERE received_by=? AND day_key BETWEEN ? AND ? AND status!='CANCELLED' ORDER BY received_at DESC,id DESC LIMIT 11 OFFSET ?`,[id,r.from,r.to,r.page*10]),
+    orderPage,
   ]);
-  res.json({ order_page:{rows:page.slice(0,10),more:page.length>10}, person, taken, delivered, money, approvals, complaints, room_changes: Number(roomChanges?.c ?? 0), last_active: lastActive?.at ?? null, by_day: byDay });
+  res.json({ order_page:page, person, taken, delivered, money, approvals, complaints, room_changes: Number(roomChanges?.c ?? 0), last_active: lastActive?.at ?? null, by_day: byDay });
 }));
 
 function shiftDayKey(key: string, days: number) {

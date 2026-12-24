@@ -1,3 +1,5 @@
+import {defaultCounterHours,type CounterOverride,type Hours} from '../../packages/shared/store-hours.js';
+import {counterAvailability} from './counter-hours.js';
 import { accessFields, employeeProfileFields, isSuper, has, updateEmployee, validateLocations } from './access.js';
 import { canEnrolStudents } from './staff-permissions.js';
 import { Router } from 'express';
@@ -145,7 +147,7 @@ async function assignClient(id:number,kind:string,b:{client_id?:number;universit
 }
 
 workspaceRouter.get('/admin/workspaces', handle(async (_req, res) => {
-  const rows = await outsideWorkspace(() => db.all(`SELECT w.*,
+  const rows = await outsideWorkspace(() => db.all<Workspace & {monthly_operating_cost:string|null}>(`SELECT w.*,
     (SELECT name FROM campus_clients c WHERE c.id=w.client_id) AS university,
     (SELECT value FROM workspace_settings a WHERE a.workspace_id=w.id AND a.key='monthly_operating_cost') AS monthly_operating_cost,
     (SELECT COUNT(*) FROM students s WHERE s.workspace_id=w.id AND s.kind!='WALKIN' AND s.left_at IS NULL) AS students,
@@ -153,7 +155,23 @@ workspaceRouter.get('/admin/workspaces', handle(async (_req, res) => {
     (SELECT COUNT(*) FROM orders o WHERE o.workspace_id=w.id AND o.day_key=? AND o.status!='CANCELLED') AS today_orders,
     (SELECT COUNT(*) FROM staff_workspaces a WHERE a.workspace_id=w.id) AS staff_count
     FROM workspaces w WHERE w.deleted_at IS NULL ORDER BY w.id`, [dayKey()]));
-  res.json({clients:await db.all('SELECT id,name FROM campus_clients ORDER BY name_key'),rows:rows.map(row=>({...row,monthly_operating_cost:JSON.parse(row.monthly_operating_cost || 'null')}))});
+  const hours=await outsideWorkspace(()=>db.all<{workspace_id:number;key:string;value:string}>(`SELECT workspace_id,key,value
+    FROM workspace_settings WHERE key IN ('store_open','store_close','store_days','store_hours_enabled','store_override')`));
+  const byLocation=new Map<number,Partial<Hours & {store_hours_enabled:boolean;store_override:CounterOverride|null}>>();
+  for(const value of hours){
+    byLocation.set(value.workspace_id,{...byLocation.get(value.workspace_id),[value.key]:JSON.parse(value.value)});
+  }
+  const now=new Date();
+  res.json({
+    clients:await db.all('SELECT id,name FROM campus_clients ORDER BY name_key'),
+    rows:rows.map(row=>({
+      ...row,monthly_operating_cost:JSON.parse(row.monthly_operating_cost||'null'),
+      counter_availability:inWorkspace(row,()=>counterAvailability({
+        ...defaultCounterHours,store_hours_enabled:false,store_override:null,...byLocation.get(row.id),
+      },now)),
+    })),
+  });
+
 }));
 const schema = z.object({...campusFields, client_id:zId.optional(), university:z.string().trim().max(100).optional(), monthly_operating_cost:z.number().nonnegative().max(1e12).nullable().optional()});
 const pinValid = (b:{lat?:number|null;lng?:number|null}) => (b.lat == null) === (b.lng == null);

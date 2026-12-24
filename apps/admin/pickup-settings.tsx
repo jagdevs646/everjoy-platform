@@ -1,8 +1,8 @@
 import { Button, Field, Switch } from '../../packages/web/ui';
 import { durationLabel, type PickupSchedule, type PickupSlot } from '../../packages/shared/store-hours';
 
-export function PickupSettings({value:s,onChange,retail}:{
-  value:PickupSchedule;onChange:(v:PickupSchedule)=>void;retail:boolean
+export function PickupSettings({value:s,onChange,scheduled}:{
+  value:PickupSchedule;onChange:(v:PickupSchedule)=>void;scheduled:boolean
 }){
   const update=(patch:Partial<PickupSchedule>)=>onChange({...s,...patch});
   const setSlot=(index:number,slot:PickupSlot)=>update({slots:s.slots.map((old,i)=>i===index?slot:old)});
@@ -12,7 +12,7 @@ export function PickupSettings({value:s,onChange,retail}:{
   }
   return <section className="ad-card settings-group pickup-settings">
     <h2>Home pickup times</h2>
-    <p className="small muted">{retail?'Pickups follow counter hours and working days.':'Set home pickups separately from laundry counter visits.'} Changes apply to new requests.</p>
+    <p className="small muted">{scheduled?'Pickups follow counter hours and working days.':'Set home pickups separately from laundry counter visits.'} Changes apply to new requests.</p>
     <Field label="Pickup schedule"><select value={s.mode} onChange={e=>update({
       mode:e.target.value as PickupSchedule['mode'],
       slots:s.slots.filter(slot=>slot.start && slot.end!==''),

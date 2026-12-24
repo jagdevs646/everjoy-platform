@@ -1,3 +1,4 @@
+import type {CounterAvailability} from '../shared/store-hours';
 import { businessLabel, useEmployee } from './employee';
 import { translate } from './i18n';
 import { lazy, Suspense, useCallback, useMemo, useState, type FormEvent } from 'react';
@@ -13,6 +14,7 @@ const DeliveryMap = lazy(() => import('./delivery-map'));
 export type Place = {
   id: number; code: string; name: string; kind: 'CAMPUS' | 'RETAIL'; status: 'ACTIVE' | 'PAUSED'; timezone: string;
   lat?:number|null; lng?:number|null; address?:string; contact_name?: string; contact_phone?: string; contract_from?: string; contract_until?: string; monthly_value?: number; monthly_operating_cost?: number | null; notes?: string;
+  counter_availability?:CounterAvailability;
   client_id?:number|null; university?:string|null; students?: number; unclaimed?: number; staff_count?: number; today_orders?: number;
 };
 export const officeScopes: Place[] = [
@@ -43,7 +45,7 @@ export function ScopePicker({ places, selected, change, specific=false }: {place
 type Client={id:number;name:string};
 
 export function Campuses({ onChanged,actions }: {actions?:(children:React.ReactNode)=>React.ReactNode;onChanged:()=>Promise<void>}) {
-  const list=useLoad(()=>api<{rows:Place[];clients:Client[]}>('/admin/workspaces'),[]);
+  const list=useLoad(()=>api<{rows:Place[];clients:Client[]}>('/admin/workspaces'),[],{every:60_000});
   const [,scope,,action,target,child]=useRoute();
   const [name,setName]=useState('');
   const {busy,error,submit}=useFormAction();
@@ -55,7 +57,8 @@ export function Campuses({ onChanged,actions }: {actions?:(children:React.ReactN
   const {rows:places,clients}=list.data;
   const place=action==='edit'?places.find(w=>w.id===Number(target)):undefined;
   const client=clients.find(c=>c.id===(action==='client'?Number(target):place?.client_id));
-  const back=<a href={base}>← All workspaces</a>;
+  const retailView=action==='retail'||(action==='new' && target==='retail')||place?.kind==='RETAIL';
+  const back=<a href={base+(retailView?'/retail':'')}>← {retailView?'Retail Outlets':'Campus Clients'}</a>;
   if(action==='add-client') return <div className="stack">{back}
     <form className="ad-card stack" onSubmit={async e=>{
       e.preventDefault();
@@ -70,7 +73,7 @@ export function Campuses({ onChanged,actions }: {actions?:(children:React.ReactN
   if(action==='client' && !client || action==='edit' && !place) return <div className="ad-card">Workspace unavailable · {back}</div>;
   const kind=place?.kind ?? (action==='new' && target==='retail'?'RETAIL':client && child==='new'?'CAMPUS':undefined);
   if(kind){
-    const suffix=client?'/client/'+client.id:'';
+    const suffix=client?'/client/'+client.id:kind==='RETAIL'?'/retail':'';
     return <WorkspaceEditor key={action+target} kind={kind} place={place} clients={clients} client={client} places={places}
       close={()=>window.location.replace(base+suffix)}
       done={async (code,owner)=>{
@@ -79,27 +82,43 @@ export function Campuses({ onChanged,actions }: {actions?:(children:React.ReactN
         window.location.replace(next+(owner?'/client/'+owner:suffix));
       }}/>;
   }
-  const rows=places.filter(w=>client?w.kind==='CAMPUS' && w.client_id===client.id:w.kind==='RETAIL');
+  const rows=places.filter(w=>client?w.kind==='CAMPUS' && w.client_id===client.id:retailView&&w.kind==='RETAIL');
+  const addButton=retailView
+    ? <Button tone="primary" icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button>
+    : <Button tone="primary" icon="plus" onClick={()=>navigate('/add-client')}>Add client</Button>;
   return <div className="stack">
+    <nav className="ops-options workspace-sections" aria-label="Workspace sections">
+      <a href={base} aria-current={!retailView?'page':undefined}>Campus Clients <small>B2B2C</small></a>
+      <a href={base+'/retail'} aria-current={retailView?'page':undefined}>Retail Outlets <small>B2C</small></a>
+    </nav>
     {client?<>{back}
       <div className="row-between"><h2>{client.name}</h2><Button icon="plus" tone="primary" onClick={()=>navigate('/client/'+client.id+'/new')}>Add campus workspace</Button></div>
       {!rows.length && <p className="ad-card">No campus workspaces yet. Add the first campus for this university.</p>}
     </>:<>
-      <section className="ad-card stack">
-        <div className="row-between"><h2>B2B2C-Campus Clients</h2>{actions?.(<> <Button icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button><Button tone="primary" icon="plus" onClick={()=>navigate('/add-client')}>Add client</Button></>)}{actions?<small>{clients.length} {clients.length===1?'client':'clients'}</small>:<Button tone="primary" icon="plus" onClick={()=>navigate('/add-client')}>Add client</Button>}</div>
-        {!clients.length && <p>Add a university to create its first campus workspace.</p>}
-        {clients.map(c=>{
-          const campuses=places.filter(w=>w.client_id===c.id && w.kind==='CAMPUS');
-          return <a className="client-link" key={c.id} href={base+'/client/'+c.id}>
-            <span><strong>{c.name}</strong><small>{campuses.length} {campuses.length===1?'campus':'campuses'} · {campuses.map(w=>w.code).join(', ')} · {campuses.reduce((n,w)=>n+Number(w.students||0),0)} students</small></span>
-            <span aria-hidden="true">›</span>
-          </a>;
-        })}
-      </section>
-      <div className="row-between"><h2>Retail outlets</h2>{actions?<small>{rows.length} {rows.length===1?'outlet':'outlets'}</small>:<Button icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button>}</div>
+      {actions?.(addButton)}
+      {retailView?<div className="row-between"><h2>Retail Outlets</h2>{actions?<small>{rows.length} {rows.length===1?'outlet':'outlets'}</small>:addButton}</div>:
+        <section className="ad-card stack">
+          <div className="row-between"><h2>Campus Clients</h2>{actions?<small>{clients.length} {clients.length===1?'client':'clients'}</small>:addButton}</div>
+          {!clients.length && <p>Add a university to create its first campus workspace.</p>}
+          {clients.map(c=>{
+            const campuses=places.filter(w=>w.client_id===c.id && w.kind==='CAMPUS');
+            return <a className="client-link" key={c.id} href={base+'/client/'+c.id}>
+              <span><strong>{c.name}</strong><small>{campuses.length} {campuses.length===1?'campus':'campuses'} · {campuses.reduce((n,w)=>n+Number(w.students||0),0)} students</small></span>
+              <span aria-hidden="true">›</span>
+            </a>;
+          })}
+        </section>}
+      {retailView&&!rows.length&&<p className="ad-card">No retail outlets yet.</p>}
     </>}
     {rows.map(w=><section className="ad-card" key={w.id}>
       <div className="row-between"><h2><a href={officeLink(w)}>{w.name}</a></h2><Button size="sm" onClick={()=>navigate('/edit/'+w.id)}>{translate("Edit")}</Button></div>
+      <div className="workspace-facts">
+        {w.counter_availability && <span className={'ops-tag '+(w.counter_availability.open&&w.counter_availability.scheduled?'success':'')}>
+          {w.counter_availability.paused?'Closed · workspace paused':!w.counter_availability.scheduled&&!w.counter_availability.override
+            ?'Hours not configured':w.counter_availability.open?'Open now':'Closed now'}
+        </span>}
+        <a href={officeLink(w,'settings?section=timings')}>{w.kind==='RETAIL'?'Outlet hours':'Campus hours'}</a>
+      </div>
       <p>{w.address || "Address needed"}</p>
       <p>{businessLabel(w.kind)} · {w.code} · {w.status==='ACTIVE'?translate("Active"):translate("Paused")} · {w.timezone}</p>
       <div className="workspace-facts">

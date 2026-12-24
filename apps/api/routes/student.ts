@@ -1,3 +1,4 @@
+import {counterAvailability} from '../counter-hours.js';
 import {resetPhotoReview} from '../photo-review.js';
 import {paymentEligible} from '../billing.js';
 import {hoursLabel} from '../../../packages/shared/store-hours.js';
@@ -97,7 +98,8 @@ router.get('/me/home', handle(async (req, res) => {
     workspace_id: workspaceId(), profile, open: retail ? orders.map(customerOrder) : orders, server_time:Date.now(), due, unread,
     open_complaints:openComplaints, announcements, pending:await pendingFor(user.id),
   };
-  const info = {counter_hours:s.counter_hours,upi_id:s.upi_id,upi_name:s.upi_name,pay_before_pickup:s.pay_before_pickup,
+  const availability=counterAvailability(s);
+  const info = {counter_availability:availability,counter_hours:availability.scheduled?hoursLabel(s):s.counter_hours,upi_id:s.upi_id,upi_name:s.upi_name,pay_before_pickup:s.pay_before_pickup,
     express_enabled:s.express_enabled,express_fee:s.express_fee,has_upi_qr:!!s.upi_qr_file,
     ...(retail ? {counter_hours:hoursLabel(s)} : {dropoff_from:s.dropoff_from,dropoff_to:s.dropoff_to,pickup_from:s.pickup_from,pickup_to:s.pickup_to})};
   if (retail) {

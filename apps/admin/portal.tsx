@@ -6,7 +6,8 @@ import {BillingSettings} from '../../packages/web/billing-settings';
 import {blankBilling,type BillingProfile} from '../../packages/shared/billing';
 import { EmployeeProvider, useEmployee } from '../../packages/web/employee';
 import {employeePortalRole,roleLabels,roleDefaults,permissionLabels,type CustomRole,type EmployeeRole} from '../../packages/shared/access';
-import {weekdays,type PickupSchedule,type Hours} from '../../packages/shared/store-hours';
+import {weekdays,type PickupSchedule,type Hours,type CounterAvailability,type CounterOverride} from '../../packages/shared/store-hours';
+import {TableScopeProvider,useTableView} from '../../packages/web/table-view';
 import { AdminTable, PageCheck } from '../../packages/web/admin-table';
 import { LaundryOffices } from '../../packages/web/laundry-offices';
 import { translate, uiLocale } from '../../packages/web/i18n';
@@ -97,7 +98,7 @@ export function AdminApp(props: OfficeProps) {
   if (!places.data) return places.error ? <ErrorNote error={places.error} retry={places.reload}/> : <Loading/>;
   if (!place) return <section className="ad-card"><h1>{translate("Workspace unavailable")}</h1><a href={officeLink(rows[0] || officeScopes[0])}>{translate("Open office")}</a></section>;
   if (ready !== String(place.id) || !scoped) return <Loading/>;
-  return <EmployeeProvider value={props.user.employee}><Office key={place.id} {...props} place={place} places={rows} page={page} query={query} refresh={places.reload}/></EmployeeProvider>;
+  return <EmployeeProvider value={props.user.employee}><TableScopeProvider scope={props.user.id+':'+place.id}><Office key={place.id} {...props} place={place} places={rows} page={page} query={query} refresh={places.reload}/></TableScopeProvider></EmployeeProvider>;
 }
 function Office({user,onSignOut,onUser,onCounter,place,places,page,query,refresh}: OfficeProps & {place:Place; places:Place[]; page:string; query:string; refresh:()=>Promise<void>}) {
   const aggregate = place.id < 0;
@@ -379,25 +380,59 @@ const REGISTER_MIN_WIDTHS: Record<string, number> = {
 };
 const REGISTER_COLUMN_KEYS = Object.keys(REGISTER_MIN_WIDTHS);
 
+const formatTableDate=(value?:string|null)=>value?when(value):'–';
+const ORDER_EXTRA_COLUMNS:{key:string;label:string;value:(o:Order)=>ReactNode;numeric?:boolean;campus?:boolean;people?:boolean;retail?:boolean}[]=[
+  {key:'mobile',label:'Mobile phone',value:o=>o.mobile,campus:true},
+  {key:'account-type',label:'Customer type',value:o=>o.account_tag},
+  {key:'customer-email',label:'Email',value:o=>o.customer_email,people:true},
+  {key:'customer-address',label:'Customer address',value:o=>o.customer_address,retail:true,people:true},
+  {key:'office',label:'Laundry office',value:o=>o.laundry_office_name},
+  {key:'received',label:'Received',value:o=>formatTableDate(o.received_at)},
+  {key:'ready',label:'Ready since',value:o=>formatTableDate(o.ready_at)},
+  {key:'received-by',label:'Received by',value:o=>o.received_by_name},
+  {key:'delivered-by',label:'Handed over by',value:o=>o.delivered_by_name},
+  {key:'amount',label:'Bill total',value:o=>rupees(o.amount),numeric:true},
+  {key:'subtotal',label:'Subtotal',value:o=>rupees(o.subtotal??o.amount),numeric:true},
+  {key:'gst',label:'GST',value:o=>rupees(o.gst_amount??0),numeric:true},
+  {key:'express',label:'Express fee',value:o=>rupees(o.express_fee??0),numeric:true},
+  {key:'paid',label:'Paid at',value:o=>formatTableDate(o.paid_at)},
+  {key:'method',label:'Payment method',value:o=>o.paid_method},
+  {key:'reference',label:'Payment reference',value:o=>o.paid_ref},
+  {key:'returned',label:'Pieces returned',value:o=>o.returned_count,numeric:true},
+  {key:'notes',label:'Order notes',value:o=>o.note},
+  {key:'cancel-reason',label:'Cancellation reason',value:o=>o.cancel_reason},
+  {key:'unit',label:'Pricing unit',value:o=>o.unit},
+  {key:'rate',label:'Rate',value:o=>o.rate==null?null:rupees(o.rate),numeric:true},
+  {key:'price-notes',label:'Pricing notes',value:o=>o.charge_note},
+  {key:'dropoff-check',label:'Drop-off confirmation',value:o=>o.dropoff_ack},
+  {key:'pickup-check',label:'Pickup confirmation',value:o=>o.pickup_ack},
+  {key:'within-kg',label:'Kg covered by plan',value:o=>o.within_kg,numeric:true,campus:true},
+  {key:'extra-kg',label:'Extra kg',value:o=>o.extra_kg,numeric:true,campus:true},
+];
+
 function Register({ open, retail, version, place }: { open: Openers; retail:boolean; version:number; place: Place }) {
   const defaults = { q: '', account_tag:'', customerType: '', from: officeDate(place).slice(0, 7) + '-01', to: '', status: '', hostel: '', payment: '' };
-  const [f, setF] = useState(() => officeFilters(defaults));
+  const tableView=useTableView('orders');
+  const [f, setF] = useState(() => officeFilters({...defaults,...tableView.view.scope}));
+  const [customizing,setCustomizing]=useState(false);
   const {data:overview}=useOffice();
   const {can}=useEmployee();
+  const extras=ORDER_EXTRA_COLUMNS.filter(c=>(!c.campus||!retail)&&(!c.retail||retail)&&(!c.people||can('people')));
   const [expanded, setExpanded] = useState(false);
   const update = (next: typeof f) => { setF(next); replaceOfficeFilters(next); };
   const active = Object.entries(f).filter(([key, value]) => key !== 'q' && value).length;
   const hostels = useLoad(() => api<{ hostels: Hostel[] }>('/public/info'), []);
   const filters = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-  const grid = useGrid('register', [filters], {}, REGISTER_COLUMN_KEYS);
-  const qs = `${filters}${filters ? '&' : ''}limit=${grid.size}&offset=${grid.offset}`;
+  const dataQuery=[filters,tableView.query&&'columns='+encodeURIComponent(tableView.query)].filter(Boolean).join('&');
+  const grid = useGrid('register', [dataQuery], {}, [...REGISTER_COLUMN_KEYS,...extras.map(c=>c.key)]);
+  const qs = `${dataQuery}${dataQuery ? '&' : ''}limit=${grid.size}&offset=${grid.offset}`;
   const list = useLoad(() => api<{ rows: Order[]; total: number }>(`/ops/orders?${qs}`), [qs,version], { every: 60_000 });
   const { busy, run } = useAction();
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => update({ ...f, [k]: e.target.value });
-  const exportXlsx = () => run(() => download(`/admin/export?${filters}`, 'everjoy-register.xlsx'), translate("Excel file downloaded"));
-  const exportCsv = () => run(() => download('/admin/export?format=csv&'+filters,'everjoy-register.csv'),'CSV downloaded');
-  const column = (key: string, label: string, numeric = false) => (
-    <th scope="col" data-column={key} style={{ minWidth: REGISTER_MIN_WIDTHS[key] }} className={numeric ? 'num' : undefined}>
+  const exportXlsx = () => run(() => download(`/admin/export?${dataQuery}`, 'everjoy-register.xlsx'), translate("Excel file downloaded"));
+  const exportCsv = () => run(() => download('/admin/export?format=csv&'+dataQuery,'everjoy-register.csv'),'CSV downloaded');
+  const column = (key: string, label: string, numeric = false, optional=false) => (
+    <th key={key} scope="col" data-column={key} data-optional={optional||undefined} style={{ minWidth: REGISTER_MIN_WIDTHS[key] }} className={numeric ? 'num' : undefined}>
       {translate(label)}
     </th>
   );
@@ -418,7 +453,8 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
         </div>
       <div className="filters order-search">
         <input className="grow" type="search" maxLength={200} value={f.q} onChange={set('q')} placeholder={retail ? translate("Search order, name or mobile") : translate("Search order, student, ID, room or mobile")} aria-label={translate("Search orders")} />
-        <Button onClick={() => setExpanded(v => !v)} aria-expanded={expanded} icon="sliders">{translate("Filters")}{active ? ` (${active})` : ''}</Button>
+        <Button onClick={()=>setCustomizing(true)} icon="sliders">Customize table</Button>
+        <Button onClick={() => setExpanded(v => !v)} aria-expanded={expanded}>{translate("Order filters")}{active ? ` (${active})` : ''}</Button>
       </div>
       </div>
       {expanded && <SavedViews page="register" place={place} filters={f} today={officeDate(place)}
@@ -448,9 +484,11 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
         <Button onClick={() => update({ ...defaults, from: '' })}>{translate("Clear filters")}</Button>
         {can('reports') && <Button icon="download" busy={busy} onClick={exportXlsx}>Export Excel</Button>}
       </div>}
-      {list.error ? <ErrorNote error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : !list.data.rows.length ? <Empty icon="list" title={translate("No orders match")} action={<Button onClick={() => update({ ...defaults, from: '' })}>{translate("Clear filters")}</Button>} /> : (
+      {list.error ? <ErrorNote error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : (
           <GridFrame grid={grid} total={list.data.total} shown={list.data.rows.length} minWidths={REGISTER_MIN_WIDTHS} scrollLabel={translate("Orders")}>
-            <AdminTable className="ledger fit order-ledger" key={filters} total={list.data.total} offset={grid.offset} loading={list.loading} headers={<>
+            <AdminTable className="ledger fit order-ledger" key={dataQuery} tableView={tableView} serverColumns
+              customize={{open:customizing,close:()=>setCustomizing(false),scope:Object.fromEntries(Object.entries(f).filter(([key])=>key!=='q')),
+                scopeFields:{from:'From date',to:'To date'},applyScope:scope=>update({...f,...scope}),resetScope:()=>update(defaults)}} total={list.data.total} offset={grid.offset} loading={list.loading} headers={<>
                 {column('order', 'Order')}{column('card', 'Card')}{column('promised', 'Promised by')}{column('person', 'Name')}
                 {retail ? column('mobile', 'Mobile phone') : <>
                   {column('student-id', 'ID card no.')}{column('room', 'Room no.')}{column('hostel', 'Hostel no.')}
@@ -458,6 +496,7 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
                 {column('service', 'Service')}{column('clothes', 'Clothes', true)}{column('kg', 'Kg', true)}
                 {column('status', 'Status')}{column('payment', 'Payment')}{column('handed-over', 'Handed over')}
                 {!retail && column('cooldown', 'Cooldown')}{column('confirmation', 'Confirmation')}
+                {extras.map(c=>column(c.key,c.label,c.numeric,true))}
               </>}>
                 {list.data.rows.map(o => (
                   <tr key={o.id} onClick={() => open.order(o.id)}>
@@ -476,6 +515,7 @@ function Register({ open, retail, version, place }: { open: Openers; retail:bool
                     <td>{o.delivered_at ? when(o.delivered_at) : <span className="muted">–</span>}</td>
                     {!retail && <td>{o.cooldown_override_until ? <span className="pill acc-suspended">{translate("Taken during cooldown")}</span> : <span className="muted">–</span>}</td>}
                     <td><AckMarks o={o} /></td>
+                    {extras.map(c=><td key={c.key} className={c.numeric?'num':undefined}>{c.value(o)??'–'}</td>)}
                   </tr>
                 ))}
               </AdminTable>
@@ -496,8 +536,10 @@ function Complaints({ onOpenOrder }: { onOpenOrder: (id: number) => void }) {
   const [f, setF] = useState({ q: '', status: 'OPEN', category: '' });
   const [openId, setOpenId] = useState<number | null>(null);
   const filters = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-  const grid = useGrid('complaints', [filters]);
-  const qs = `${filters}${filters ? '&' : ''}limit=${grid.size}&offset=${grid.offset}`;
+  const tableView=useTableView('complaints');
+  const dataQuery=[filters,tableView.query&&'columns='+encodeURIComponent(tableView.query)].filter(Boolean).join('&');
+  const grid = useGrid('complaints', [dataQuery]);
+  const qs = `${dataQuery}${dataQuery ? '&' : ''}limit=${grid.size}&offset=${grid.offset}`;
   const list = useLoad(() => api<{ rows: Complaint[]; total: number; categories: string[] }>(`/ops/complaints?${qs}`), [qs], { every: 60_000 });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   return (
@@ -511,11 +553,9 @@ function Complaints({ onOpenOrder }: { onOpenOrder: (id: number) => void }) {
           <option value="">{translate("Any type")}</option>{list.data?.categories.map(c => <option key={c} value={c}>{translate(c)}</option>)}
         </select>
       </div>
-      {!list.data ? (list.error ? <ErrorNote error={list.error} retry={list.reload} /> : <Loading />) : !list.data.rows.length ? (
-        <Empty icon="check" title={f.status === 'OPEN' && !f.q && !f.category ? translate("No open complaints") : translate("No complaints match")}>{f.status === 'OPEN' ? translate("When a student reports a problem it shows up here.") : translate("Try other filters.")}</Empty>
-      ) : (
+      {!list.data ? (list.error ? <ErrorNote error={list.error} retry={list.reload} /> : <Loading />) : (
         <GridFrame grid={grid} total={list.data.total} shown={list.data.rows.length} scrollLabel={translate("Complaints")}>
-          <AdminTable className="ledger fit" key={filters} total={list.data.total} offset={grid.offset} loading={list.loading} headers={<><th>{translate("Raised")}</th><th>{translate("Student")}</th><th>{translate("Hostel, room")}</th><th>{translate("Order")}</th><th>{translate("Type")}</th><th>{translate("Complaint")}</th><th>{translate("Status")}</th><th>{translate("Last reply")}</th><th>{translate("Updated")}</th></>}>
+          <AdminTable className="ledger fit" key={dataQuery} tableView={tableView} serverColumns total={list.data.total} offset={grid.offset} loading={list.loading} headers={<><th>{translate("Raised")}</th><th>{translate("Student")}</th><th>{translate("Hostel, room")}</th><th>{translate("Order")}</th><th>{translate("Type")}</th><th>{translate("Complaint")}</th><th>{translate("Status")}</th><th>{translate("Last reply")}</th><th>{translate("Updated")}</th></>}>
               {list.data.rows.map(c => (
                 <tr key={c.id} onClick={() => setOpenId(c.id)}>
                   <td className="nowrap">{when(c.created_at)}</td>
@@ -560,6 +600,19 @@ const STUDENT_MIN_WIDTHS: Record<string, number> = {
 };
 const canIssueCode = (s: Student) => !!s.claimable && !s.claimed_at && !s.left_at && !!s.active && s.status === 'ACTIVE';
 
+const STUDENT_EXTRA_COLUMNS:{key:string;label:string;value:(s:Student)=>ReactNode}[]=[
+  {key:'email',label:'University email',value:s=>s.email},
+  {key:'email-verified',label:'Email verified at',value:s=>formatTableDate(s.email_verified_at)},
+  {key:'plan-start',label:'Plan starts',value:s=>s.valid_from},
+  {key:'plan-end',label:'Plan ends',value:s=>s.valid_until},
+  {key:'month-kg',label:'Kg this month',value:s=>kg(s.month_kg??0)},
+  {key:'pending-room',label:'Requested room',value:s=>s.pending_room_no},
+  {key:'pending-hostel',label:'Requested hostel',value:s=>s.pending_hostel_name},
+  {key:'photo-review',label:'Photo review',value:s=>s.photo_review},
+  {key:'review-note',label:'Review note',value:s=>s.review_note},
+  {key:'left-at',label:'Left hostel at',value:s=>formatTableDate(s.left_at)},
+];
+
 function Students({ open, version }: { open: Openers; version: number }) {
   const [f, setF] = useState(() => officeFilters({ q: '', status: '', hostelId: '', plan: '' }));
   const [sheet, setSheet] = useState<'import' | 'plan' | 'selected-plan' | 'add' | null>(null);
@@ -573,13 +626,15 @@ function Students({ open, version }: { open: Openers; version: number }) {
   const [temp, setTemp] = useState<{ name: string; pass: string } | null>(null);
   const hostels = useLoad(() => api<{ hostels: Hostel[] }>('/public/info'), []);
   const filters = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-  const grid = useGrid('students', [filters], { height: 'compact' }, STUDENT_COLUMN_KEYS);
-  const qs = `${filters}${filters ? '&' : ''}limit=${grid.size}&offset=${grid.offset}`;
+  const tableView=useTableView('students');
+  const dataQuery=[filters,tableView.query&&'columns='+encodeURIComponent(tableView.query)].filter(Boolean).join('&');
+  const grid = useGrid('students', [dataQuery], { height:'compact' }, [...STUDENT_COLUMN_KEYS,...STUDENT_EXTRA_COLUMNS.map(c=>c.key)]);
+  const qs = `${dataQuery}${dataQuery ? '&' : ''}limit=${grid.size}&offset=${grid.offset}`;
   const list = useLoad(async () => ({ ...await api<{ rows: Student[]; total: number }>(`/ops/students?${qs}`), qs }), [qs,version]);
   const { busy, run } = useAction();
   const today = todayKey();
   const leftView = f.status === 'LEFT';
-  const selectionScope = filters;
+  const selectionScope = dataQuery;
   const latestScope = useRef(selectionScope);
   latestScope.current = selectionScope;
   const clearSelection = () => { setSel(new Set()); setEligible(new Set()); };
@@ -613,7 +668,7 @@ function Students({ open, version }: { open: Openers; version: number }) {
     });
   };
   const selectAllMatching = async () => {
-    const selection = new URLSearchParams(filters);
+    const selection = new URLSearchParams(dataQuery);
     selection.set('selection', 'MATCHING');
     const selected = await run(() => api<{ ids: number[]; eligibleIds?: number[] }>(`/ops/students?${selection}`));
     if (selected && latestScope.current === selectionScope) {
@@ -712,7 +767,7 @@ function Students({ open, version }: { open: Openers; version: number }) {
       {sheet === 'import' && <ImportSheet type="students" close={() => setSheet(null)} onDone={() => void list.reload()} />}
       {(sheet === 'plan' || sheet === 'selected-plan') && <PlanDates ids={sheet === 'selected-plan' ? [...sel] : undefined} hostels={hostels.data?.hostels ?? []} close={() => setSheet(null)} onDone={() => { setSheet(null); void list.reload(); }} />}
       {temp && <div className="temp-pass" role="status"><span>{translate("Temporary password for")}{" "}{temp.name}</span><b>{temp.pass}</b><small>{translate("Tell them in person. It works for 7 days; they choose a new one at sign-in.")}</small></div>}
-      {list.error ? <ErrorNote error={list.error} retry={list.reload} /> : !current ? <Loading /> : !rows.length ? <Empty icon="users" title={leftView ? translate("Nobody has been removed") : translate("No students found")}>{leftView ? translate("Students you remove because they left the hostel appear here.") : translate("Students appear here after they register or are added from Excel.")}</Empty> : (
+      {list.error ? <ErrorNote error={list.error} retry={list.reload} /> : !current ? <Loading /> : (
         <>
           {sel.size>0 && <div className="row-between student-selection">
             <p className="muted small">{plural(current.total, 'student')}{leftView ? translate(" removed from the hostel list") : ''}</p>
@@ -737,13 +792,14 @@ function Students({ open, version }: { open: Openers; version: number }) {
                 {translate("Select all {value1} matching students", { value1: current.total.toLocaleString(uiLocale()) })}
               </Button>
             </div>}
-            <table className="ledger fit student-directory">
-              <thead><tr>
-                <PageCheck checked={allOn} disabled={busy} mixed={!allOn && rows.some(r => sel.has(r.id))}
-                  onChange={on => toggle(rows.map(r => r.id), on)} />
-                {STUDENT_COLUMNS.map(column => <th key={column.key} scope="col" data-column={column.key} style={{ minWidth: STUDENT_MIN_WIDTHS[column.key] }} className={column.numeric ? 'num' : undefined}>{translate(column.label)}</th>)}
-              </tr></thead>
-              <tbody>
+            <AdminTable className="ledger fit student-directory" selectable={false} tableView={tableView} serverColumns
+              leadingHeader={<PageCheck checked={allOn} disabled={busy} mixed={!allOn && rows.some(r => sel.has(r.id))}
+                onChange={on => toggle(rows.map(r => r.id), on)} />}
+              headers={<>
+                {STUDENT_COLUMNS.map(column=><th key={column.key} scope="col" data-column={column.key} style={{minWidth:STUDENT_MIN_WIDTHS[column.key]}}
+                  className={column.numeric?'num':undefined}>{translate(column.label)}</th>)}
+                {STUDENT_EXTRA_COLUMNS.map(column=><th key={column.key} scope="col" data-column={column.key} data-optional>{column.label}</th>)}
+              </>}>
                 {rows.map(s => (
                   <tr key={s.id} className={sel.has(s.id) ? 'sel' : ''} onClick={() => open.student(s.id)} aria-haspopup="dialog" tabIndex={0} onKeyDown={e => {if(!e.repeat && e.target===e.currentTarget && (e.key==='Enter'||e.key===' ')) {e.preventDefault();open.student(s.id)}}}>
                     <td className="check-col" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
@@ -772,10 +828,10 @@ function Students({ open, version }: { open: Openers; version: number }) {
                       {s.left_at ? <Button size="sm" busy={busy} onClick={() => restore(s)}>{translate("Restore")}</Button>
                         : s.kind !== 'WALKIN' && <Button size="sm" icon="lock" busy={busy} onClick={() => reset(s)} title={translate("Reset {value1}'s password", { value1: s.name })} aria-label={translate("Reset {value1}'s password", { value1: s.name })}>{translate("Reset")}</Button>}
                     </div></td>
+                    {STUDENT_EXTRA_COLUMNS.map(c=><td key={c.key}>{c.value(s)??'–'}</td>)}
                   </tr>
                 ))}
-              </tbody>
-            </table>
+            </AdminTable>
           </GridFrame>
         </>
       )}
@@ -836,8 +892,11 @@ function Staff({ me, readOnly, places }: { me: User; readOnly:boolean; places:Pl
     const ids = assigned(s.id);
     return places.filter(w => ids.includes(w.id)).map(w => w.name).join(', ') || translate("No access yet");
   };
-  const grid = useGrid('staff', [], {}, STAFF_COLUMN_KEYS);
-  const staffRows = list.data?.rows.slice(grid.offset, grid.offset + grid.size) ?? [];
+  const tableView=useTableView('staff');
+  const grid=useGrid('staff',[tableView.query],{},[...STAFF_COLUMN_KEYS,'email']);
+  const staffRows=list.data?.rows??[];
+  const [staffTotal,setStaffTotal]=useState<number>();
+  const visibleTotal=staffTotal??staffRows.length;
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [work, setWork] = useState<StaffRow | null>(null);
@@ -862,26 +921,29 @@ function Staff({ me, readOnly, places }: { me: User; readOnly:boolean; places:Pl
         {!readOnly && <><Button icon="download" onClick={() => setImporting(true)}>{translate("Add from Excel")}</Button><Button tone="primary" icon="plus" onClick={() => setAdding(true)}>{translate("Add staff")}</Button></>}
       </HeaderContent>
       {!list.data ? <Loading /> : (
-        <GridFrame grid={grid} total={list.data.rows.length} shown={staffRows.length} scrollLabel={translate("Team & access")}>
-          <AdminTable className="ledger fit staff-directory" total={list.data.rows.length} offset={grid.offset} headers={<>
+        <GridFrame grid={grid} total={visibleTotal} shown={Math.max(0,Math.min(grid.size,visibleTotal-grid.offset))} scrollLabel={translate("Team & access")}>
+          <AdminTable className="ledger fit staff-directory" tableView={tableView} offset={grid.offset}
+            clientPage={{size:grid.size,offset:grid.offset,setTotal:setStaffTotal}} headers={<>
               {STAFF_COLUMNS.map(column => <th key={column.key} scope="col" data-column={column.key} className={column.numeric ? 'num' : undefined}>{translate(column.label)}</th>)}
+            <th data-column="email" data-optional>Email</th>
             </>}>
               {staffRows.map(s => (
                 <tr key={s.id} className={s.active ? '' : 'off'} onClick={() => setSelectedId(s.id)}>
-                  <td><b>{s.name}</b>{s.id === me.id && <small>{translate("You")}</small>}</td>
+                  <td data-value={s.name}><b>{s.name}</b>{s.id === me.id && <small>{translate("You")}</small>}</td>
                   <td className="ord">{s.login_id}</td>
                   <td>{s.mobile || <span className="muted">–</span>}</td>
                   <td>{s.custom_role_name ?? roleLabels[s.role_name] ?? s.role}</td>
                   <td><span className="table-brief">{workspacesFor(s)}</span></td>
-                  <td>{when(s.created_at, 'date')}</td>
+                  <td data-value={s.created_at}>{when(s.created_at, 'date')}</td>
                   <td className="num">{s.month_received}</td>
                   <td className="num">{s.month_delivered}</td>
-                  <td className="num">{rupees(s.month_collected)}</td>
-                  <td>{s.last_active ? ago(s.last_active) : <span className="muted">{translate("Never")}</span>}</td>
+                  <td className="num" data-value={s.month_collected}>{rupees(s.month_collected)}</td>
+                  <td data-value={s.last_active??''}>{s.last_active ? ago(s.last_active) : <span className="muted">{translate("Never")}</span>}</td>
                   <td className="staff-status"><StaffStatus person={s} /></td>
                   <td className="staff-actions"><div className="row-actions">
                     <Button size="sm" icon="next" aria-label={translate("Open {value1}", { value1: s.name })} onClick={event => { event.stopPropagation(); setSelectedId(s.id); }}>{translate("Open")}</Button>
                   </div></td>
+                  <td>{s.email||'–'}</td>
                 </tr>
               ))}
             </AdminTable>
@@ -1240,6 +1302,10 @@ const Row = ({ k, v, warn }: { k: string; v: ReactNode; warn?: boolean }) => <di
 /* --------------------------------------------------------------- settings */
 
 type Settings = Hours & {
+  store_hours_enabled:boolean;
+  store_override:CounterOverride|null;
+  counter_availability?:CounterAvailability;
+
   pickup_schedule:PickupSchedule;
   billing:BillingProfile;
   retail_support:boolean; home_delivery:boolean; delivery_selected_only:boolean;
@@ -1268,9 +1334,15 @@ type SettingTab = typeof SETTING_TABS[number]['key'];
 /** "19:00" → "7:00 PM" */
 const time12 = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 
+function localDateTimeField(iso:string){
+  const value=new Date(iso);
+  if(!Number.isFinite(value.getTime()))return '';
+  return new Date(value.getTime()-value.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+
 function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; dirtyRef: React.RefObject<boolean> }) {
   const {reload}=useOffice();
-  const s = useLoad(() => api<Settings>('/admin/settings'), []);
+  const s = useLoad(() => api<Settings>('/admin/settings'), [], {every:60_000});
   const [draft, setDraft] = useState<Settings | null>(null);
   const availableTabs = SETTING_TABS.filter(t => t.key==='billing' ? retail : !retail || (t.key !== 'students' && t.key !== 'laundry'));
   const [tab, setTab] = useState<SettingTab>(() => { try { const stored=sessionStorage.getItem('ej-settings-tab') as SettingTab; const requested = officeQuery().get('section') || stored; return availableTabs.find(t => t.key === requested)?.key || 'orders'; } catch { return 'orders'; } });
@@ -1294,7 +1366,7 @@ function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; d
   const text = (k: keyof Settings) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value });
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    const {gst_rate,upi_id,upi_name,upi_qr_file,pay_before_pickup,...rules}=draft;
+    const {gst_rate,upi_id,upi_name,upi_qr_file,pay_before_pickup,counter_availability,...rules}=draft;
     const r = await submit(() => api<Settings>('/admin/settings', { method: 'PUT', body: rules }), translate("Rules saved. They apply to new orders from now."));
     if (r) { setDraft(r); s.set(r); void reload(); }
   };
@@ -1380,21 +1452,53 @@ function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; d
         {tab === 'timings' && (
           <div className="settings-cards">
             <section className="ad-card settings-group">
-              {retail ? <>
-                <h2>Counter hours</h2>
-                <p className="muted small">Customers can request and schedule pickups only during these hours, in this store’s local time. Drop-off and collection share the same hours.</p>
+              <h2>{retail?'Outlet hours':'Campus opening hours'}</h2>
+              {draft.counter_availability && <p>
+                <b className={'ops-tag '+(draft.counter_availability.open?'success':'')}>
+                  {draft.counter_availability.paused?'Workspace paused':
+                    draft.counter_availability.scheduled||draft.counter_availability.override
+                      ?(draft.counter_availability.open?'Open now':'Closed now'):'Weekly hours not configured'}
+                </b>
+                {draft.counter_availability.opensAt&&<small className="muted"> Reopens {new Date(draft.counter_availability.opensAt).toLocaleString(uiLocale(),{
+                  timeZone:draft.counter_availability.timezone,dateStyle:'medium',timeStyle:'short',
+                })}</small>}
+              </p>}
+              <p className="muted small">Times use this location’s time zone. The hours are shown to customers and apply to new home pickup bookings.</p>
+              {!retail&&<Switch checked={draft.store_hours_enabled} onChange={store_hours_enabled=>setDraft({...draft,store_hours_enabled})}
+                label="Use scheduled opening hours"/>}
+              {(retail||draft.store_hours_enabled)&&<>
                 <div className="field-grid">
                   <Field label="Opens"><input type="time" required value={draft.store_open} onChange={text('store_open')}/></Field>
                   <Field label="Closes"><input type="time" required value={draft.store_close} onChange={text('store_close')}/></Field>
                 </div>
-                <p className="muted small">Use the same opening and closing time for 24-hour service.</p>
-                <div role="group" aria-label="Working days" style={{display:'flex',flexWrap:'wrap',gap:6}}>
+                <p className="muted small">Use the same opening and closing time for 24-hour service on selected days.</p>
+                <div role="group" aria-label="Working days" className="btn-pair">
                   {weekdays.map((day,i)=>{
                     const n=i+1, enabled=draft.store_days.includes(n);
-                    return <Button key={day} type="button" aria-pressed={enabled} tone={enabled?'primary':'quiet'} onClick={()=>setDraft({...draft,store_days:enabled?draft.store_days.filter(d=>d!==n):[...draft.store_days,n]})}>{day}</Button>;
+                    return <Button key={day} type="button" aria-pressed={enabled} tone={enabled?'primary':'quiet'}
+                      onClick={()=>setDraft({...draft,store_days:enabled?draft.store_days.filter(d=>d!==n):[...draft.store_days,n]})}>{day}</Button>;
                   })}
                 </div>
-              </> : <>
+              </>}
+              <Field label="Open or closed override">
+                <select value={draft.store_override?.state??'SCHEDULE'} onChange={event=>{
+                  const state=event.target.value as 'SCHEDULE'|CounterOverride['state'];
+                  setDraft({...draft,store_override:state==='SCHEDULE'?null:{
+                    state,until:new Date(Date.now()+2*3600000).toISOString(),
+                  }});
+                }}>
+                  <option value="SCHEDULE">Follow weekly schedule</option>
+                  <option value="OPEN">Temporarily open</option>
+                  <option value="CLOSED">Temporarily closed</option>
+                </select>
+              </Field>
+              {draft.store_override&&<Field label="Override ends" hint="Set the end time in this device’s local time.">
+                <input type="datetime-local" required value={localDateTimeField(draft.store_override.until)}
+                  onChange={event=>setDraft({...draft,store_override:{state:draft.store_override!.state,
+                    until:event.target.value?new Date(event.target.value).toISOString():'',}})}/>
+              </Field>}
+            </section>
+            {!retail && <section className="ad-card settings-group">
               <h2>{translate("Counter hours")}</h2>
               <p className="muted small">{translate("Shown to students on their phones. Times are campus time.")}</p>
               <div className="field-grid">
@@ -1403,9 +1507,9 @@ function Settings({ today, retail, dirtyRef }: { today:string; retail:boolean; d
                 <Field label={translate("Collect from")}><input type="time" value={draft.pickup_from} onChange={text('pickup_from')} /></Field>
                 <Field label={translate("Collect till")}><input type="time" value={draft.pickup_to} onChange={text('pickup_to')} /></Field>
               </div>
-              <Field label={translate("Days the counter is open (text)")} hint={translate("Shown on the sign-in page and in student Help")}><input value={draft.counter_hours} onChange={text('counter_hours')} placeholder={translate("e.g. Mon–Sat")} /></Field></>}
-            </section>
-            <PickupSettings retail={retail} value={draft.pickup_schedule} onChange={pickup_schedule=>setDraft({...draft,pickup_schedule})}/>
+              <Field label={translate("Days the counter is open (text)")} hint={translate("Shown on the sign-in page and in student Help")}><input value={draft.counter_hours} onChange={text('counter_hours')} placeholder={translate("e.g. Mon–Sat")} /></Field>
+            </section>}
+            <PickupSettings scheduled={retail||draft.store_hours_enabled} value={draft.pickup_schedule} onChange={pickup_schedule=>setDraft({...draft,pickup_schedule})}/>
             <section className="ad-card settings-group">
               <h2>{translate("When laundry is ready")}</h2>
               <Field label={translate("Ready after (days)")} hint={retail?"Ready at opening time on the next applicable working day.":translate("Counted from the day it is given in; ready at the start of collection hours.")}>
@@ -1582,11 +1686,12 @@ type ActivityRow = { id: number; action: string; entity: string | null; entity_i
 /** Every recorded action, newest first, 100 per page. The first page refreshes itself, so new entries appear on top. */
 function Activity() {
   const [q, setQ] = useState('');
-  const grid = useGrid('activity', [q]);
+  const tableView=useTableView('activity');
+  const grid = useGrid('activity', [q,tableView.query]);
   const page = grid.page;
-  const list = useLoad(() => api<{ rows: ActivityRow[]; total: number }>(`/admin/activity?limit=${grid.size}&offset=${grid.offset}${q ? `&q=${encodeURIComponent(q)}` : ''}`), [q, grid.page, grid.size], { every: page === 0 ? 15_000 : undefined });
+  const qs=new URLSearchParams({limit:String(grid.size),offset:String(grid.offset),q,...(tableView.query?{columns:tableView.query}:{})});
+  const list = useLoad(() => api<{ rows: ActivityRow[]; total: number }>(`/admin/activity?${qs}`), [qs.toString()], { every: page === 0 ? 15_000 : undefined });
   const total = list.data?.total ?? 0;
-  const first = grid.offset + 1;
   return (
     <div className="stack">
       <div className="filters">
@@ -1596,10 +1701,10 @@ function Activity() {
       <HeaderContent info><p className="muted">Every important action is recorded here, with who did it and when. Records cannot be edited.</p></HeaderContent>
       {!list.data ? (list.error ? <ErrorNote error={list.error} retry={list.reload} /> : <Loading />) : (
         <GridFrame grid={grid} total={total} shown={list.data.rows.length} scrollLabel={translate("Activity log")}>
-          <AdminTable className="ledger fit activity-table" detailTitle="Activity details" key={q} total={total} offset={grid.offset} loading={list.loading} headers={<><th className="num">#</th><th>{translate("When")}</th><th>{translate("Who")}</th><th>{translate("What")}</th><th>{translate("Details")}</th></>}>
-              {list.data.rows.map((a, i) => (
+          <AdminTable className="ledger fit activity-table" detailTitle="Activity details" key={q+tableView.query} tableView={tableView} serverColumns total={total} offset={grid.offset} loading={list.loading} headers={<><th className="num">#</th><th>{translate("When")}</th><th>{translate("Who")}</th><th>{translate("What")}</th><th>{translate("Details")}</th></>}>
+              {list.data.rows.map(a => (
                 <tr key={a.id}>
-                  <td className="num muted">{first + i}</td>
+                  <td className="num muted">{a.id}</td>
                   <td className="nowrap">{when(a.created_at)}<small>{ago(a.created_at)}</small></td>
                   <td>{a.actor_name ?? translate("System")}<small>{a.actor_role === 'STUDENT' ? translate("Student") : a.actor_role === 'ADMIN' ? translate("Admin") : a.actor_role ? translate("Staff") : translate("Automatic")}</small></td>
                   <td><b>{actionText(a.action)}</b> {a.entity_id && <span className="ord">{a.entity_id}</span>}</td>
@@ -1737,16 +1842,21 @@ function Master({payments,base,subpath}:{payments:boolean;base:string;subpath:st
           {can('edit') && <Button size="sm" onClick={()=>{window.location.hash=base+'/edit/'+r.place.id;}}>Edit & assign</Button>}
           {can('delete') && !!(r.payment.hasQr || r.payment.upi_id || r.payment.upi_name) && <DeleteMaster rows={[r]} done={done}/>}
         </div>
-      </div>):services.map(({service:s,ids})=><div key={s.id} className="master-entry">
-        <div><b>{s.name}{!s.active?' · Hidden':''}</b><small>{places.filter(w=>ids.includes(w.id)).map(w=>w.name+' ('+w.code+')').join(', ')}</small></div>
-        <div><b>{rupees(s.rate)} / {s.unit==='KG'?'kg':'piece'}</b>
-          {places.some(w=>ids.includes(w.id)&&w.kind==='CAMPUS')&&<small>Hostel plan · {rupees(s.hosteler_rate)}{s.uses_allowance?' · Free kg apply':''}</small>}
-          {!!s.garment_rates?.length && <small>{s.garment_rates.map(g=>g.name+' '+rupees(g.rate)).join(' · ')}</small>}</div>
-        <div className="master-actions">
-          {can('edit') && <Button size="sm" onClick={()=>{window.location.hash=base+'/edit/'+s.id;}}>Edit & assign</Button>}
-          {can('delete') && <DeleteMaster rows={rows.filter(r=>ids.includes(r.place.id))} service={s} done={done}/>}
-        </div>
-      </div>)}
+      </div>):<div className="ledger-wrap"><AdminTable viewId="services" className="ledger fit service-ledger" selectable={false}
+        headers={<><th>Service</th><th>Standard rate</th><th>Hostel rate</th><th className="num">Workspaces</th><th className="num">Items</th><th>Actions</th></>}>
+        {services.map(({service:s,ids})=><tr key={s.id} onClick={can('edit')?()=>{window.location.hash=base+'/edit/'+s.id;}:undefined}>
+          <td><b>{s.name}</b>{!s.active&&<small>Hidden</small>}</td>
+          <td data-value={s.rate}>{rupees(s.rate)} / {s.unit==='KG'?'kg':'piece'}</td>
+          <td data-value={s.hosteler_rate}>{places.some(w=>ids.includes(w.id)&&w.kind==='CAMPUS')?
+            <>{rupees(s.hosteler_rate)}{s.uses_allowance&&<small>Free kg apply</small>}</>:'–'}</td>
+          <td className="num">{ids.length}</td>
+          <td className="num">{s.garment_rates?.length??0}</td>
+          <td><div className="master-actions">
+            {can('edit') && <Button size="sm" onClick={()=>{window.location.hash=base+'/edit/'+s.id;}}>Edit &amp; assign</Button>}
+            {can('delete') && <DeleteMaster rows={rows.filter(r=>ids.includes(r.place.id))} service={s} done={done}/>}
+          </div></td>
+        </tr>)}
+      </AdminTable></div>}
       {!(payments?filtered:services).length && <p>No matching entries.</p>}
     </div>
   </section>;
@@ -1930,7 +2040,7 @@ function CodeList({ codes }: { codes: ClaimCode[] }) {
   const csv = rows.map(row => row.map(csvCell).join(',')).join('\r\n');
   return <div className="stack">
     <p>{translate("Give each student their own code privately. Save this list before closing.")}</p>
-    <div className="ledger-wrap claim-codes"><AdminTable className="mini-table" headers={<>{rows[0].map(col => <th key={col}>{col}</th>)}</>}>{codes.map(c => <tr key={c.idCardNo}><td>{c.idCardNo}</td><td>{c.name}</td><td>{c.code}</td><td>{when(c.expires, 'date')}</td></tr>)}</AdminTable></div>
+    <div className="ledger-wrap claim-codes"><AdminTable className="mini-table" headers={<>{rows[0].map((col,index) => <th key={col} data-readonly={index===2||undefined}>{col}</th>)}</>}>{codes.map(c => <tr key={c.idCardNo}><td>{c.idCardNo}</td><td>{c.name}</td><td>{c.code}</td><td>{when(c.expires, 'date')}</td></tr>)}</AdminTable></div>
     <div className="btn-pair">
       <Button onClick={() => run(() => navigator.clipboard.writeText(claimCodeClipboardText(rows)), translate("Copied"))}>{translate("Copy")}</Button>
       {codes.length === 1 && (navigator.share
@@ -2106,7 +2216,7 @@ function ImportSheet({ type, close, onDone }: { type: 'students' | 'staff'; clos
           {result.accounts && result.accounts.length > 0 && (
             <>
               <p className="muted">{translate("Temporary passwords. Share each one privately; it is shown only now. They choose their own at first sign-in.")}</p>
-              <AdminTable className="mini-table" headers={<><th>{translate("Name")}</th><th>{translate("Username")}</th><th>{translate("Role")}</th><th>{translate("Temporary password")}</th></>}>{result.accounts.map(a => <tr key={a.username}><td>{a.name}</td><td className="ord">{a.username}</td><td>{a.role === 'ADMIN' ? translate("Admin") : translate("Staff")}</td><td className="ord">{a.tempPassword}</td></tr>)}</AdminTable>
+              <AdminTable className="mini-table" headers={<><th>{translate("Name")}</th><th>{translate("Username")}</th><th>{translate("Role")}</th><th data-readonly>{translate("Temporary password")}</th></>}>{result.accounts.map(a => <tr key={a.username}><td>{a.name}</td><td className="ord">{a.username}</td><td>{a.role === 'ADMIN' ? translate("Admin") : translate("Staff")}</td><td className="ord">{a.tempPassword}</td></tr>)}</AdminTable>
             </>
           )}
           <Button tone="primary" block disabled={mailing} onClick={close}>{translate("Done")}</Button>
@@ -2186,7 +2296,7 @@ type StaffReport = {
   approvals: { approved: number; rejected: number; walkins: number; resets: number };
   complaints: { handled: number; resolved: number };
   room_changes: number; last_active: string | null;
-  order_page:{rows:{id:number;order_no:string;received_at:string;weight_kg:number;collected:number}[];more:boolean};
+  order_page:{rows:{id:number;order_no:string;received_at:string;weight_kg:number;collected:number}[];more:boolean;total?:number};
   by_day: { day: string; orders: number; kg: number }[];
 };
 
@@ -2200,7 +2310,10 @@ function StaffWork({ id, name, close }: { id: number; name: string; close: () =>
   const [page,setPage] = useState(0);
   const [r, setRange] = useState({ from: presets[2].from, to: presets[2].to });
   const setR = (range:typeof r) => { setPage(0); setRange(range); };
-  const d = useLoad(() => api<StaffReport>(`/admin/staff/${id}/report?from=${r.from}&to=${r.to}&page=${page}`), [id, r.from, r.to, page]);
+  const tableView=useTableView('staff-orders-taken');
+  useEffect(()=>setPage(0),[tableView.query]);
+  const params=new URLSearchParams({...r,page:String(page),...(tableView.query?{columns:tableView.query}:{})});
+  const d=useLoad(()=>api<StaffReport>(`/admin/staff/${id}/report?${params}`),[id,params.toString()]);
   const t = d.data;
   return (
     <Sheet title={translate("{value1}: work", { value1: name })} onClose={close} size="md">
@@ -2221,8 +2334,8 @@ function StaffWork({ id, name, close }: { id: number; name: string; close: () =>
               <div><span>{translate("Students approved")}</span><b>{t.approvals.approved}</b><small>{t.approvals.rejected}{" "}{translate("rejected,")}{" "}{t.room_changes}{" "}{translate("room changes")}</small></div>
               <div><span>{translate("Walk-ins and resets")}</span><b>{t.approvals.walkins}</b><small>{plural(Number(t.approvals.resets), 'password reset')}</small></div>
             </div>
-            {t.order_page.rows.length > 0 && (
-              <><AdminTable className="mini-table" key={id + r.from + r.to} total={t.taken.orders} offset={page * 10} loading={d.loading} caption={translate("Orders taken")} headers={<><th>{translate("Order")}</th><th>{translate("Received")}</th><th>{translate("Kg")}</th><th>{translate("Collected on order")}</th></>}>{t.order_page.rows.map(o=><tr key={o.id}><td>{o.order_no}</td><td>{when(o.received_at,'short')}</td><td>{kg(o.weight_kg)}</td><td>{rupees(o.collected)}</td></tr>)}</AdminTable><div className="btn-pair"><Button disabled={!page} onClick={()=>setPage(page-1)}>{translate("Previous")}</Button><Button disabled={!t.order_page.more} onClick={()=>setPage(page+1)}>{translate("Next")}</Button></div></>
+            {(t.taken.orders>0||!!tableView.query) && (
+              <><AdminTable className="mini-table" key={id+r.from+r.to+tableView.query} tableView={tableView} serverColumns total={t.order_page.total??t.taken.orders} offset={page * 10} loading={d.loading} caption={translate("Orders taken")} headers={<><th>{translate("Order")}</th><th>{translate("Received")}</th><th>{translate("Kg")}</th><th>{translate("Collected on order")}</th></>}>{t.order_page.rows.map(o=><tr key={o.id}><td>{o.order_no}</td><td>{when(o.received_at,'short')}</td><td>{kg(o.weight_kg)}</td><td>{rupees(o.collected)}</td></tr>)}</AdminTable><div className="btn-pair"><Button disabled={!page} onClick={()=>setPage(page-1)}>{translate("Previous")}</Button><Button disabled={!t.order_page.more} onClick={()=>setPage(page+1)}>{translate("Next")}</Button></div></>
             )}
           </>
         )}

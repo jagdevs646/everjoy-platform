@@ -16,7 +16,7 @@ export type Booking={
   state:'REQUESTED'|'ACCEPTED'|'LINKED'|'DISPATCHED';order_id:number|null;order_no:string|null;order_status:Order['status']|null;
   pickup_collected_at?:string|null;
 };
-type Data={hours?:Hours & {open:boolean;timezone?:string;opensAt?:string;next?:{date:string;time:string}};addresses:Address[];rows:Booking[];today:string;lastDay:string};
+type Data={hours?:Hours & {open:boolean;scheduled?:boolean;timezone?:string;opensAt?:string;next?:{date:string;time:string}};addresses:Address[];rows:Booking[];today:string;lastDay:string};
 type Catalog=Pick<Service,'id'|'name'>[];
 const path='/me/delivery';
 const label=(a:Address)=>[a.house,a.locality,a.city,a.postcode,a.landmark].filter(Boolean).join(', ');
@@ -75,7 +75,7 @@ export function HomeDelivery({services,profileAddress,estimate}:{services:Catalo
     {(error || list.error) && <ErrorNote error={error || list.error!} retry={list.reload}/>}
     {!pending && (services.length ? <button className="pickup-action" onClick={book}>
       <Icon name="truck" size={24}/><span><b>{d.hours?.open===false?t('Plan a pickup'):t('Book a pickup')}</b>
-        {d.hours && <small>{d.hours.open?hoursLabel(d.hours):bookingStatus(d.hours)}</small>}</span>
+        {d.hours && <small>{d.hours.open&&d.hours.scheduled!==false?hoursLabel(d.hours):bookingStatus(d.hours)}</small>}</span>
       <Icon name="next" size={18}/></button> : <p className="muted">{t('No services available')}</p>)}
     <button className="pickup-address" onClick={()=>setScreen('addresses')}>
       <Icon name="home" size={21}/><span><b>{t('Home pickup and delivery')}</b>
@@ -165,7 +165,7 @@ function BookingSheet({data,services,profileAddress,booking,reload,close,estimat
       </>}
       {instructions.length>200 && <p role="alert">Shorten the instructions to 200 characters before booking.</p>}
       {error && <ErrorNote error={error}/>}
-       {booking && data.hours && <p role="status" className="small">Counter hours · {hoursLabel(data.hours)}</p>}
+       {booking && data.hours && data.hours.scheduled!==false && <p role="status" className="small">Counter hours · {hoursLabel(data.hours)}</p>}
       {booking && address && <Button disabled={outside || instructions.length>200} tone="primary"  busy={busy} type="submit">{t('Request pickup')}</Button>}
     </form>
   </Sheet>;

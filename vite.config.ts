@@ -72,12 +72,13 @@ export default defineConfig(({mode}) => {
           }
         }
       },
-      writeBundle() {
-        const imgs = path.join(outDir, 'guide/img');
+      writeBundle(output) {
+        const target = output.dir ?? outDir;
+        const imgs = path.join(target, 'guide/img');
         for (const file of fs.readdirSync(imgs)) {
           if (file.startsWith('st-') !== (site === 'customer')) fs.unlinkSync(path.join(imgs, file));
         }
-        fs.writeFileSync(path.join(outDir, 'manifest.webmanifest'), manifestJson);
+        fs.writeFileSync(path.join(target, 'manifest.webmanifest'), manifestJson);
       },
     }],
     build:{outDir, emptyOutDir:true, rolldownOptions: {input: ['index.html','guide/'+guide+'.html']}},

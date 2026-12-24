@@ -1,3 +1,5 @@
+import {hoursLabel} from '../../../packages/shared/store-hours.js';
+import {counterAvailability} from '../counter-hours.js';
 import { removePushSession } from '../push.js';
 import { findCustomer, normaliseLogin, otpDestination } from '../customer-identity.js';
 import { customerClaim, customerProfile, registerCustomer, requireRetail, type CustomerRegistration } from '../customer-accounts.js';
@@ -46,7 +48,7 @@ router.get('/public/info', handle(async (_req, res) => {
     retail: await db.all("SELECT id, name, code, address FROM workspaces WHERE deleted_at IS NULL AND kind='RETAIL' ORDER BY id"),
     hostels: await db.all('SELECT id, name FROM hostels WHERE active = 1 ORDER BY name'),
     max_kg_per_order: s.max_kg_per_order,
-    counter_hours: s.counter_hours,
+    counter_hours: counterAvailability(s).scheduled?hoursLabel(s):s.counter_hours,
     // Registration asks for the university email when sign-in codes are on.
     email_codes: s.student_email_otp,
     email_domain: s.student_email_domain,

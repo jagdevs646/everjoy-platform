@@ -1,5 +1,6 @@
+import {counterAvailability} from '../counter-hours.js';
 import {pickupOptions} from '../pickup-schedule.js';
-import {withinHours,hoursLabel,nextOpening} from '../../../packages/shared/store-hours.js';
+import {hoursLabel} from '../../../packages/shared/store-hours.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { db, insertId, logActivity, notify } from '../db.js';
@@ -80,16 +81,10 @@ async function addDelivery(pickup:PickupTrip, orderId:number, user:AuthUser) {
     'We’ll bring your finished laundry when we collect your new pickup. Have your digital slip ready.',orderId);
 }
 function storeHours(settings:Settings){
-  if(currentWorkspace().kind!=='RETAIL') return;
+  const availability=counterAvailability(settings);
+  if(!availability.scheduled&&!availability.override)return;
   const {store_open,store_close,store_days}=settings;
-  const s={store_open,store_close,store_days};
-  const now=new Date();
-  const time=now.toLocaleTimeString('en-GB',{timeZone:currentWorkspace().timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  const today=dayKey(now);
-  const open=withinHours(s,today,time);
-  const next=open?undefined:nextOpening(s,today,time);
-  return {...s,open,timezone:currentWorkspace().timezone,next,
-    opensAt:next?localDateTimeIso(next.date,next.time):undefined};
+  return {...availability,store_open,store_close,store_days};
 }
 async function allowed(req:unknown) {
   const settings=await getSettings();
@@ -146,7 +141,8 @@ router.get('/me/delivery/options',handle(async(req,res)=>{
   const settings=await allowed(req);
   const address=await db.get<Address>('SELECT * FROM delivery_addresses WHERE user_id=? AND id=?',[actor(req).id,parse(zId,req.query.addressId)]);
   if(!address) throw missing();
-  res.set('Cache-Control','no-store').json(await pickupOptions(settings.pickup_schedule,storeHours(settings),address));
+  const hours=storeHours(settings);
+  res.set('Cache-Control','no-store').json(await pickupOptions(settings.pickup_schedule,hours?.scheduled?hours:undefined,address));
 }));
 
 router.post('/me/delivery/bookings',handle(async(req,res)=>{
@@ -160,10 +156,10 @@ router.post('/me/delivery/bookings',handle(async(req,res)=>{
     await checkIntakeLocation();
     const settings=await allowed(req);
     const hours=storeHours(settings);
-    if(hours && !hours.open) throw new HttpError(409,'Bookings are closed. Counter hours: '+hoursLabel(hours));
+    if(hours && !hours.open) throw new HttpError(409,hours.override?.state==='CLOSED'?'Bookings are closed until the counter reopens.':'Bookings are closed. Counter hours: '+hoursLabel(hours));
     const a=await db.get<Address>('SELECT * FROM delivery_addresses WHERE user_id=? AND id=?',[user,input.addressId]);
     if(!a) throw missing();
-    const options=await pickupOptions(settings.pickup_schedule,hours,a);
+    const options=await pickupOptions(settings.pickup_schedule,hours?.scheduled?hours:undefined,a);
     const date=options.within?options.days[0]:options.days.find(d=>d.day===input.day);
     const slot=options.within?date?.slots[0]:date?.slots.find(s=>s.start===input.time && s.end===input.end);
     if(!date || !slot || input.within!==options.within || (options.within && (input.day || input.time || input.end)) ||

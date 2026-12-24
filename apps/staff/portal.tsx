@@ -403,7 +403,7 @@ function OrderForm({ booking, student, officeId, settings, services, onChangeStu
   const w=items.reduce((total,line)=>total+line.weightKg,0);
   const ready=items.every(line=>{
     const service=services.find(row=>row.id===line.serviceId);
-    return service && line.clothesCount>0 && (service.unit!=='KG' || line.weightKg>0) && (!service.garment_rates?.length || !!line.garment);
+    return service && (line.tagNo===undefined||!!line.tagNo.trim()) && line.clothesCount>0 && (service.unit!=='KG' || line.weightKg>0) && (!service.garment_rates?.length || !!line.garment);
   });
   const cardNeeded=!!settings?.card_required;
   const cardMissing = cardNeeded && items.some(line => !line.tagNo?.trim() && !tag);
@@ -545,7 +545,7 @@ function OrderForm({ booking, student, officeId, settings, services, onChangeStu
           ) : (
             <>
               {quoteError && <ErrorNote error={quoteError}/>}
-              <InvoiceSummary quote={quote && pricedKey===quoteKey ? quote : null}/>
+              <InvoiceSummary tabular quote={quote && pricedKey===quoteKey ? quote : null}/>
               {acceptExtra && <button type="button" className="link-btn" onClick={()=>setAcceptExtra(false)}>{translate("Change extra weight")}</button>}
             </>
           )}

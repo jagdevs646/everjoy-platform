@@ -1,3 +1,4 @@
+import {tablePage,tableParameter} from '../table-page.js';
 import {gstNumber,stateCode,saveRetailBill,windowEnd} from '../billing.js';
 import { removeFile } from '../file-records.js';
 import { tempPassword, tempPasswordExpiry } from './ops.js';
@@ -62,6 +63,12 @@ router.get('/ops/customers', handle(async (req,res) => {
   if (browse && req.query.limit !== undefined) {
     const limit = parse(z.coerce.number().int().min(1).max(1000), req.query.limit);
     const offset = parse(z.coerce.number().int().nonnegative().default(0), req.query.offset);
+    const columns=parse(tableParameter,req.query.columns);
+    if(columns)return res.json(await tablePage<Customer>(customerSql+filter,args,columns,{
+      '0':'LOWER(name)','1':'mobile','2':'address','3':"CASE WHEN account_type='CUSTOMER' THEN 'Registered' ELSE 'Walk-in' END",
+      '4':'LOWER(email)','5':'created_at','6':'logins','7':'last_login','8':'orders','9':'rating',
+      '10':"CASE WHEN active=1 THEN 'Active' ELSE 'On hold' END",
+    },'name,user_id',limit,offset));
     const [rows, count] = await Promise.all([
       db.all<Customer>(customerSql + filter + order + ' LIMIT ? OFFSET ?', [...params,limit,offset]),
       db.get<{total:number}>('SELECT COUNT(*) AS total FROM customers c JOIN users u ON u.id=c.user_id' + filter, args),

@@ -15,6 +15,7 @@ export type Order = {
   delivery_state?: 'LINKED'|'DISPATCHED'|null;
   id: number; order_no: string; student_id?: number; student_name?: string; id_card_no?: string; hostel_name: string; room_no: string; mobile?: string;
   weight_kg: number; clothes_count: number; service: 'REGULAR' | 'EXPRESS'; note?: string | null; status: OrderStatus;
+  subtotal?:number; gst_amount?:number; express_fee?:number; customer_email?:string|null;customer_address?:string|null;
   within_kg: number; extra_kg: number; amount: number; payment_status: 'NONE' | 'DUE' | 'PAID' | 'WAIVED'; paid_method?: string | null; paid_ref?: string | null; paid_at?: string | null;
   received_at: string; expected_at: string; ready_at?: string | null; delivered_at?: string | null; returned_count?: number | null; cancel_reason?: string | null; deleted_at?: string | null;
   cooldown_override_until?: string | null;

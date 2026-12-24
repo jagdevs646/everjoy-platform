@@ -3,6 +3,7 @@ import { db } from './db.js';
 import crypto from 'node:crypto';
 import { QR_STEP_SECONDS, formatCard, getSettings, matchSeries, openBasketCards, orderKeys, qrSignature } from './rules.js';
 import { awaitingSql, codeKey, dayKey, HttpError, likeContains, MAX_ID, nowIso } from './util.js';
+import {columnQuery,tablePage} from './table-page.js';
 import { signoffsFor } from './signoff.js';
 
 /* Columns safe to show staff/admin. qr_token and request_id are never listed.
@@ -22,7 +23,7 @@ const ORDER_FROM = `FROM orders o JOIN users u ON u.id = o.student_id LEFT JOIN 
 
 export type OrderFilters = {
   status?: string; q?: string; from?: string; to?: string; hostel?: string; payment?: string; studentId?: number;
-  laundryOffice?: number; limit?: number; offset?: number; account_tag?:string; customerType?:string; customerId?:number; includeDeleted?: boolean;
+  laundryOffice?: number; limit?: number; offset?: number; account_tag?:string; customerType?:string; customerId?:number; includeDeleted?: boolean; columns?:string; directoryFields?:boolean;
 };
 
 /** WHERE clause and its positional params, in the order the `?`s appear. */
@@ -75,12 +76,32 @@ export async function orderQueueTotal(filters: OrderFilters, now: string, sum = 
   return Number(result?.total ?? 0);
 }
 
+const orderGridColumns = {
+  order:'order_no',card:"COALESCE(NULLIF(basket_cards,''),tag_no)",promised:'expected_at',
+  person:'LOWER(student_name)',mobile:'mobile','student-id':'id_card_no',room:'room_no',hostel:'hostel_name',
+  service:'LOWER(service_name)',clothes:'clothes_count',kg:'weight_kg',
+  status:"CASE WHEN delivery_state='DISPATCHED' AND status='READY' THEN 'Out for delivery' WHEN late=1 THEN 'Late' WHEN status='DELIVERED' THEN 'Handed over' ELSE status END",
+  payment:"CASE WHEN amount=0 THEN NULL WHEN payment_status='DUE' THEN 'Due' ELSE payment_status END",
+  'handed-over':'delivered_at',cooldown:"CASE WHEN cooldown_override_until IS NOT NULL THEN 'Taken during cooldown' END",
+  confirmation:"COALESCE(dropoff_ack,'') || ' ' || COALESCE(pickup_ack,'')",
+  'account-type':'account_tag',office:'laundry_office_name',received:'received_at',ready:'ready_at',
+  amount:'amount',paid:'paid_at',method:'paid_method',reference:'paid_ref',subtotal:'subtotal',
+  gst:'gst_amount',express:'express_fee',returned:'returned_count',notes:'note',
+  'received-by':'received_by_name','delivered-by':'delivered_by_name',
+  'cancel-reason':'cancel_reason',unit:'unit',rate:'rate','price-notes':'charge_note',
+  'dropoff-check':'dropoff_ack','pickup-check':'pickup_ack','within-kg':'within_kg','extra-kg':'extra_kg',
+};
+
 export async function listOrders(f: OrderFilters) {
   const now = nowIso();
   const { sql, p } = orderWhere(f, now);
   const limit = Math.min(Math.max(Math.trunc(Number(f.limit)) || 50, 1), 5000);
   const offset = Math.max(Math.trunc(Number(f.offset)) || 0, 0);
-  const rows = await db.all(`SELECT ${ORDER_COLS} ${ORDER_FROM} ${sql} ORDER BY o.id DESC LIMIT ? OFFSET ?`, [now, ...p, limit, offset]);
+  const people=f.directoryFields?
+    ", CASE WHEN o.customer_type='STUDENT' THEN st.email ELSE (SELECT c.email FROM customers c WHERE c.user_id=o.student_id) END AS customer_email, (SELECT c.address FROM customers c WHERE c.user_id=o.student_id) AS customer_address":'';
+  const columns=f.directoryFields?{...orderGridColumns,'customer-email':'LOWER(customer_email)','customer-address':'customer_address'}:orderGridColumns;
+  if(f.columns)return tablePage(`SELECT ${ORDER_COLS}${people} ${ORDER_FROM} ${sql}`,[now,...p],f.columns,columns,'id DESC',limit,offset);
+  const rows = await db.all(`SELECT ${ORDER_COLS}${people} ${ORDER_FROM} ${sql} ORDER BY o.id DESC LIMIT ? OFFSET ?`, [now, ...p, limit, offset]);
   const total = (await db.get<{ c: number }>(`SELECT COUNT(*) AS c ${ORDER_FROM} ${sql}`, p))!.c;
   return { rows, total };
 }
@@ -171,7 +192,7 @@ export async function studentProfile(id: number) {
   return s;
 }
 
-type StudentFilters = { q?: string; status?: string; hostelId?: number; plan?: 'EXPIRED' | 'VALID' | 'UPCOMING' | 'WALKIN' | '' };
+type StudentFilters = { q?: string; status?: string; hostelId?: number; plan?: 'EXPIRED' | 'VALID' | 'UPCOMING' | 'WALKIN' | ''; columns?:string };
 export const MAX_STUDENT_DELETION = 5000;
 
 function studentWhere(f: StudentFilters) {
@@ -199,9 +220,38 @@ function studentWhere(f: StudentFilters) {
   return { sql: `WHERE ${where.join(' AND ')}`, p };
 }
 
+const studentGridColumns = {
+  name:'LOWER(name)',card:'id_card_no',mobile:'mobile',joined:'created_at',room:'room_no',hostel:'hostel_name',
+  'account-created':'CASE WHEN claimable=1 AND claimed_at IS NULL THEN NULL ELSE COALESCE(claimed_at,created_at) END',
+  plan:"COALESCE(valid_from,'') || ' ' || COALESCE(valid_until,'')",
+  month:'month_orders',open:'open_orders',status:"CASE WHEN left_at IS NOT NULL THEN 'Left hostel' WHEN status='ACTIVE' THEN 'Approved' WHEN status='PENDING' THEN 'Waiting' WHEN status='SUSPENDED' THEN 'On hold' ELSE status END",
+  email:'LOWER(email)','plan-start':'valid_from','plan-end':'valid_until', 'month-kg':'month_kg','left-at':'left_at',
+  'pending-room':'pending_room_no','pending-hostel':'pending_hostel_name','photo-review':'photo_review',
+  'email-verified':'email_verified_at','review-note':'review_note',
+};
+
+function studentGridSource(f:StudentFilters){
+  const {sql,p}=studentWhere(f);
+  const month=dayKey().slice(0,7);
+  return {
+    sql:`SELECT ${STUDENT_COLS},
+      (SELECT COUNT(*) FROM orders o WHERE o.student_id=u.id AND o.month_key=? AND o.status!='CANCELLED') AS month_orders,
+      (SELECT COALESCE(SUM(o.weight_kg),0) FROM orders o WHERE o.student_id=u.id AND o.month_key=? AND o.status!='CANCELLED') AS month_kg,
+      (SELECT COUNT(*) FROM orders o WHERE o.student_id=u.id AND o.status IN ('RECEIVED','WASHING','READY')) AS open_orders,
+      CASE WHEN st.claimable=1 AND st.claimed_at IS NULL AND st.left_at IS NULL AND st.status='ACTIVE' AND u.active=1 THEN 1 ELSE 0 END AS can_issue
+      ${STUDENT_FROM} ${sql}`,
+    params:[month,month,...p],
+  };
+}
+
 export async function matchingStudentSelection(f: StudentFilters) {
   const { sql, p } = studentWhere(f);
-  const rows = await db.all<{ id: number; can_issue: number }>(`SELECT u.id,
+  const search=f.columns?columnQuery(f.columns,studentGridColumns):undefined;
+  const source=search?studentGridSource(f):undefined;
+  const rows=source&&search?await db.all<{id:number;can_issue:number}>(
+    `SELECT id,can_issue FROM (${source.sql}) matching ${search.where} ORDER BY id LIMIT ${MAX_STUDENT_DELETION+1}`,
+    [...source.params,...search.params],
+  ):await db.all<{ id: number; can_issue: number }>(`SELECT u.id,
     CASE WHEN st.claimable = 1 AND st.claimed_at IS NULL AND st.left_at IS NULL AND st.status = 'ACTIVE' AND u.active = 1 THEN 1 ELSE 0 END AS can_issue
     ${STUDENT_FILTER_FROM} ${sql} ORDER BY u.id LIMIT ${MAX_STUDENT_DELETION + 1}`, p);
   if (rows.length > MAX_STUDENT_DELETION) throw new HttpError(409, 'Use the filters to select up to 5,000 students at a time.');
@@ -213,6 +263,10 @@ export async function listStudents(f: StudentFilters & { limit?: number; offset?
   const month = dayKey().slice(0, 7);
   const limit = Math.min(Math.max(Math.trunc(Number(f.limit)) || 50, 1), 1000);
   const offset = Math.max(Math.trunc(Number(f.offset)) || 0, 0);
+  if(f.columns){
+    const source=studentGridSource(f);
+    return tablePage(source.sql,source.params,f.columns,studentGridColumns,"CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, created_at DESC, id DESC",limit,offset);
+  }
   // Count orders only for students on this page, even when using a deep offset.
   const rows = await db.all(`WITH student_page AS (
       SELECT ${STUDENT_COLS} ${STUDENT_FROM} ${sql}
@@ -254,7 +308,7 @@ export async function complaintDetail(id: number) {
   return { ...c, updates };
 }
 
-export async function listComplaints(f: { studentId?: number; status?: string; q?: string; category?: string; limit?: number; offset?: number }) {
+export async function listComplaints(f: { studentId?: number; status?: string; q?: string; category?: string; limit?: number; offset?: number; columns?:string }) {
   const where: string[] = [];
   const p: unknown[] = [];
   if (f.studentId) { where.push('c.student_id = ?'); p.push(f.studentId); }
@@ -272,10 +326,18 @@ export async function listComplaints(f: { studentId?: number; status?: string; q
   const offset = Math.max(Math.trunc(Number(f.offset)) || 0, 0);
   const from = `FROM complaints c JOIN users u ON u.id = c.student_id LEFT JOIN students st ON st.user_id = c.student_id LEFT JOIN hostels h ON h.id = st.hostel_id
     LEFT JOIN orders o ON o.id = c.order_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
-  return db.all(`SELECT c.id, c.category, c.description, c.status, c.photo, c.created_at, c.updated_at, o.order_no, c.order_id,
-      u.name AS student_name, st.id_card_no, st.room_no, h.name AS hostel_name,
-      (SELECT message FROM complaint_updates cu WHERE cu.complaint_id = c.id AND cu.message IS NOT NULL ORDER BY cu.id DESC LIMIT 1) AS last_message
-    ${from} ORDER BY CASE c.status WHEN 'RESOLVED' THEN 1 ELSE 0 END, c.updated_at DESC LIMIT ${limit} OFFSET ${offset}`, p)
+  const source=`SELECT c.id, c.category, c.description, c.status, c.photo, c.created_at, c.updated_at, o.order_no, c.order_id,
+    u.name AS student_name, st.id_card_no, st.room_no, h.name AS hostel_name,
+    (SELECT message FROM complaint_updates cu WHERE cu.complaint_id = c.id AND cu.message IS NOT NULL ORDER BY cu.id DESC LIMIT 1) AS last_message
+    ${from}`;
+  if(f.columns){
+    const page=await tablePage(source,p,f.columns,{
+      '0':'created_at','1':'LOWER(student_name)','2':"COALESCE(hostel_name,'') || ' ' || COALESCE(room_no,'')",
+      '3':'order_no','4':'category','5':'description','6':'status','7':'last_message','8':'updated_at',
+    },"CASE status WHEN 'RESOLVED' THEN 1 ELSE 0 END, updated_at DESC, id DESC",limit,offset);
+    return Object.assign(page.rows,{total:page.total});
+  }
+  return db.all(`${source} ORDER BY CASE c.status WHEN 'RESOLVED' THEN 1 ELSE 0 END, c.updated_at DESC LIMIT ${limit} OFFSET ${offset}`,p)
     .then(async rows => Object.assign(rows, { total: Number((await db.get<{ c: number }>(`SELECT COUNT(*) AS c ${from}`, p))?.c ?? 0) }));
 }
 
