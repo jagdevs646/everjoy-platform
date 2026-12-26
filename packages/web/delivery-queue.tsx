@@ -1,3 +1,4 @@
+import {SlipList} from './slips';
 import { useEmployee } from './employee';
 import { lazy, Suspense, useState } from 'react';
 import { api } from './api';
@@ -32,6 +33,15 @@ type AssignedBooking = Booking & {
   assigned_to:number|null; assigned_name:string|null; can_collect_payment:boolean; same_trip_deliveries:TripDelivery[];
 };
 type Driver = { id:number; name:string };
+function ConfirmCollection({busy,confirm}:{busy:boolean;confirm:(code:string)=>Promise<void>}){
+  const [code,setCode]=useState('');
+  return <form className="stack" onSubmit={async e=>{e.preventDefault();await confirm(code);setCode('');}}>
+    <Field label="Customer pickup code"><input inputMode="numeric" autoComplete="off" maxLength={6} value={code}
+      onChange={e=>setCode(e.target.value.replace(/\D/g,''))}/></Field>
+    <Button type="submit" disabled={busy||code.length!==6}>Confirm laundry collected</Button>
+  </form>;
+}
+
 export function DeliveryQueue({receive,openOrder,revision}:{receive?:(b:Booking)=>Promise<void>;openOrder:(id:number)=>void;revision:number}){
 
   const {driver,can} = useEmployee();
@@ -42,15 +52,15 @@ export function DeliveryQueue({receive,openOrder,revision}:{receive?:(b:Booking)
   const [filter,setFilter]=useState('ALL');
   const [offset,setOffset]=useState(0);
   const {busy,error,submit}=useFormAction();
-  const list=useLoad(()=>api<{rows:AssignedBooking[];total:number}>('/ops/delivery?offset='+offset+'&filter='+filter),[offset,filter,revision],{every:10000});
+  const list=useLoad(()=>api<{rows:AssignedBooking[];total:number;require_collection_code:boolean}>('/ops/delivery?offset='+offset+'&filter='+filter),[offset,filter,revision],{every:10000});
   const total=list.data?.total || 0;
   async function assign(id:number, user_id:number|null){
     await submit(()=>api('/ops/delivery/'+id+'/assign',{method:'PUT',body:{user_id}}),t('Assignment saved'));
     await list.reload();
   }
-  async function act(b:Booking,action:'CANCEL'|'ACCEPT'|'DISPATCH'|'COLLECT'|'ADD_DELIVERY',orderId?:number){
+  async function act(b:Booking,action:'CANCEL'|'ACCEPT'|'DISPATCH'|'COLLECT'|'ADD_DELIVERY',orderId?:number,code?:string){
     if(action==='CANCEL' && !window.confirm(t('Cancel this pickup?'))) return;
-    await submit(()=>api('/ops/delivery/'+b.id,{body:{action,orderId}}));
+    await submit(()=>api('/ops/delivery/'+b.id,{body:{action,orderId,code}}));
     await list.reload();
   }
   if(!list.data) return list.error?<ErrorNote error={list.error} retry={list.reload}/>:<Loading/>;
@@ -67,6 +77,7 @@ export function DeliveryQueue({receive,openOrder,revision}:{receive?:(b:Booking)
           <div className="row-between"><strong>{tripStatus(b)}</strong><span>{b.order_no || tripTime(b)}</span></div>
           <p>{b.name} · <a href={'tel:'+b.mobile}>{b.mobile}</a></p>
           <p>{b.address}</p>
+          <SlipList o={{slips:b.slips,delivery_state:b.state==='DISPATCHED'?'DISPATCHED':'LINKED'}}/>
           {canAssign && drivers.data ?
             <Field label="Delivery staff" hint={!drivers.data.rows.length?'Assign delivery staff to this location in Team & access.':undefined}>
               <select disabled={busy || b.same_trip_deliveries?.some(o=>o.paired && o.status==='READY')}
@@ -106,9 +117,10 @@ export function DeliveryQueue({receive,openOrder,revision}:{receive?:(b:Booking)
           </section>}
           <div className="delivery-actions">
             {can('edit') && b.state==='REQUESTED' && <Button tone="primary" disabled={busy} onClick={()=>act(b,'ACCEPT')}>{t('Confirm pickup')}</Button>}
-            {receive && b.state==='ACCEPTED' && <Button tone="primary" disabled={busy} onClick={()=>submit(()=>receive(b))}>{t('Receive laundry')}</Button>}
-            {b.state==='ACCEPTED' && b.assigned_to && !b.pickup_collected_at && can('edit') && <Button size="sm"
-              disabled={busy} onClick={()=>act(b,'COLLECT')}>{t('Confirm laundry collected')}</Button>}
+            {receive && b.state==='ACCEPTED' && (!list.data?.require_collection_code||!b.assigned_to||b.pickup_collected_at) && <Button tone="primary" disabled={busy} onClick={()=>submit(()=>receive(b))}>{t('Receive laundry')}</Button>}
+            {b.state==='ACCEPTED' && b.assigned_to && !b.pickup_collected_at && can('edit') && (list.data?.require_collection_code?
+              <ConfirmCollection busy={busy} confirm={code=>act(b,'COLLECT',undefined,code)}/> : <Button size="sm"
+              disabled={busy} onClick={()=>act(b,'COLLECT')}>{t('Confirm laundry collected')}</Button>)}
             {driver && b.state==='ACCEPTED' && <p>{t('Bring the laundry to the counter for check-in.')}</p>}
             {!driver && can('edit') && !b.order_id && !b.pickup_collected_at &&
               <Button disabled={busy} onClick={()=>act(b,'CANCEL')}>{t('Cancel pickup')}</Button>}

@@ -104,7 +104,7 @@ function fingerprint(r: { order_id: number; kind: string; method: string; status
  */
 export async function recordSignoff(p: {
   o: OrderForSign; kind: SignKind; proof: Proof | { method: 'PHONE'; dispute: string }; staffId: number | null; at: string;
-  statement: string; origin?: Origin; returned?: number;
+  statement: string; partial?:boolean; origin?: Origin; returned?: number;
 }) {
   const disputed = 'dispute' in p.proof;
   const status = disputed ? 'DISPUTED' : 'CONFIRMED';
@@ -119,8 +119,8 @@ export async function recordSignoff(p: {
     p.o.clothes_count, p.returned ?? null, (p.origin?.ip ?? '').slice(0, 64) || null, (p.origin?.userAgent ?? '').slice(0, 200) || null, fingerprint(row), p.at,
   ]);
   const ack = disputed ? 'DISPUTED' : p.proof.method;
-  if (p.kind === 'DROPOFF') await db.run(`UPDATE orders SET dropoff_ack = ?, dropoff_ack_at = ?, updated_at = ? WHERE workspace_id = ${workspaceId()} AND (id = ?)`, [ack, p.at, p.at, p.o.id]);
-  else await db.run(`UPDATE orders SET pickup_ack = ?, pickup_ack_at = ?, updated_at = ? WHERE workspace_id = ${workspaceId()} AND (id = ?)`, [ack, p.at, p.at, p.o.id]);
+  if (!p.partial && p.kind === 'DROPOFF') await db.run(`UPDATE orders SET dropoff_ack = ?, dropoff_ack_at = ?, updated_at = ? WHERE workspace_id = ${workspaceId()} AND (id = ?)`, [ack, p.at, p.at, p.o.id]);
+  else if(!p.partial) await db.run(`UPDATE orders SET pickup_ack = ?, pickup_ack_at = ?, updated_at = ? WHERE workspace_id = ${workspaceId()} AND (id = ?)`, [ack, p.at, p.at, p.o.id]);
   const how = p.proof.method === 'CODE' ? 'confirmed with the code on their phone' : p.proof.method === 'COUNTER' ? 'walk-in customer, confirmed at the counter'
     : p.proof.method === 'SIGNATURE' ? 'signed at the counter' : p.proof.method === 'PHONE' ? 'confirmed on their phone'
     : p.kind === 'DROPOFF' ? `drop-off counted as received by the admin without the student's code: ${reason}` : `handed over without the student's confirmation: ${reason}`;
@@ -175,6 +175,7 @@ export async function resetDropoff(o: { id: number; order_no: string; student_id
 /* --------------------------------------------------- confirmation requests */
 
 export type ConfirmRequest = {
+  slip_tag?:string|null;
   order_id: number; kind: SignKind; staff_id: number; secret: string; returned_count: number | null; note: string | null;
   pay_method: 'CASH' | 'UPI' | null; pay_ref: string | null; status: 'WAITING' | 'DISPUTED'; reason: string | null; tries: number; created_at: string; expires_at: string;
 };
@@ -204,15 +205,15 @@ async function getSignoffTries(orderId: number, kind: SignKind, at: string) {
 const tooManyCodes = () => new HttpError(429, `Too many wrong codes. Wait up to ${REQUEST_MINUTES} minutes before sending the student a new code.`);
 
 /** Ask the student to confirm: a pop-up with the code opens on their app. Replaces an earlier request. */
-export async function openRequest(o: OrderForSign, kind: SignKind, staffId: number, extra: { returned_count?: number; note?: string; pay_method?: string | null; pay_ref?: string } = {}) {
+export async function openRequest(o: OrderForSign, kind: SignKind, staffId: number, extra: { slip_tag?:string; returned_count?: number; note?: string; pay_method?: string | null; pay_ref?: string } = {}) {
   await db.tx(async () => {
     await db.lockRow('orders', o.id);
     const at = nowIso();
     const tries = await getSignoffTries(o.id, kind, at);
     if (tries >= MAX_TRIES) throw tooManyCodes();
     await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [o.id, kind]);
-    await db.run(`INSERT INTO confirm_requests (workspace_id, order_id, kind, staff_id, secret, returned_count, note, pay_method, pay_ref, status, tries, created_at, expires_at)
-      VALUES (${workspaceId()}, ?,?,?,?,?,?,?,?,?,?,?,?)`, [o.id, kind, staffId, crypto.randomBytes(18).toString('base64url'), extra.returned_count ?? null, extra.note || null,
+    await db.run(`INSERT INTO confirm_requests (workspace_id, order_id, kind, staff_id, secret, slip_tag, returned_count, note, pay_method, pay_ref, status, tries, created_at, expires_at)
+      VALUES (${workspaceId()}, ?,?,?,?,?,?,?,?,?,?,?,?,?)`, [o.id, kind, staffId, crypto.randomBytes(18).toString('base64url'),extra.slip_tag??null, extra.returned_count ?? null, extra.note || null,
       extra.pay_method ?? null, extra.pay_ref || null, 'WAITING', tries, at, new Date(Date.parse(at) + REQUEST_MINUTES * 60_000).toISOString()]);
     await notify(o.student_id, kind === 'DROPOFF' ? `Confirm your drop-off ${o.order_no}` : `Confirm you received ${o.order_no}`,
       'Open the app: tell the staff the code on your screen to confirm.', o.id);

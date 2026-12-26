@@ -1,3 +1,5 @@
+import {useRotatingCode} from './signoff';
+import {SlipList} from './slips';
 import {hoursLabel,clock,durationLabel,type PickupOptions,type Hours} from '../shared/store-hours';
 import { FormEvent, lazy, Suspense, useEffect, useState } from 'react';
 import { api, ApiError, Order, Service } from './api';
@@ -11,6 +13,7 @@ const DeliveryMap=lazy(()=>import('./delivery-map'));
 type Address={id:number;label:string;house:string;locality:string;city:string;postcode:string;landmark:string;
   preferred:number;lat:number|null;lng:number|null};
 export type Booking={
+  collection_key?:string;slips?:Order['slips'];
   id:number;user_id:number;name:string;mobile:string;address:string;lat:number|null;lng:number|null;
   pickup_day:string;pickup_time:string;pickup_end?:string|null;pickup_within?:number|null;instructions:string;service_id:number;service_name:string;
   state:'REQUESTED'|'ACCEPTED'|'LINKED'|'DISPATCHED';order_id:number|null;order_no:string|null;order_status:Order['status']|null;
@@ -26,6 +29,15 @@ export const tripStatus=(b:Booking)=>b.state==='REQUESTED'?t('Awaiting confirmat
   b.state==='ACCEPTED'?(b.pickup_collected_at?t('Picked up · awaiting check-in'):t('Pickup confirmed')):
   b.state==='DISPATCHED'?t('Out for delivery'):b.order_status==='READY'?t('Ready for delivery'):b.order_status==='WASHING'?t('Washing'):t('Laundry received');
 
+function CollectionCode({booking,token}:{booking:number;token:string}){
+  const {code,left,failed}=useRotatingCode(token,booking,'DROPOFF');
+  return <div className="stack">
+    <small>Only share this code when handing your laundry to the driver.</small>
+    {failed?<ErrorNote error="Open the app securely to view your pickup code."/>:
+      <b>Pickup code · {code} <small>({left}s)</small></b>}
+  </div>;
+}
+
 function bookingStatus(hours:NonNullable<Data['hours']>){
   if(hours.open) return 'Counter open';
   if(!hours.opensAt) return 'Bookings are closed';
@@ -35,7 +47,7 @@ function bookingStatus(hours:NonNullable<Data['hours']>){
 }
 
 type BookingDraft={serviceId?:number;instructions:string};
-export function HomeDelivery({services,profileAddress,estimate}:{services:Catalog;profileAddress?:string;estimate?:BookingDraft}) {
+export function HomeDelivery({addressesOnly,services,profileAddress,estimate}:{addressesOnly?:boolean;services:Catalog;profileAddress?:string;estimate?:BookingDraft}) {
   const list=useLoad(async()=>{
     try { return await api<Data>(path); }
     catch(e) { if(e instanceof ApiError && e.status===403) return null; throw e; }
@@ -61,15 +73,26 @@ export function HomeDelivery({services,profileAddress,estimate}:{services:Catalo
   const sheet=screen && <BookingSheet data={d} services={services} profileAddress={profileAddress} booking={screen==='book'}
     estimate={estimate} reload={list.reload} close={()=>setScreen(null)}/>;
   const book=()=>{setScreen('book');void list.reload();};
-  if(estimate) return pending ? <button onClick={()=>go('')}>{t('View pickup')}</button> :
+  if(estimate) return pending ? <button onClick={()=>go('pickups')}>{t('View pickup')}</button> :
     <><button className="estimate-book" onClick={book}>{t('Book')}</button>{sheet}</>;
   const address=d.addresses.find(a=>a.preferred) ?? d.addresses[0];
+  if(addressesOnly)return <section className="pickup-options">
+    <button className="pickup-address" onClick={()=>setScreen('addresses')}>
+      <Icon name="home" size={21}/><span><b>{t('Pickup & delivery addresses')}</b>
+        <small>{address ? label(address) : profileAddress || t('Saved addresses')}</small></span>
+      <Icon name="next" size={17}/>
+    </button>
+    {sheet}
+  </section>;
   return <section className="pickup-options">
+    {!d.rows.length && <p className="muted">No active trips. Your pickup and return delivery will appear here.</p>}
     {d.rows.map(b=><div className="home-service home-trip" key={b.id}>
       <strong>{tripStatus(b)}</strong>
       <span>{b.service_name} · {b.order_no || tripTime(b)}</span>
       <small>{b.address}</small>
-      {b.order_id ? <button className="delivery-link" onClick={()=>go('slip/'+b.order_id)}>{t('Open slip')}</button> :
+      {b.collection_key && <CollectionCode key={b.collection_key} booking={b.id} token={b.collection_key}/>}
+      <SlipList o={{slips:b.slips,delivery_state:b.state==='DISPATCHED'?'DISPATCHED':'LINKED'}}/>
+      {b.order_id ? <button className="delivery-link" onClick={()=>go('pickups/slip/'+b.order_id)}>{t('Open slip')}</button> :
         !b.pickup_collected_at && <button className="delivery-link" disabled={busy} onClick={()=>cancel(b)}>{t('Cancel pickup')}</button>}
     </div>)}
     {(error || list.error) && <ErrorNote error={error || list.error!} retry={list.reload}/>}
@@ -77,11 +100,6 @@ export function HomeDelivery({services,profileAddress,estimate}:{services:Catalo
       <Icon name="truck" size={24}/><span><b>{d.hours?.open===false?t('Plan a pickup'):t('Book a pickup')}</b>
         {d.hours && <small>{d.hours.open&&d.hours.scheduled!==false?hoursLabel(d.hours):bookingStatus(d.hours)}</small>}</span>
       <Icon name="next" size={18}/></button> : <p className="muted">{t('No services available')}</p>)}
-    <button className="pickup-address" onClick={()=>setScreen('addresses')}>
-      <Icon name="home" size={21}/><span><b>{t('Home pickup and delivery')}</b>
-        <small>{address ? label(address) : profileAddress || t('Saved addresses')}</small></span>
-      <Icon name="next" size={17}/>
-    </button>
     {sheet}
   </section>;
 }
@@ -115,7 +133,7 @@ function BookingSheet({data,services,profileAddress,booking,reload,close,estimat
     const result=await submit(()=>api(path+'/bookings',{body:{addressId:address.id,serviceId:service,...schedule,instructions}}),t('Pickup requested'));
     if(!result) await options.reload();
     await reload();
-    if(result) close();
+    if(result){close();if(estimate)go("pickups");}
   }
   if(edit) return <AddressEditor current={edit==='new'?undefined:edit} initial={!data.addresses.length?profileAddress:undefined}
     close={()=>setEdit(null)} saved={async id=>{await reload();setChosen(id);setEdit(null);}}/>;

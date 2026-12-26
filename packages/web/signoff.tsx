@@ -1,3 +1,4 @@
+import {basketScope} from './slips';
 import { translate } from './i18n';
 /**
  * Two-sided register on screen. When staff take an order or hand clothes back, the student's app shows a
@@ -66,13 +67,13 @@ export function useRotatingCode(key: string, orderId: number, kind: ConfirmKind,
 
 /* ------------------------------------------------- what the student agrees to */
 
-type Who = Pick<Order, 'student_name' | 'id_card_no' | 'order_no' | 'clothes_count' | 'weight_kg' | 'service_name' | 'tag_no'>;
+type Who = Pick<Order, 'student_name' | 'id_card_no' | 'order_no' | 'clothes_count' | 'weight_kg' | 'service_name' | 'tag_no' | 'basket_cards'>;
 export function dropoffSentence(o: Who) {
   const w = Number(o.weight_kg) > 0 ? ` (${kg(o.weight_kg)})` : '';
-  return `I, ${o.student_name} (ID ${o.id_card_no}), gave ${o.clothes_count} clothes${w} for ${o.service_name || 'Wash & fold'}, order ${o.order_no}${o.tag_no ? `, basket card ${o.tag_no}` : ''}.`;
+  return `I, ${o.student_name}${o.id_card_no?' (ID '+o.id_card_no+')':''}, gave ${o.clothes_count} clothes${w} for ${o.service_name || 'Wash & fold'}, order ${o.order_no}${o.basket_cards||o.tag_no ? `, basket ${o.basket_cards||o.tag_no}` : ''}.`;
 }
 export function pickupSentence(o: Who, returned: number, note?: string | null) {
-  return `I, ${o.student_name} (ID ${o.id_card_no}), received ${returned} of the ${o.clothes_count} clothes I gave for order ${o.order_no}${o.tag_no ? `, basket card ${o.tag_no}` : ''}.${note?.trim() ? ` Staff note: ${note.trim()}` : ''}`;
+  return `I, ${o.student_name}${o.id_card_no?' (ID '+o.id_card_no+')':''}, received ${returned} of the ${o.clothes_count} clothes I gave for order ${o.order_no}${o.basket_cards||o.tag_no ? `, basket ${o.basket_cards||o.tag_no}` : ''}.${note?.trim() ? ` Staff note: ${note.trim()}` : ''}`;
 }
 
 const HOW: Record<string, string> = {
@@ -88,7 +89,7 @@ export const ackLabel = (ack?: string | null, kind?: 'DROPOFF' | 'PICKUP') =>
  * Staff type the code the student reads from their phone. Sends the student a new code when none is
  * waiting (or `start` asks to). For pickup, `start` holds the counted clothes and payment.
  */
-export function CodeEntry({ o, kind, start, onDone, onBack, autoStart }: {
+export function CodeEntry({ o, kind, start, onDone, onBack, autoStart,slipTag }: { slipTag?:string;
   o: Order; kind: ConfirmKind; start?: { returnedCount: number; note: string; payMethod?: 'CASH' | 'UPI'; payRef?: string };
   onDone: (o: Order) => void; onBack?: () => void; autoStart?: boolean;
 }) {
@@ -99,14 +100,17 @@ export function CodeEntry({ o, kind, start, onDone, onBack, autoStart }: {
   const sending = useFormAction();
   const checking = useFormAction();
   const done = useRef(false);
+  const revision=useRef(0);
   const req = cur.confirm_requests?.find(r => r.kind === kind);
   const input = useRef<HTMLInputElement>(null);
 
-  const send = async () => {
-    const r = await sending.submit(() => api<Order>(`/ops/orders/${o.id}/confirm-request`, { body: { kind, ...(start ?? {}) } }));
+  const send = async (tag?:string) => {
+    revision.current++;
+    const r = await sending.submit(() => api<Order>(`/ops/orders/${o.id}/confirm-request`, { body: { kind, ...(start ?? {}),slipTag:tag } }));
+    revision.current++;
     if (r) { setCur(r); setSeen(Date.now()); setCode(''); input.current?.focus(); }
   };
-  useEffect(() => { if (autoStart && !req) void send(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (autoStart && !req && !(kind==='DROPOFF' && o.slips?.length)) void send(slipTag); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // Watch for "something is wrong" from the student, and the request expiring.
   useEffect(() => {
     let live = true;
@@ -115,21 +119,40 @@ export function CodeEntry({ o, kind, start, onDone, onBack, autoStart }: {
       tick(n => n + 1);
       if (busy) return;
       busy = true;
-      api<Order>(`/ops/orders/${o.id}`).then(r => { if (live && !done.current) { setCur(r); setSeen(Date.now()); } }).catch(() => {}).finally(() => { busy = false; });
+      const version=revision.current;
+      api<Order>(`/ops/orders/${o.id}`).then(r => { if (live && !done.current && version===revision.current) { setCur(r); setSeen(Date.now()); } }).catch(() => {}).finally(() => { busy = false; });
     }, 3000);
     return () => { live = false; clearInterval(t); };
   }, [o.id]);
   const confirm = async (value = code) => {
-    if (value.length !== 6) return;
-    const r = await checking.submit(() => api<Order>(`/ops/orders/${o.id}/confirm`, { body: { kind, code: value } }), kind === 'DROPOFF' ? translate("Drop-off confirmed by the student") : translate("{value1} handed over", { value1: o.order_no }));
+    if (value.length !== 6 || sending.busy || checking.busy) return;
+    revision.current++;
+    const r = await checking.submit(() => api<Order>(`/ops/orders/${o.id}/confirm`, { body: { kind, code: value,slipTag:req?.slip_tag??null } }), kind === 'DROPOFF' ? translate("Drop-off confirmed by the student") : translate("{value1} handed over", { value1: o.order_no }));
+    revision.current++;
+    if(r && kind==='DROPOFF' && r.slips?.some(s=>!s.received)){
+      setCur(r);setCode('');return;
+    }
     if (r) { done.current = true; onDone(r); } else { setCode(''); input.current?.focus(); void api<Order>(`/ops/orders/${o.id}`).then(setCur).catch(() => {}); }
   };
   const left = req ? Math.max(0, (req.seconds_left ?? 600) - Math.round((Date.now() - seen) / 1000)) : 0;
-  const sentence = kind === 'DROPOFF' ? dropoffSentence(cur) : pickupSentence(cur, req?.returned_count ?? start?.returnedCount ?? cur.clothes_count, req?.note ?? start?.note);
+  const remaining=cur.slips?.filter(s=>kind==='DROPOFF'?!s.received:s.status!=='DELIVERED')??[];
+  const tag=req?req.slip_tag:slipTag;
+  const selected=remaining.filter(s=>!tag||s.tag===tag);
+  const target=selected.length?basketScope(cur,selected):cur;
+  const sentence = kind === 'DROPOFF' ? dropoffSentence(target) : pickupSentence(target, req?.returned_count ?? start?.returnedCount ?? cur.clothes_count, req?.note ?? start?.note);
 
   return (
     <section className="code-box" aria-label={kind === 'DROPOFF' ? translate("Student confirms the drop-off") : translate("Student confirms they received the clothes")}>
       <h2><Icon name="lock" size={18} />{kind === 'DROPOFF' ? translate("Student confirms the drop-off") : translate("Student confirms they received it")}</h2>
+      {kind==='PICKUP' && req && (req.slip_tag??'')!==(slipTag??'') ?
+        <ErrorNote error="The requested baskets changed. Go back and reopen this order."/> : <>
+      {kind==='DROPOFF' && remaining.length>0 && <div className="stack">
+        <b>Request code for</b>
+        <div className="code-actions">
+          {remaining.length>1 && <Button size="sm" disabled={sending.busy||checking.busy||!!req&&!tag} onClick={()=>send()}>All remaining</Button>}
+          {remaining.map(s=><Button size="sm" key={s.tag} disabled={sending.busy||checking.busy||tag===s.tag} onClick={()=>send(s.tag)}>{s.tag} · {s.count} pc</Button>)}
+        </div>
+      </div>}
       <p className="code-sentence">“{sentence}”</p>
       {req?.status === 'DISPUTED' ? (
         <div className="code-dispute"><Icon name="alert" size={22} /><span><b>{cur.student_name}{" "}{translate("says something is wrong")}</b><small>“{req.reason}”. {kind === 'PICKUP' ? translate("Do not hand over yet. ") : ''}{translate("Sort it out together (a complaint was opened), then send a new code.")}</small></span></div>
@@ -137,7 +160,7 @@ export function CodeEntry({ o, kind, start, onDone, onBack, autoStart }: {
         <>
           <p className="code-ask"><span className="live-dot" />{translate("A code is on")}{" "}<b>{cur.student_name}</b>{translate("’s phone. Ask them to read it out.")}</p>
           <form className="code-form" onSubmit={e => { e.preventDefault(); void confirm(); }}>
-            <input ref={input} className="code-input" value={code} onChange={e => { const v = e.target.value.replace(/\D/g, '').slice(0, 6); setCode(v); if (v.length === 6) void confirm(v); }}
+            <input ref={input} className="code-input" disabled={sending.busy||checking.busy} value={code} onChange={e => { const v = e.target.value.replace(/\D/g, '').slice(0, 6); setCode(v); if (v.length === 6) void confirm(v); }}
               inputMode="numeric" autoComplete="one-time-code" placeholder="••••••" aria-label={translate("Code from the student’s phone")} autoFocus maxLength={6} />
             <Button tone="primary" size="lg" busy={checking.busy} disabled={code.length !== 6} icon="check">{kind === 'DROPOFF' ? translate("Confirm") : translate("Confirm and hand over")}</Button>
           </form>
@@ -149,9 +172,9 @@ export function CodeEntry({ o, kind, start, onDone, onBack, autoStart }: {
       )}
       {sending.error && <ErrorNote error={sending.error} />}
       <div className="code-actions">
-        <Button type="button" tone="plain" busy={sending.busy} icon="phone" onClick={send}>{req ? translate("Send a new code") : translate("Send the code")}</Button>
-        {onBack && <Button type="button" tone="plain" onClick={onBack}>{translate("Back")}</Button>}
-      </div>
+        <Button type="button" tone="plain" busy={sending.busy} disabled={checking.busy} icon="phone" onClick={()=>send(tag??undefined)}>{!req && kind==="DROPOFF" && remaining.length?"Send for all remaining":req ? translate("Send a new code") : translate("Send the code")}</Button>
+      </div></>}
+      {onBack && <Button type="button" tone="plain" onClick={onBack}>{translate("Back")}</Button>}
     </section>
   );
 }
@@ -175,7 +198,8 @@ export function SignatureImage({ name }: { name: string }) {
 export function SignoffRecord({ o, showEvidence }: { o: Order; showEvidence?: boolean }) {
   const list = (o.signoffs ?? []) as Signoff[];
   const row = (kind: 'DROPOFF' | 'PICKUP', ack: string | null | undefined, at: string | null | undefined) => {
-    const s = list.find(x => x.kind === kind && !x.superseded_at);
+    const records = list.filter(x => x.kind === kind && !x.superseded_at);
+    const s=records[0];
     const tone = !ack ? 'wait' : ack === 'DISPUTED' ? 'bad' : ack === 'OVERRIDE' ? 'warn' : 'ok';
     return (
       <div className={`signoff-row ${tone}`}>
@@ -187,6 +211,12 @@ export function SignoffRecord({ o, showEvidence }: { o: Order; showEvidence?: bo
         {s && <p className="signoff-statement">“{s.statement}”</p>}
         {s?.reason && <p className={`signoff-reason${s.status === 'DISPUTED' ? ' bad' : ''}`}>{s.status === 'DISPUTED' ? translate("Student says: ") : translate("Reason: ")}{s.reason}</p>}
         {s?.signature && <SignatureImage name={s.signature} />}
+        {o.slips?.length && records.length>1 ? <details>
+          <summary>Earlier basket confirmations ({records.length-1})</summary>
+          {records.slice(1).map(record=><p className="signoff-statement" key={record.id}>
+            {record.statement} · {record.staff_name} {record.reason}
+          </p>)}
+        </details>:null}
         {s && showEvidence && (
           <small className="signoff-evidence">{s.staff_name ? translate("At the counter: {value1}. ", { value1: s.staff_name }) : ''}{translate("Fingerprint")}{" "}{String(s.proof_hash ?? '').slice(0, 16)}…</small>
         )}
@@ -196,7 +226,7 @@ export function SignoffRecord({ o, showEvidence }: { o: Order; showEvidence?: bo
   return (
     <div className="signoff-record">
       {row('DROPOFF', o.dropoff_ack, o.dropoff_ack_at)}
-      {(o.status === 'DELIVERED' || o.pickup_ack) && row('PICKUP', o.pickup_ack, o.pickup_ack_at)}
+      {(o.status === 'DELIVERED' || o.pickup_ack || o.slips?.some(s=>s.status==='DELIVERED')) && row('PICKUP', o.pickup_ack, o.pickup_ack_at)}
     </div>
   );
 }

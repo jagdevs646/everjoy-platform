@@ -28,6 +28,13 @@ const THEME_COLOR: Record<Theme, string> = { public: '#EAF2FB', student: '#EAF2F
 function useTheme(theme: Theme) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    if(theme==='student'||theme==='customer'||theme==='public'){
+      const campus=theme==='student';
+      const path='/icons/'+(campus?'student':'customer');
+      document.querySelector('link[rel="icon"]')?.setAttribute('href',path+'/icon.svg?v=2');
+      document.querySelector('link[rel="apple-touch-icon"]')?.setAttribute('href',path+'/icon-180.png?v=2');
+      document.querySelector('link[rel="manifest"]')?.setAttribute('href',campus?'/student.webmanifest':'/manifest.webmanifest');
+    }
     function sync(){
     const dark=document.documentElement.dataset.mode==='dark';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?(theme==='staff'?'#1f2327':'#141823'):theme==='staff'?'#ffffff':THEME_COLOR[theme]);

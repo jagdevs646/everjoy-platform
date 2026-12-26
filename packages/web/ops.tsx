@@ -1,3 +1,4 @@
+import {SlipList,basketScope} from './slips';
 import {CardInput} from './basket-card';
 export {DefaultBasketCard} from './basket-card';
 import { useEmployee } from './employee';
@@ -52,21 +53,21 @@ function RequestPayment({o,refresh}:{o:Order;refresh?:()=>void}){
   </div>;
 }
 
-export function OrderSheet({ initialChat=false,queueRemaining,onHandedOver,id, close, onChanged, isAdmin, payFirst }: {
-  queueRemaining?:number;onHandedOver?:()=>void;initialChat?:boolean; id: number; close: () => void; onChanged?: () => void; isAdmin: boolean; payFirst: boolean }) {
+export function OrderSheet({ initialChat=false,onReceived,onHandedOver,id, close, onChanged, isAdmin, payFirst }: {
+  onReceived?:()=>void;onHandedOver?:()=>void;initialChat?:boolean; id: number; close: () => void; onChanged?: () => void; isAdmin: boolean; payFirst: boolean }) {
   const d = useLoad(() => api<Order & Partial<InvoiceQuote>>(`/ops/orders/${id}`), [id]);
   const [mode, setMode] = useState<'view' | 'handover' | 'fix' | 'cancel' | 'delete' | 'pay' | 'waive' | 'card' | 'sign' | 'dropoff-override' | 'chat'>(initialChat?'chat':'view');
   const { busy, run } = useAction();
   const changed = (o: Order) => { d.set(o); setMode('view'); onChanged?.(); };
-  const setStatus = async (status: string) => {
-    if (await run(() => api('/ops/orders/status', { body: { ids: [id], status } }), translate("Marked {value1}", { value1: status === 'READY' ? 'ready' : status.toLowerCase() }))) { await d.reload(); onChanged?.(); }
+  const setStatus = async (status: string,slipTag?:string) => {
+    if (await run(() => api('/ops/orders/status', { body: { ids: [id], status,slipTag } }), translate("Marked {value1}", { value1: status === 'READY' ? 'ready' : status.toLowerCase() }))) { await d.reload(); onChanged?.(); }
   };
   const o = d.data;
   const { can, employee, driver } = useEmployee();
   const chatAllowed = !driver && employee?.role_name!=='LAUNDRY_STAFF' && can('orders','people');
   const person = o?.customer_type === 'NON_STUDENT' ? 'customer' : 'student';
   return (
-    <Sheet title={o ? o.order_no+(queueRemaining?' · '+queueRemaining+' left':'') : translate("Order")} onClose={close} size="md" className="order-sheet">
+    <Sheet title={o ? o.order_no : translate("Order")} onClose={close} size="md" className="order-sheet">
       {!o ? (d.error ? <ErrorNote error={d.error} retry={d.reload} /> : <Loading />) : mode === 'handover' ? (
         <HandOver o={o} refresh={d.reload} payFirst={payFirst} isAdmin={isAdmin} onDone={updated=>{
           changed(updated);
@@ -74,7 +75,7 @@ export function OrderSheet({ initialChat=false,queueRemaining,onHandedOver,id, c
         }} onCancel={() => setMode('view')} />
       ) : mode === 'sign' ? (
         <div className="stack">
-          <CodeEntry o={o} kind="DROPOFF" autoStart onDone={r => { d.set(r); setMode('view'); onChanged?.(); }} onBack={() => { setMode('view'); void d.reload(); }} />
+          <CodeEntry o={o} kind="DROPOFF" autoStart onDone={r => { d.set(r); setMode('view'); onChanged?.();onReceived?.(); }} onBack={() => { setMode('view'); void d.reload(); }} />
         </div>
       ) : mode === 'card' ? (
         <ChangeCard o={o} onDone={changed} onCancel={() => setMode('view')} />
@@ -94,7 +95,6 @@ export function OrderSheet({ initialChat=false,queueRemaining,onHandedOver,id, c
         </div>
       ) : (
         <div className="stack">
-          {queueRemaining && <p className="muted">Check each customer before handover. Close to stop the batch.</p>}
           <div className="os-head">
             <StatusPill status={o.status} delivery={o.delivery_state} late={o.late} awaiting={isAwaiting(o)} />
             <PayPill o={o} />
@@ -102,6 +102,12 @@ export function OrderSheet({ initialChat=false,queueRemaining,onHandedOver,id, c
             {o.cooldown_override_until && <span className="pill acc-suspended">{translate("Taken during cooldown")}</span>}
           </div>
           <StudentLine o={o} />
+          <SlipList o={o} controls={slip=>!driver && can('edit') && isOpen(o) && slip.status!=='DELIVERED' &&
+            <span className="status-row" role="group" aria-label={'Slip '+slip.tag}>
+              {(['RECEIVED','WASHING','READY'] as const).map(s=><button key={s}
+                className={slip.status===s?'on':''} disabled={busy || slip.status===s || !slip.received || (s==='RECEIVED'&&!isAdmin)}
+                onClick={()=>setStatus(s,slip.tag)}>{s[0]+s.slice(1).toLowerCase()}</button>)}
+            </span>}/>
           {chatAllowed && <div><Button icon="chat" onClick={()=>setMode('chat')}>Order messages</Button></div>}
           {!driver && <RequestPayment key={o.id} refresh={d.reload} o={o}/>}
           {o.payment_status === 'DUE' && <p className="order-balance">{translate("Balance due")}{" "}<b>{rupees(o.amount)}</b></p>}
@@ -125,7 +131,7 @@ export function OrderSheet({ initialChat=false,queueRemaining,onHandedOver,id, c
           )}
           {o.note && <p className="note-line"><Icon name="tag" size={16} />{o.note}</p>}
           {o.cancel_reason && <p className="note-line bad"><Icon name="x" size={16} />{o.cancel_reason}</p>}
-          {driver && o.status==='READY' && (
+          {driver && (o.status==='READY'||o.slips?.some(s=>s.status==='READY')) && (
             <Button tone="primary" size="lg" block icon="check"
               disabled={!can('edit') || (o.payment_status==='DUE' && !can('billing'))}
               onClick={()=>setMode('handover')}>{translate("Hand over to")}{" "}{person}</Button>
@@ -133,11 +139,11 @@ export function OrderSheet({ initialChat=false,queueRemaining,onHandedOver,id, c
           {!driver && isOpen(o) && (
             <>
               {isAwaiting(o) && <p className="lane-note"><Icon name="lock" size={18} />{translate("The")}{" "}{person}{" "}{translate("still needs to confirm the drop-off")}{o.dropoff_ack === 'DISPUTED' ? translate(" and has reported a problem") : ''}{translate(". Once confirmed, the order can move on.")}</p>}
-              <div className="status-row" role="group" aria-label={translate("Change status")}>
+              {!o.slips?.length && <div className="status-row" role="group" aria-label={translate("Change status")}>
                 {(['RECEIVED', 'WASHING', 'READY'] as const).map(s => (
                   <button key={s} className={o.status === s ? 'on' : ''} disabled={busy || o.status === s || isAwaiting(o)} onClick={() => setStatus(s)}>{s === 'READY' ? translate("Ready") : s[0] + s.slice(1).toLowerCase()}</button>
                 ))}
-              </div>
+              </div>}
               {o.payment_status === 'DUE' && payFirst && !isAwaiting(o)
                 ? <Button tone="primary" size="lg" block icon="rupee" onClick={() => setMode('pay')}>{translate("Record payment")}</Button>
                 : <Button tone="primary" size="lg" block icon="check" onClick={() => setMode('handover')}>{translate("Hand over to")}{" "}{person}</Button>}
@@ -206,7 +212,36 @@ export function StudentLine({ o, photoSize = 44 }: { o: Pick<Order, 'student_nam
  * on their phone (staff type it in). Walk-in customers have no app: staff hand over directly. The admin
  * alone may hand over without the code, with a reason.
  */
-export function HandOver({ o, payFirst, onDone, onCancel, isAdmin, refresh }: { refresh?:()=>void; o: Order & Partial<InvoiceQuote>; payFirst: boolean; onDone: (o: Order) => void; onCancel?: () => void; isAdmin?: boolean }) {
+type HandoverProps={ refresh?:()=>void; o: Order & Partial<InvoiceQuote>; payFirst: boolean; onDone: (o: Order) => void; onCancel?: () => void; isAdmin?: boolean };
+
+export function HandOver(props:HandoverProps){
+  const {o}=props;
+  const [choice,setChoice]=useState<string>();
+  if(!o.slips?.length || (isAwaiting(o)&&!o.slips.some(s=>s.received)))return <HandoverForm {...props}/>;
+  const pending=o.slips.filter(s=>s.status!=='DELIVERED');
+  const ready=pending.filter(s=>s.received && s.status==='READY');
+  const selected=ready.filter(s=>choice===s.tag || (choice==='' && ready.length===pending.length));
+  const waiting=o.confirm_requests?.find(r=>r.kind==='PICKUP');
+  if(choice===undefined || !selected.length)return <section className="stack">
+    <h3>Choose what to hand over</h3>
+    <b>{o.student_name} · {o.order_no}</b>
+    {waiting && <small>Code pending for {waiting.slip_tag||'all remaining baskets'}. Sending another code replaces it.</small>}
+    {o.payment_status==='DUE' && <p>Collect the full invoice once, at the first handover.</p>}
+    {ready.length===pending.length && ready.length>1 && <Button tone="primary" onClick={()=>setChoice('')}>{ready.length===o.slips.length?'Whole order':'All remaining'} · {ready.length} baskets</Button>}
+    {pending.map(s=><Button key={s.tag} disabled={s.status!=='READY'||!s.received} onClick={()=>setChoice(s.tag)}>
+      {s.tag} · {s.count} pc · {s.status==='READY'?s.services:s.status.toLowerCase()}
+    </Button>)}
+    {props.onCancel && <Button onClick={props.onCancel}>Back</Button>}
+  </section>;
+  const scoped=basketScope(o,selected);
+  return <section className="stack">
+    <Button tone="plain" onClick={()=>setChoice(undefined)}>‹ Change baskets</Button>
+    <HandoverForm {...props} key={choice} slipTag={choice||undefined} o={{...scoped,status:'READY',dropoff_needed:0,
+      confirm_requests:o.confirm_requests?.filter(r=>(r.slip_tag??'')===choice)}}/>
+  </section>;
+}
+
+function HandoverForm({ o, payFirst, onDone, onCancel, isAdmin, refresh,slipTag }:HandoverProps & {slipTag?:string}) {
   const rules = useSignRules();
   const {driver} = useEmployee();
   const [count, setCount] = useState(String(o.clothes_count));
@@ -224,7 +259,7 @@ export function HandOver({ o, payFirst, onDone, onCancel, isAdmin, refresh }: { 
   const mismatch = Number(count) !== o.clothes_count;
   const needsPay = o.payment_status === 'DUE';
   const codeNeeded = rules.sign_pickup && !walkIn && !override;
-  const start = { returnedCount: Number(count), note: mismatch ? note : '', ...(needsPay ? { payMethod: method, payRef: ref } : {}) };
+  const start = { slipTag,returnedCount: Number(count), note: mismatch ? note : '', ...(needsPay ? { payMethod: method, payRef: ref } : {}) };
 
   const go = async (e: FormEvent) => {
     e.preventDefault();
@@ -237,14 +272,14 @@ export function HandOver({ o, payFirst, onDone, onCancel, isAdmin, refresh }: { 
     <ErrorNote error={translate("Resolve drop-off confirmation in Order details before handing over.")} />
     {onCancel && <Button tone="plain" block onClick={onCancel}>{translate("Back")}</Button>}
   </div>;
-  if (askCode) return <CodeEntry o={o} kind="PICKUP" start={waiting ? undefined : start} autoStart={!waiting} onDone={onDone} onBack={() => setAskCode(false)} />;
+  if (askCode) return <CodeEntry o={o} kind="PICKUP" slipTag={slipTag} start={waiting ? undefined : start} autoStart={!waiting} onDone={onDone} onBack={() => setAskCode(false)} />;
 
   return (
     <form className="handover stack" onSubmit={go}>
       {o.laundry_office_name && <p className="note-line"><Icon name="building" size={18} /><span><b>{o.laundry_office_name}</b>{' · '}{o.laundry_office_location}</span></p>}
       {o.status !== 'READY' && <p className="warn-line"><Icon name="alert" size={18} />{translate("This order is still marked “")}{o.status.toLowerCase()}{translate("”. Only hand over if the clothes are really done.")}</p>}
-      {o.basket_cards && o.items?.length && <section className="handover-baskets">
-        <h3>{translate("Gather all baskets for this order")}</h3>
+      {!!o.basket_cards && !!o.items?.length && <section className="handover-baskets">
+        <h3>{translate("Check the selected baskets")}</h3>
         <ul>{o.items.map((line, i) => <li key={i}>
           <span>{line.service_name}{line.garment ? ` · ${line.garment}` : ''} <small>({plural(line.clothes_count, 'piece')})</small></span>
           <b>{line.tag_no ? translate("Card {value1}", { value1: line.tag_no }) : translate("No card")}</b>

@@ -1,3 +1,4 @@
+import {BrandMark} from '../../packages/web/ui';
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {officeLink,ScopePicker,type Place} from '../../packages/web/workspaces';
@@ -14,7 +15,7 @@ import type {Overview} from './portal';
 export function SymbolIcon({name}:{name:string}){
   return <i aria-hidden="true" className="ops-symbol">{name}</i>;
 }
-export function OpsMark(){return <span className="ops-mark"><SymbolIcon name="local_laundry_service"/></span>}
+export function OpsMark(){return <span className="ops-mark"><BrandMark/></span>}
 export function OfficeIntro({owner=false}:{owner?:boolean}={}){
   const [paused,setPaused]=useState(false);
   return <section className="ops-intro">

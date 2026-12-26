@@ -1,3 +1,4 @@
+import {chooseSlips,moveSlips,rollup,scoped} from './slips.js';
 import {billingSchema} from './billing.js';
 import {blankBilling} from '../../packages/shared/billing.js';
 import { defaultCounterHours, openDay, hoursLabel } from '../../packages/shared/store-hours.js';
@@ -483,7 +484,7 @@ export const openBasketCards = `SELECT id, order_no, status, tag_no, tag_key FRO
   WHERE tag_key IS NOT NULL AND status IN ('RECEIVED','WASHING','READY')
   UNION
   SELECT o.id, o.order_no, o.status, i.tag_no, i.tag_key FROM invoice_items i JOIN orders o ON o.id = i.order_id
-  WHERE i.tag_key IS NOT NULL AND o.status IN ('RECEIVED','WASHING','READY')`;
+  WHERE i.tag_key IS NOT NULL AND i.slip_delivered IS NULL AND o.status IN ('RECEIVED','WASHING','READY')`;
 
 export async function cardInUse(card: string, exceptOrderId = 0) {
   return db.get<{ id: number; order_no: string; status: string; tag_no: string }>(
@@ -854,7 +855,7 @@ async function notifyReady(o: {id:number;student_id:number;order_no:string;payme
     message+(o.payment_status==='DUE'? ` Balance due: ₹${o.amount}.`:''),o.id);
 }
 
-export async function setStatus(actorId: number, ids: number[], status: 'RECEIVED' | 'WASHING' | 'READY', opts: { allowBackToReceived?: boolean } = { allowBackToReceived: true }) {
+export async function setStatus(actorId: number, ids: number[], status: 'RECEIVED' | 'WASHING' | 'READY', opts: { allowBackToReceived?: boolean; slipTag?:string } = { allowBackToReceived: true }) {
   return db.tx(async () => {
     // Lock every order up front, in id order, so two overlapping batch updates can't deadlock on Postgres.
     for (const id of [...new Set(ids)].sort((a, b) => a - b)) await db.lockRow('orders', id);
@@ -862,14 +863,25 @@ export async function setStatus(actorId: number, ids: number[], status: 'RECEIVE
     for (const id of ids) {
       const o = await getOrderRow(id);
       if (!OPEN.includes(o.status)) throw new HttpError(409, `${o.order_no} is ${o.status.toLowerCase()} and cannot be changed.`);
-      if (o.status === status) continue;
-      if (await db.get(`SELECT id FROM orders WHERE id = ? AND ${awaitingSql()}`, [id])) {
+      if(opts.slipTag && (!o.basket_cards||ids.length!==1))throw new HttpError(409,'Select one order with separate baskets.');
+      if (o.status === status && !opts.slipTag && !o.basket_cards) continue;
+      if (await db.get(`SELECT id FROM orders WHERE id = ? AND ${awaitingSql()}`, [id]) &&
+        !(opts.slipTag && await db.get('SELECT 1 FROM invoice_items WHERE order_id=? AND tag_no=? AND slip_received IS NOT NULL',[id,opts.slipTag]))) {
         throw new HttpError(409, `${o.order_no} is not confirmed by the student yet. Ask for the code on their phone first: until then it does not count as received.`, { code: 'NOT_CONFIRMED' });
       }
       if (status === 'RECEIVED' && !opts.allowBackToReceived) throw new HttpError(403, `${o.order_no} is already ${o.status.toLowerCase()}. Only the admin can move it back to received.`);
-      if (o.status === 'READY' && await db.get("SELECT id FROM home_bookings WHERE order_id=? AND state='DISPATCHED'",[id]))
-        throw new HttpError(409,'This order is already out for delivery.');
+      if ((o.status === 'READY'||o.basket_cards) && await db.get("SELECT id FROM home_bookings WHERE order_id=? AND state='DISPATCHED'",[id]))
+        {
+        if(!opts.slipTag||status==='RECEIVED'||(await db.get("SELECT 1 FROM invoice_items WHERE order_id=? AND tag_no=? AND slip_status='READY'",[id,opts.slipTag])))
+          throw new HttpError(409,'This order is already out for delivery.');
+      }
       const now = nowIso();
+      if(o.basket_cards){
+        if(!await moveSlips(id,opts.slipTag,status,o.status,now))continue;
+        await addEvent(id,status,opts.slipTag?'Basket '+opts.slipTag:'All outstanding baskets',actorId);
+        if(status==='READY')await notify(o.student_id,o.order_no+' · '+(opts.slipTag?'Basket '+opts.slipTag:'Remaining baskets')+' ready','Open the slip to see the status of each basket.',id);
+        changed++;continue;
+      }
       await db.run(`UPDATE orders SET status = ?, ready_at = ?, updated_at = ? WHERE workspace_id = ${workspaceId()} AND (id = ?)`, [status, status === 'READY' ? now : o.ready_at, now, id]);
       await addEvent(id, status, null, actorId);
       if (status === 'READY') await notifyReady(o, 'Show your slip QR at the counter.');
@@ -894,36 +906,68 @@ export async function recordPayment(actorId: number, id: number, method: 'CASH' 
 }
 
 /** Checks before clothes leave the counter (also used before asking the student to confirm on their phone). */
-export async function checkHandover(id: number, returnedCount: number, note: string, paying = false) {
+export async function checkHandover(id: number, returnedCount: number, note: string, paying = false, slipTag?:string|null) {
   const s = await getSettings();
   const o = await getOrderRow(id);
   if (o.status === 'DELIVERED') throw new HttpError(409, `${o.order_no} was already handed over. Do not give clothes again.`);
   if (o.status === 'CANCELLED') throw new HttpError(409, `${o.order_no} was cancelled.`);
   if (s.pay_before_pickup && o.payment_status === 'DUE' && !paying) throw new HttpError(409, `Collect ₹${o.amount} before handing over ${o.order_no}.`);
-  if (returnedCount !== o.clothes_count && !note.trim()) throw new HttpError(422, `Count mismatch: ${o.clothes_count} given, ${returnedCount} returned. Add a note explaining why.`);
-  if (await db.get(`SELECT id FROM orders WHERE id = ? AND ${awaitingSql()}`, [id])) {
+  if(!o.basket_cards&&slipTag)throw new HttpError(409,'Check the basket assignment.');
+  const group=o.basket_cards?await chooseSlips(id,'PICKUP',slipTag):null;
+  const expected=group?group.selected.reduce((n,s)=>n+s.count,0):o.clothes_count;
+  if (returnedCount !== expected && !note.trim()) throw new HttpError(422, `Count mismatch: ${expected} given, ${returnedCount} returned. Add a note explaining why.`);
+  if (!group?.selected.every(s=>s.received) && await db.get(`SELECT id FROM orders WHERE id = ? AND ${awaitingSql()}`, [id])) {
     throw new HttpError(409, `${o.order_no} needs drop-off confirmation before handover.`, { code: 'NOT_CONFIRMED' });
   }
-  return { s, o };
+  return { s, o, group };
 }
 
 /**
  * Hand the clothes back. With "student confirms collection" on (default), `proof` is needed: the student's
  * finger signature on the counter screen, their confirmation in the app, or (admin only) an override with a reason.
  */
-export async function deliverOrder(actorId: number, id: number, returnedCount: number, note: string, proof?: Proof, origin?: Origin) {
+export async function deliverOrder(actorId: number, id: number, returnedCount: number, note: string, proof?: Proof, origin?: Origin, slipTag?:string|null) {
   await db.tx(async () => {
     await db.lockRow('orders', id);
-    const { s, o } = await checkHandover(id, returnedCount, note);
+    const { s, o, group } = await checkHandover(id, returnedCount, note,false,slipTag);
     if (s.sign_pickup && !proof) throw new HttpError(409, 'Ask the student for the code on their phone before you hand the clothes over.', { code: 'SIGN_NEEDED' });
     // Match intake's per-student lock so a new order sees any handover already committed.
     if (currentWorkspace().kind === 'CAMPUS') await db.lockRow('users', o.student_id);
     const at = nowIso();
+    let total=returnedCount;
+    if(group){
+      const wid=workspaceId();
+      const prior=await db.get<{n:number}>('SELECT SUM(slip_returned) AS n FROM invoice_items WHERE order_id=?',[id]);
+      total+=Number(prior?.n??0);
+      const cards=group.selected.map(s=>s.tag).join(', ');
+      // Keep counts once per handover, even when a card covers several services.
+      const lines=await db.all<{line_no:number}>(`SELECT line_no FROM invoice_items WHERE order_id=? AND slip_delivered IS NULL
+        AND (?='' OR COALESCE(tag_no,?)=?) ORDER BY line_no`,[id,slipTag||'',o.tag_no,slipTag||'']);
+      if(!lines.length)throw new HttpError(409,'No remaining baskets.');
+      await db.run(`UPDATE invoice_items SET slip_status='DELIVERED',slip_delivered=?,slip_returned=CASE WHEN line_no=? THEN CAST(? AS INTEGER) ELSE NULL END
+        WHERE workspace_id=? AND order_id=? AND slip_delivered IS NULL AND (?='' OR COALESCE(tag_no,?)=?)`,
+        [at,lines[0].line_no,returnedCount,wid,id,slipTag||'',o.tag_no,slipTag||'']);
+      if(proof){
+        const so=scoped(await orderForSign(id),group.selected);
+        await recordSignoff({o:so,kind:'PICKUP',proof,staffId:actorId,at,origin,returned:returnedCount,partial:group.partial,
+          statement:statementFor('PICKUP',so,at,returnedCount,note.trim())});
+      }
+      await logActivity(actorId,'BASKET_HANDOVER','order',o.order_no,cards+' · '+returnedCount+' pieces '+note);
+      if(group.partial){
+        if(slipTag===o.tag_no)await db.run('UPDATE orders SET tag_key=NULL WHERE workspace_id=? AND id=?',[wid,id]);
+        await rollup(id,at);
+        await db.run("DELETE FROM confirm_requests WHERE workspace_id=? AND order_id=? AND kind='PICKUP'",[wid,id]);
+        await db.run("UPDATE home_bookings SET state='LINKED',pickup_booking_id=NULL WHERE workspace_id=? AND order_id=? AND state='DISPATCHED' AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN orders o ON i.order_id=o.id WHERE i.order_id=? AND COALESCE(i.slip_status,o.status)='READY')",[wid,id,id]);
+        await notify(o.student_id,o.order_no+' · Basket '+cards+' collected',returnedCount+' pieces returned. Other baskets remain open.',id);
+        return;
+      }
+    }
+    returnedCount=total;
     if (o.status !== 'READY') await addEvent(id, 'READY', 'Marked ready at handover', actorId);
     await db.run(`UPDATE orders SET status = 'DELIVERED', ready_at = COALESCE(ready_at, ?), delivered_by = ?, delivered_at = ?, returned_count = ?, updated_at = ? WHERE workspace_id = ${workspaceId()} AND (id = ?)`,
       [at, actorId, at, returnedCount, at, id]);
     await addEvent(id, 'DELIVERED', `${returnedCount} of ${o.clothes_count} clothes returned${note ? `, ${note}` : ''}`, actorId);
-    if (proof) {
+    if (proof && !group) {
       const so = await orderForSign(id);
       await recordSignoff({ o: so, kind: 'PICKUP', proof, staffId: actorId, at, statement: statementFor('PICKUP', so, at, returnedCount, note.trim()), origin, returned: returnedCount });
     }
@@ -937,6 +981,7 @@ export async function cancelOrder(actorId: number, id: number, reason: string, o
   await db.tx(async () => {
     await db.lockRow('orders', id);
     const o = await getOrderRow(id);
+    if(await db.get("SELECT 1 FROM invoice_items WHERE order_id=? AND slip_delivered IS NOT NULL",[id]))throw new HttpError(409,'A basket has already been handed over. This order cannot be cancelled.');
     const deleting = !!options?.deleteBeforeReady;
     if (deleting && (o.ready_at || !['RECEIVED', 'WASHING'].includes(o.status) ||
       await db.get("SELECT id FROM order_events WHERE order_id = ? AND type = 'READY' LIMIT 1", [id])))
@@ -997,7 +1042,7 @@ export async function runAutoAdvance(now = new Date()) {
   let washing = 0;
   let ready = 0;
   const toReady = await db.all<{ id: number; order_no: string; student_id: number; payment_status: string; amount: number }>(
-    `SELECT id, order_no, student_id, payment_status, amount FROM orders WHERE status IN ('RECEIVED','WASHING') AND expected_at <= ? AND NOT ${awaitingSql()} ORDER BY id LIMIT 500`, [at]);
+    `SELECT id, order_no, student_id, payment_status, amount FROM orders WHERE status IN ('RECEIVED','WASHING') AND NOT EXISTS (SELECT 1 FROM invoice_items i WHERE i.order_id=orders.id AND i.slip_status IS NOT NULL) AND expected_at <= ? AND NOT ${awaitingSql()} ORDER BY id LIMIT 500`, [at]);
   for (const o of toReady) {
     const r = await db.run(`UPDATE orders SET status = 'READY', ready_at = ?, updated_at = ? WHERE workspace_id = ${workspaceId()} AND (id = ? AND status IN ('RECEIVED','WASHING'))`, [at, at, o.id]);
     if (r.changes !== 1) continue;
@@ -1006,7 +1051,7 @@ export async function runAutoAdvance(now = new Date()) {
     await notifyReady(o, currentWorkspace().kind==='RETAIL' ? `Collect with your slip QR. Counter hours: ${hoursLabel(s)}.` : `Collect it in pickup hours (${s.pickup_from}–${s.pickup_to}) with your slip QR.`);
   }
   const washingBefore = new Date(now.getTime() - s.auto_washing_hours * 3600_000).toISOString();
-  const toWash = await db.all<{ id: number }>(`SELECT id FROM orders WHERE status = 'RECEIVED' AND received_at <= ? AND NOT ${awaitingSql()} ORDER BY id LIMIT 500`, [washingBefore]);
+  const toWash = await db.all<{ id: number }>(`SELECT id FROM orders WHERE status = 'RECEIVED' AND NOT EXISTS (SELECT 1 FROM invoice_items i WHERE i.order_id=orders.id AND i.slip_status IS NOT NULL) AND received_at <= ? AND NOT ${awaitingSql()} ORDER BY id LIMIT 500`, [washingBefore]);
   for (const o of toWash) {
     const r = await db.run(`UPDATE orders SET status = 'WASHING', updated_at = ? WHERE workspace_id = ${workspaceId()} AND (id = ? AND status = 'RECEIVED')`, [at, o.id]);
     if (r.changes !== 1) continue;

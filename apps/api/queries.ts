@@ -1,3 +1,4 @@
+import {attachSlips} from './slips.js';
 import { needsStaffReply } from './order-chat.js';
 import { db } from './db.js';
 import crypto from 'node:crypto';
@@ -22,6 +23,7 @@ const ORDER_FROM = `FROM orders o JOIN users u ON u.id = o.student_id LEFT JOIN 
   LEFT JOIN laundry_offices lo ON lo.id = o.laundry_office_id AND lo.workspace_id = o.workspace_id`;
 
 export type OrderFilters = {
+  bySlip?:string;
   status?: string; q?: string; from?: string; to?: string; hostel?: string; payment?: string; studentId?: number;
   laundryOffice?: number; limit?: number; offset?: number; account_tag?:string; customerType?:string; customerId?:number; includeDeleted?: boolean; columns?:string; directoryFields?:boolean;
 };
@@ -46,6 +48,10 @@ export function orderWhere(f: OrderFilters, now: string) {
   else if (f.status==='COOLDOWN') where.push("o.cooldown_override_until IS NOT NULL AND o.status!='CANCELLED'");
   else if (f.status==='PAID_UPI') where.push("o.paid_method='UPI' AND o.payment_status='PAID' AND o.status!='CANCELLED'");
   else if (f.status==='MESSAGES') where.push(`o.status IN ('RECEIVED','WASHING','READY') AND ${needsStaffReply}`);
+  else if(f.bySlip && ['RECEIVED','WASHING','READY'].includes(f.status||'')){
+    where.push("(o.status=? OR (o.status IN ('RECEIVED','WASHING','READY') AND EXISTS (SELECT 1 FROM invoice_items i WHERE i.order_id=o.id AND i.slip_status=?)))");
+    p.push(f.status,f.status);
+  }
   else if (f.status) { where.push('o.status = ?'); p.push(f.status); }
   if (f.laundryOffice===0) where.push('o.laundry_office_id IS NULL');
   else if (f.laundryOffice!==undefined) { where.push('o.laundry_office_id=?'); p.push(f.laundryOffice); }
@@ -103,6 +109,7 @@ export async function listOrders(f: OrderFilters) {
   if(f.columns)return tablePage(`SELECT ${ORDER_COLS}${people} ${ORDER_FROM} ${sql}`,[now,...p],f.columns,columns,'id DESC',limit,offset);
   const rows = await db.all(`SELECT ${ORDER_COLS}${people} ${ORDER_FROM} ${sql} ORDER BY o.id DESC LIMIT ? OFFSET ?`, [now, ...p, limit, offset]);
   const total = (await db.get<{ c: number }>(`SELECT COUNT(*) AS c ${ORDER_FROM} ${sql}`, p))!.c;
+  if(f.bySlip)await attachSlips(rows);
   return { rows, total };
 }
 
@@ -112,10 +119,11 @@ export async function orderDetail(id: number, opts: { includeQr?: boolean } = {}
   const events = await db.all(`SELECT e.type, e.note, e.at, u.name AS by_name, u.role AS by_role FROM order_events e LEFT JOIN actor_names u ON u.id = e.by_user WHERE e.order_id = ? ORDER BY e.id`, [id]);
   const signoffs = await signoffsFor(id, !!opts.includeQr);
   // Codes the counter is waiting for (staff see the status, never the code).
-  const requests = opts.includeQr ? [] : (await db.all<Record<string, unknown> & { expires_at: string }>(`SELECT r.kind, r.returned_count, r.note, r.pay_method, r.status, r.reason, r.tries,
+  const requests = opts.includeQr ? [] : (await db.all<Record<string, unknown> & { expires_at: string }>(`SELECT r.kind,r.slip_tag,r.returned_count, r.note, r.pay_method, r.status, r.reason, r.tries,
       r.created_at, r.expires_at, u.name AS staff_name FROM confirm_requests r JOIN actor_names u ON u.id = r.staff_id WHERE r.order_id = ? AND r.expires_at > ?`, [id, nowIso()]))
     .map(r => ({ ...r, seconds_left: Math.max(0, Math.round((Date.parse(r.expires_at) - Date.now()) / 1000)) }));
   const items = await db.all('SELECT line_no,service_id,service_name,garment,unit,rate,weight_kg,clothes_count,amount,within_kg,extra_kg,tag_no,condition_note,care_note FROM invoice_items WHERE order_id=? ORDER BY line_no',[id]);
+  await attachSlips([o]);
   return { ...o, items, events, signoffs, confirm_requests: requests };
 }
 

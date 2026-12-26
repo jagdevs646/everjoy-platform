@@ -1,8 +1,9 @@
+import {OrderProgressLabel,SlipList} from '../../packages/web/slips';
 import {useEffect, useState} from 'react';
 import {api, type Order} from '../../packages/web/api';
 import {translate as t} from '../../packages/web/i18n';
 import {go, kg, plural, rupees, useLoad, when} from '../../packages/web/lib';
-import {Button, Empty, ErrorNote, Icon, isAwaiting, Loading, PayPill, StatusPill} from '../../packages/web/ui';
+import {Button, Empty, ErrorNote, Icon, Loading, PayPill} from '../../packages/web/ui';
 
 type Group = 'all' | 'active' | 'ready' | 'completed';
 type History = {rows:Order[]; total:number; counts?:Record<Group,number>};
@@ -55,7 +56,8 @@ export function MyOrders({retail}:{retail:boolean}) {
             <span className="past-title"><b>{o.order_no}{retail && ' · '+rupees(o.amount)}</b>
               <small>{[when(o.received_at,'date'),o.service_name,retail && plural(o.clothes_count,'piece'),retail && o.weight_kg>0 && kg(o.weight_kg)].filter(Boolean).join(' · ')}</small>
             </span>
-            <span className="past-status"><StatusPill status={o.status} delivery={o.delivery_state} awaiting={isAwaiting(o)}/>{retail && <PayPill o={o}/>}</span>
+            <span className="past-status"><OrderProgressLabel o={o}/>{retail && <PayPill o={o}/>}</span>
+            <SlipList o={o}/>
             {!retail && <>
               <span className="past-load"><span>{t('Items')}<b>{plural(o.clothes_count,'piece')}</b></span>
                 {o.weight_kg>0 && <span>{t('Weight')}<b>{kg(o.weight_kg)}</b></span>}

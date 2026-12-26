@@ -1,3 +1,6 @@
+import {confirmCode} from '../signoff.js';
+import {timingSafeEqual} from 'node:crypto';
+import {attachSlips,type Slip} from '../slips.js';
 import {counterAvailability} from '../counter-hours.js';
 import {pickupOptions} from '../pickup-schedule.js';
 import {hoursLabel} from '../../../packages/shared/store-hours.js';
@@ -7,7 +10,7 @@ import { db, insertId, logActivity, notify } from '../db.js';
 import { checkIntakeLocation } from '../workspaces.js';
 import { currentWorkspace, workspaceId } from '../workspace-context.js';
 import { awaitingSql, handle, HttpError, nowIso, parse, zId, zText, dayKey, addDays, localDateTimeIso } from '../util.js';
-import { type AuthUser, type AuthedRequest, requireRole } from '../auth.js';
+import { type AuthUser, type AuthedRequest, requireRole,limited,slipKey } from '../auth.js';
 import { has, readEmployee } from '../access.js';
 import { getSettings, listServices, type Settings } from '../rules.js';
 import { customerAccess, deliveryAllowed } from '../delivery.js';
@@ -27,18 +30,26 @@ const missing = () => new HttpError(404,'Address not found.');
 const days = () => ({today:dayKey(),lastDay:addDays(dayKey(),14)});
 const active = `FROM home_bookings b JOIN users u ON u.id=b.user_id LEFT JOIN orders o ON o.id=b.order_id
   WHERE b.state!='CANCELLED' AND (b.order_id IS NULL OR (o.status IN ('RECEIVED','WASHING','READY') AND o.deleted_at IS NULL))`;
-const fields = 'b.*,o.status AS order_status,o.order_no,u.name,u.mobile';
+const readyOrder=(alias:string)=>`(${alias}.status='READY' OR (${alias}.status IN ('RECEIVED','WASHING') AND EXISTS
+  (SELECT 1 FROM invoice_items i WHERE i.order_id=${alias}.id AND i.slip_status='READY')))`;
+const fields = `b.*,o.basket_cards,CASE WHEN ${readyOrder('o')} THEN 'READY' ELSE o.status END AS order_status,o.order_no,u.name,u.mobile`;
+
+async function tripSlips(rows:{order_id?:number|null;basket_cards?:string|null;slips?:Slip[]}[]){
+  const orders=rows.map(row=>({id:row.order_id,basket_cards:row.basket_cards,slips:undefined as Slip[]|undefined}));
+  await attachSlips(orders);
+  orders.forEach((order,i)=>{if(order.slips)rows[i].slips=order.slips;});
+}
 const pendingPickup = "state IN ('REQUESTED','ACCEPTED')";
 const hasDelivery = `EXISTS (SELECT 1 FROM home_bookings trip JOIN orders ready ON ready.id=trip.order_id
-  WHERE trip.pickup_booking_id=b.id AND trip.state='DISPATCHED' AND ready.status='READY' AND ready.deleted_at IS NULL)`;
+  WHERE trip.pickup_booking_id=b.id AND trip.state='DISPATCHED' AND ${readyOrder('ready')} AND ready.deleted_at IS NULL)`;
 const combinedOrders = `FROM home_bookings p JOIN orders o ON o.student_id=p.user_id AND o.workspace_id=p.workspace_id
   LEFT JOIN home_bookings carry ON carry.order_id=o.id`;
-const eligibleDelivery = `p.${pendingPickup} AND p.pickup_collected_at IS NULL AND o.status='READY'
+const eligibleDelivery = `p.${pendingPickup} AND p.pickup_collected_at IS NULL AND ${readyOrder('o')}
   AND o.deleted_at IS NULL AND NOT ${awaitingSql('o.')} AND o.received_at<=p.created_at
   AND (carry.id IS NULL OR (carry.state='LINKED' AND carry.address=p.address
     AND (carry.assigned_to IS NULL OR carry.assigned_to=p.assigned_to)))`;
 type ReadyDelivery = {
-  pickup_id:number; order_id:number; order_no:string; service_name:string|null; baskets:string|null;
+  basket_cards?:string;slips?:Slip[];pickup_id:number; order_id:number; order_no:string; service_name:string|null; baskets:string|null;
   paired:0|1; status:string; payment_status:string; amount:number;
 };
 type PickupTrip = {
@@ -47,6 +58,10 @@ type PickupTrip = {
   pickup_day:string; pickup_time:string; pickup_end:string|null; pickup_within:number|null;
   service_id:number; service_name:string;
 };
+
+// A home collection predates the invoice. Its proof is valid only for this booking and driver.
+const collectionKey=(b:Pick<PickupTrip,'id'|'user_id'|'assigned_to'>)=>
+  slipKey(`collection:${workspaceId()}:${b.id}:${b.user_id}:${b.assigned_to}`);
 
 async function driverCanCollectPayment(driver:number) {
   const employee = await readEmployee(driver);
@@ -96,8 +111,10 @@ router.get('/me/delivery',handle(async(req,res)=>{
   const settings=await allowed(req);
   const user=actor(req).id;
   const addresses=await book(user);
-  const rows=await db.all(`SELECT ${fields} ${active} AND b.user_id=? ORDER BY b.id DESC`,[user]);
-  res.json({addresses,rows,...days(),hours:storeHours(settings)});
+  const rows=await db.all<PickupTrip>(`SELECT ${fields} ${active} AND b.user_id=? ORDER BY b.id DESC`,[user]);
+  await tripSlips(rows);
+  res.json({addresses,rows:rows.map(b=>settings.sign_dropoff && b.state==='ACCEPTED' && b.assigned_to && !b.pickup_collected_at
+    ? {...b,collection_key:collectionKey(b)} : b),...days(),hours:storeHours(settings)});
 }));
 
 router.post('/me/delivery/addresses',handle(async(req,res)=>{
@@ -223,15 +240,23 @@ router.get('/ops/delivery',handle(async(req,res)=>{
   const count=await db.get(`SELECT COUNT(*) AS n ${where}`);
   const pickupIds=rows.filter(b=>b.state==='REQUESTED'||b.state==='ACCEPTED').map(b=>b.id);
   const deliveries=pickupIds.length ? await db.all<ReadyDelivery>(`SELECT p.id AS pickup_id,o.id AS order_id,o.order_no,
-    o.service_name,COALESCE(o.basket_cards,o.tag_no) AS baskets,o.status,o.payment_status,o.amount,
+    o.service_name,o.basket_cards,COALESCE(o.basket_cards,o.tag_no) AS baskets,
+    CASE WHEN o.status='DELIVERED' THEN o.status ELSE 'READY' END AS status,o.payment_status,o.amount,
     CASE WHEN carry.pickup_booking_id=p.id THEN 1 ELSE 0 END AS paired
     ${combinedOrders} WHERE p.id IN (${pickupIds.map(()=>'?').join(',')})
-    AND ((${eligibleDelivery}) OR (carry.pickup_booking_id=p.id AND o.status IN ('READY','DELIVERED') AND o.deleted_at IS NULL))
+    AND ((${eligibleDelivery}) OR (carry.pickup_booking_id=p.id AND (${readyOrder('o')} OR o.status='DELIVERED') AND o.deleted_at IS NULL))
     ORDER BY o.received_at,o.id`,pickupIds) : [];
+  await tripSlips([...rows,...deliveries]);
+  for(const d of deliveries)if(d.slips && d.status==='READY'){
+    const ready=d.slips.filter(s=>s.status==='READY');
+    d.baskets=ready.map(s=>s.tag).join(', ');
+    d.service_name=ready.map(s=>s.services).join(', ');
+  }
   const dueDrivers=[...new Set(rows.filter(row=>row.assigned_to && deliveries.some(d=>d.pickup_id===row.id && d.payment_status==='DUE'))
     .map(row=>row.assigned_to!))];
   const canCollect=new Set((await Promise.all(dueDrivers.map(async id=>await driverCanCollectPayment(id)?id:null))).filter(Boolean));
   res.json({
+    require_collection_code:(await getSettings()).sign_dropoff,
     rows:rows.map(row=>({...row,can_collect_payment:canCollect.has(row.assigned_to),
       same_trip_deliveries:deliveries.filter(d=>d.pickup_id===row.id)})),
     total:Number(count?.n),
@@ -243,7 +268,8 @@ router.post(['/me/delivery/bookings/:id','/ops/delivery/:id'],handle(async(req,r
   const id=parse(zId,req.params.id);
   const user=actor(req);
   const own=user.role==='STUDENT';
-  const {action,orderId}=parse(z.object({
+  const {action,orderId,code}=parse(z.object({
+    code:z.string().regex(/^\d{6}$/).optional(),
     action:z.enum(['ACCEPT','CANCEL','DISPATCH','COLLECT','ADD_DELIVERY']),orderId:zId.optional(),
   }),req.body);
   if(own && action!=='CANCEL') throw new HttpError(403,'Staff only.');
@@ -263,6 +289,14 @@ router.post(['/me/delivery/bookings/:id','/ops/delivery/:id'],handle(async(req,r
     if(action==='COLLECT'){
       if(b.state!=='ACCEPTED' || !b.assigned_to) throw new HttpError(409,'Confirm and assign this pickup first.');
       if(!b.pickup_collected_at){
+        if((await getSettings()).sign_dropoff){
+          if(!code)throw new HttpError(409,'Ask for the pickup code in Pickups & deliveries.');
+          if(limited('collection:'+workspaceId()+':'+id,6,60000))throw new HttpError(429,'Too many attempts. Wait one minute.');
+          const step=Math.floor(Date.now()/30000);
+          const key=collectionKey(b);
+          if(![step,step-1].some(t=>timingSafeEqual(Buffer.from(confirmCode(key,id,'DROPOFF',t)),Buffer.from(code))))
+            throw new HttpError(409,'Check the pickup code and try again.');
+        }
         await db.run('UPDATE home_bookings SET pickup_collected_at=? WHERE workspace_id=? AND id=?',[nowIso(),workspaceId(),id]);
         await logActivity(user.id,'PICKUP_COLLECTED','home_booking',id);
       }
@@ -272,7 +306,7 @@ router.post(['/me/delivery/bookings/:id','/ops/delivery/:id'],handle(async(req,r
     const condition={ACCEPT:"state='REQUESTED'",CANCEL:`${pendingPickup} AND pickup_collected_at IS NULL`,DISPATCH:"state='LINKED'"}[action];
     if(action==='DISPATCH'){
       if(!b.order_id || b.order_id!==lockedOrder) throw new HttpError(409,'No order received. Please refresh.');
-      if(!await db.get("SELECT id FROM orders WHERE id=? AND status='READY' AND deleted_at IS NULL",[b.order_id]))
+      if(!await db.get(`SELECT id FROM orders o WHERE id=? AND ${readyOrder('o')} AND deleted_at IS NULL`,[b.order_id]))
         throw new HttpError(409,'Laundry must be ready first.');
     }
     const result=await db.run(`UPDATE home_bookings SET state=? WHERE workspace_id=? AND id=? AND user_id=? AND ${condition}`,

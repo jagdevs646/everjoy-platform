@@ -5,6 +5,7 @@ import {appIcon} from './app-icon.mjs';
 
 process.chdir(path.resolve(import.meta.dirname,'..'));
 const portals=JSON.parse(await readFile('android/portals.json','utf8'));
+portals.student={color:'#2F6FEB',ink:'#FFFFFF'};
 for(const [site,palette] of Object.entries(portals)){
   const folder=`public/icons/${site}`;
   await mkdir(folder,{recursive:true});

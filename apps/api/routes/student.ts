@@ -1,3 +1,4 @@
+import {attachSlips,scopedSign} from '../slips.js';
 import {counterAvailability} from '../counter-hours.js';
 import {resetPhotoReview} from '../photo-review.js';
 import {paymentEligible} from '../billing.js';
@@ -92,6 +93,7 @@ router.get('/me/home', handle(async (req, res) => {
   const openComplaints = (await db.get<{ c: number }>(`SELECT COUNT(*) AS c FROM complaints WHERE student_id = ? AND status != 'RESOLVED'`, [user.id]))!.c;
   const announcements = (await announcementsFor('hostel_id' in profile ? Number(profile.hostel_id) : null)).slice(0, 3);
   const services = await listServices();
+  await attachSlips(open);
   const orders = (open as Record<string,unknown>[]).map(withSlipKey);
   const shared = {
     home_delivery: await deliveryAllowed(user,s),
@@ -128,7 +130,7 @@ async function pendingFor(studentId: number) {
     JOIN users u ON u.id = r.staff_id WHERE o.student_id = ? AND r.status = 'WAITING' AND r.expires_at > ? ORDER BY r.created_at`, [studentId, at]);
   const requests = [];
   for (const r of rows.slice(0, 4)) {
-    const o = await orderForSign(r.order_id);
+    const o = await scopedSign(await orderForSign(r.order_id),r.kind,r.slip_tag);
     const due = await db.get<{ amount: number; payment_status: string }>('SELECT amount, payment_status FROM orders WHERE id = ?', [r.order_id]);
     requests.push({
       order_id: r.order_id, kind: r.kind, order_no: o.order_no, tag_no: o.basket_cards ?? o.tag_no, staff_name: r.staff_name, created_at: r.created_at,
@@ -158,8 +160,9 @@ router.post('/me/orders/:id/dispute', handle(async (req, res) => {
     if (!r || r.status !== 'WAITING' || r.expires_at <= nowIso()) throw new HttpError(409, 'The counter is not waiting for you on this order any more.');
     const at = nowIso();
     await db.run(`UPDATE confirm_requests SET status = 'DISPUTED', reason = ? WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [b.reason, id, b.kind]);
-    await recordSignoff({ o, kind: b.kind, proof: { method: 'PHONE', dispute: b.reason }, staffId: r.staff_id, at,
-      statement: statementFor(b.kind, o, at, r.returned_count ?? undefined, r.note ?? ''), origin: origin(req), returned: r.returned_count ?? undefined });
+    const target=await scopedSign(o,b.kind,r.slip_tag);
+    await recordSignoff({ o:target, kind: b.kind, proof: { method: 'PHONE', dispute: b.reason }, staffId: r.staff_id, at,
+      statement: statementFor(b.kind, target, at, r.returned_count ?? undefined, r.note ?? ''), origin: origin(req), returned: r.returned_count ?? undefined });
     await disputeComplaint(o, b.kind, b.reason, at);
   });
   res.json({ ok: true, pending: await pendingFor(user.id) });
@@ -180,26 +183,28 @@ router.get('/me/orders', handle(async (req, res) => {
     const pattern=likeContains(q.search.toLowerCase());
     filter+=` AND (lower(order_no) LIKE ? ESCAPE '\\' OR lower(service_name) LIKE ? ESCAPE '\\'
       OR lower(charge_note) LIKE ? ESCAPE '\\' OR lower(tag_no) LIKE ? ESCAPE '\\'
-      OR EXISTS (SELECT 1 FROM invoice_items i WHERE i.order_id=orders.id AND lower(i.garment) LIKE ? ESCAPE '\\'))`;
-    params.push(pattern,pattern,pattern,pattern,pattern);
+      OR EXISTS (SELECT 1 FROM invoice_items i WHERE i.order_id=orders.id AND (lower(i.garment) LIKE ? ESCAPE '\\' OR lower(i.tag_no) LIKE ? ESCAPE '\\')))`;
+    params.push(pattern,pattern,pattern,pattern,pattern,pattern);
   }
   if(q.from){filter+=' AND received_at>=?';params.push(q.from);}
   if(q.until){filter+=' AND received_at<?';params.push(q.until);}
   // Count all matching orders before pagination so changing tabs keeps the same totals.
-  const groups=await db.all<{status:string;c:number}>(`SELECT status, COUNT(*) AS c FROM orders WHERE ${filter} GROUP BY status`,params);
+  const ready="(status='READY' OR (status IN ('RECEIVED','WASHING') AND EXISTS (SELECT 1 FROM invoice_items i WHERE i.order_id=orders.id AND i.slip_status='READY')))";
+  const groups=await db.all<{status:string;c:number;available:number}>(`SELECT status, COUNT(*) AS c,SUM(CASE WHEN ${ready} THEN 1 ELSE 0 END) AS available FROM orders WHERE ${filter} GROUP BY status`,params);
   const counts={all:0,active:0,ready:0,completed:0};
-  for(const {status,c} of groups){
+  for(const {status,c,available} of groups){
     counts.all+=Number(c);
     if(['RECEIVED','WASHING','READY'].includes(status)) counts.active+=Number(c);
-    if(status==='READY') counts.ready+=Number(c);
+    counts.ready+=Number(available);
     if(status==='DELIVERED') counts.completed+=Number(c);
   }
   const group={
     all:'',active:" AND status IN ('RECEIVED','WASHING','READY')",
-    ready:" AND status='READY'",completed:" AND status='DELIVERED'"
+    ready:" AND "+ready,completed:" AND status='DELIVERED'"
   }[q.group];
   const rows=await db.all(`SELECT ${MY_ORDER_COLS} FROM orders WHERE ${filter}${group} ORDER BY id DESC LIMIT ? OFFSET ?`,[...params,q.limit,q.offset]);
   const total=counts[q.group];
+  await attachSlips(rows);
   const orders = (rows as Record<string, unknown>[]).map(withSlipKey);
   res.json({rows:user.account_type==='CUSTOMER' ? orders.map(customerOrder) : orders,total,counts});
 }));

@@ -79,6 +79,10 @@ export function StaffApp({ user, onSignOut, onUser, onAdmin }: { user: User; onS
   }/></EmployeeProvider>;
 }
 
+type CounterTask={key:string;title:string;detail:string;order?:number;customer?:Customer;student?:number};
+const queueOrder=(o:Pick<Order,'id'|'order_no'|'student_name'|'basket_cards'|'tag_no'>):CounterTask=>({
+  key:'order-'+o.id,title:o.student_name||o.order_no,detail:[o.order_no,o.basket_cards||o.tag_no].filter(Boolean).join(' · '),order:o.id
+});
 function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, retail, canEnrol, onQueue }: {
   user: User; onSignOut: () => void; onUser: (u: User) => void; onAdmin?: () => void; locationPicker: React.ReactNode; retail:boolean; canEnrol:boolean; onQueue:(workspace:number,lane:DashboardLane,office?:number)=>void;
 }) {
@@ -118,7 +122,32 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
   const bookings=page==='bookings';
   const sum = useLoad(() => driver ? Promise.resolve(undefined) : api<Summary>('/ops/summary'), [driver], { every: 30_000 });
   const [intake,setIntake]=useState<{customer?:Customer;student?:number}>();
-  const [handoverQueue,setHandoverQueue]=useState<number[]>([]);
+  const [tasks,setTasks]=useState<CounterTask[]>([]);
+  const [batch,setBatch]=useState(false);
+  const enqueue=(entries:CounterTask[])=>{
+    setTasks(current=>{
+      const map=new Map(current.map(task=>[task.key,task]));
+      for(const entry of entries)map.set(entry.key,entry);
+      return Array.from(map.values());
+    });
+  };
+  const removeTask=(key:string)=>setTasks(current=>current.filter(task=>task.key!==key));
+  const finishTask=(id:number)=>{
+    if(tasks.some(task=>task.order===id)){
+      removeTask('order-'+id);
+      setOrderId(null);
+    }
+    refresh();
+  };
+  const received=(order:Order)=>{
+    const key='intake-'+order.student_id;
+    if(tasks.some(t=>t.key===key)){
+      removeTask(key);
+      if(isAwaiting(order))enqueue([queueOrder(order)]);
+    }
+    setIntake(undefined);
+    refresh();
+  };
   const [chatId,setChatId]=useState<number>();
   const startIntake=(next:{customer?:Customer;student?:number})=>{
     setIntake(next);
@@ -164,6 +193,7 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
           {canBook && trips.loading ? <Loading/> : trips.error ? <ErrorNote error={trips.error} retry={trips.reload}/> :
             <Empty icon="lock" title="No tasks available">Ask your administrator to check your access for this location.</Empty>}
         </section>}
+        {page!=='scan' && tasks.length>0 && <Button icon="scan" onClick={()=>go('scan')}>Back to scan queue ({tasks.length})</Button>}
         {page === 'dashboard' && <OrderDashboard dashboard={dashboard} currentId={Number(selectedWorkspace())}
           bookings={pages.includes('bookings') ? ()=>go('bookings') : undefined} canChat={canChat} onQueue={onQueue}
           newOrder={canReceive ? ()=>go('counter') : undefined}/>}
@@ -171,15 +201,15 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
           <h1>{driver ? 'My pickups and deliveries' : 'Bookings'}</h1>
           <DeliveryQueue openOrder={setOrderId} revision={issueVersion}/>
         </section>}
-        {canReceive && (page === 'counter' || bookings) && retail && (retailOrder ? <Created o={retailOrder} onNext={()=>setRetailOrder(null)} onOpen={()=>setOrderId(retailOrder.id)}/> :
+        {canReceive && (page === 'counter' || bookings) && retail && (retailOrder ? <Created onSigned={finishTask} o={retailOrder} onNext={()=>setRetailOrder(null)} onOpen={()=>setOrderId(retailOrder.id)}/> :
           !s ? sum.error ? <ErrorNote error={sum.error} retry={sum.reload}/> : <Loading/> :
-          <RetailCounter initialCustomer={intake?.customer} key={page} bookings={bookings} tripRevision={issueVersion} openOrder={setOrderId} settings={s.settings} services={s.services} onCreated={order=>{setIntake(undefined);setRetailOrder(order);refresh();}}/>)}
-        {canReceive && (page === 'counter' || bookings) && !retail && (s ? <Counter initialStudent={intake?.student} key={page} session={s.office_session} preferred={s.preferred_office} staffId={user.id} bookings={bookings} tripRevision={issueVersion} settings={s.settings} services={s.services} offices={s.laundry_offices ?? []}
-          onCreated={refresh} openOrder={setOrderId} openStudent={setStudentId} pending={s.pending_students} notices={s.announcements} />
+          <RetailCounter initialCustomer={intake?.customer} key={page} bookings={bookings} tripRevision={issueVersion} openOrder={setOrderId} settings={s.settings} services={s.services} onCreated={order=>{setRetailOrder(order);received(order);}}/>)}
+        {canReceive && (page === 'counter' || bookings) && !retail && (s ? <Counter onSigned={finishTask} initialStudent={intake?.student} key={page} session={s.office_session} preferred={s.preferred_office} staffId={user.id} bookings={bookings} tripRevision={issueVersion} settings={s.settings} services={s.services} offices={s.laundry_offices ?? []}
+          onCreated={received} openOrder={setOrderId} openStudent={setStudentId} pending={s.pending_students} notices={s.announcements} />
           : <div className="sf-page"><h1>{translate("New order")}</h1>{sum.error ? <ErrorNote error={sum.error} retry={sum.reload} /> : <Loading />}</div>)}
-        {page === 'scan' && <UniversalScan startIntake={canReceive ? startIntake : undefined} canHandOver={canHandOver} retail={retail} settings={s?.settings} onDone={refresh} openOrder={setOrderId} isAdmin={isAdmin} />}
+        {page === 'scan' && <UniversalScan {...{tasks,batch,setBatch,enqueue,removeTask}} paused={!!orderId} startIntake={canReceive ? startIntake : undefined} canHandOver={canHandOver} retail={retail} settings={s?.settings} onDone={refresh} openOrder={setOrderId} isAdmin={isAdmin} />}
         {page === 'orders' && <Orders key={parts.slice(1).join('/')} retail={retail} onChanged={refresh} openOrder={setOrderId}
-          onHandover={canHandOver ? setHandoverQueue : undefined} openChat={setChatId} place={place} initialLane={parts[1]} office={/^\d+$/.test(parts[2] ?? '') ? Number(parts[2]) : undefined} canChat={canChat} revision={issueVersion}/>}
+          onHandover={canHandOver ? orders=>{enqueue(orders.map(queueOrder));setBatch(true);go('scan');} : undefined} openChat={setChatId} place={place} initialLane={parts[1]} office={/^\d+$/.test(parts[2] ?? '') ? Number(parts[2]) : undefined} canChat={canChat} revision={issueVersion}/>}
         {page === 'students' && canChat && <ActiveCustomers openChat={setChatId} openOrder={setOrderId} revision={issueVersion}/>}
         {page === 'students' && retail && <div id="directory" className="sf-page"><h2>Customer directory</h2><CustomersList showHeading={false} openOrder={setOrderId}/></div>}
         {page === 'students' && !retail && <Students canEnrol={can('create') && canEnrol} openStudent={setStudentId} pending={s?.pending_students ?? 0} roomChanges={s?.room_changes ?? 0} />}
@@ -228,11 +258,8 @@ function CounterWorkspace({ user, onSignOut, onUser, onAdmin, locationPicker, re
       </nav>
       {complaintId && <ComplaintSheet id={complaintId} close={() => setComplaintId(null)} onChanged={refresh}
         onOpenOrder={id => { setComplaintId(null); setOrderId(id); }}/>}
-      {handoverQueue.length>0 && <OrderSheet key={handoverQueue[0]} id={handoverQueue[0]} isAdmin={isAdmin}
-        payFirst={s?.settings.pay_before_pickup ?? true} close={()=>setHandoverQueue([])} onChanged={refresh}
-        queueRemaining={handoverQueue.length} onHandedOver={()=>setHandoverQueue(ids=>ids.slice(1))}/>}
       {chatId && <OrderSheet key={chatId} initialChat id={chatId} isAdmin={isAdmin} payFirst={s?.settings.pay_before_pickup ?? true} close={()=>setChatId(undefined)} onChanged={refresh}/>}
-      {orderId && <OrderSheet id={orderId} isAdmin={isAdmin} payFirst={s?.settings.pay_before_pickup ?? true} close={() => setOrderId(null)} onChanged={refresh} />}
+      {orderId && <OrderSheet key={orderId} id={orderId} onHandedOver={()=>finishTask(orderId)} onReceived={()=>finishTask(orderId)} isAdmin={isAdmin} payFirst={s?.settings.pay_before_pickup ?? true} close={() => setOrderId(null)} onChanged={refresh} />}
       {studentId && <StudentSheet id={studentId} isAdmin={isAdmin} close={() => setStudentId(null)} onChanged={refresh} onOpenOrder={id => { setStudentId(null); setOrderId(id); }} />}
       {shiftOpen && <CounterShiftClose close={() => setShiftOpen(false)} />}
       {menu && (
@@ -267,7 +294,7 @@ type Quote = InvoiceQuote & { expected_at:string; cooldown_override_until?: stri
 /** The server's answer when an order is over a free limit: remove kg, or (if allowed) charge for them. */
 type OverLimit = { lineIndex:number; code: 'OVER_LIMIT'; extra_kg: number; keep_kg: number; can_charge: boolean; extra_charge?: number; rate?: number };
 
-function Counter({ initialStudent,session,preferred,staffId, bookings, tripRevision, settings, services, offices, onCreated, openOrder, openStudent, pending, notices }: { initialStudent?:number;session:string;preferred?:number;staffId:number;bookings:boolean;tripRevision:number; settings?: OpsSettings; services: Service[]; offices: LaundryOffice[]; onCreated: () => void; openOrder: (id: number) => void; openStudent: (id: number) => void; pending: number; notices: Announcement[] }) {
+function Counter({ onSigned,initialStudent,session,preferred,staffId, bookings, tripRevision, settings, services, offices, onCreated, openOrder, openStudent, pending, notices }: { onSigned:(id:number)=>void;initialStudent?:number;session:string;preferred?:number;staffId:number;bookings:boolean;tripRevision:number; settings?: OpsSettings; services: Service[]; offices: LaundryOffice[]; onCreated: (order:Order) => void; openOrder: (id: number) => void; openStudent: (id: number) => void; pending: number; notices: Announcement[] }) {
   const [booking,setBooking]=useState<Booking>();
   const [student, setStudent] = useState<CounterStudent | null>(null);
   const [created, setCreated] = useState<Order | null>(null);
@@ -285,7 +312,7 @@ function Counter({ initialStudent,session,preferred,staffId, bookings, tripRevis
     try{localStorage.setItem(officeKey,JSON.stringify({session,id:office.id}));}catch{/* Private browsing */}
   },[officeKey,session,office?.id]);
   const [pendingScan,setPendingScan]=useState(initialStudent);
-  if (created) return <Created o={created} onNext={() => { setCreated(null); setStudent(null); setBooking(undefined); }} onOpen={() => openOrder(created.id)} />;
+  if (created) return <Created onSigned={onSigned} o={created} onNext={() => { setCreated(null); setStudent(null); setBooking(undefined); }} onOpen={() => openOrder(created.id)} />;
   return (
     <div className="sf-page counter">
       <header className="intake-heading">
@@ -324,7 +351,7 @@ function Counter({ initialStudent,session,preferred,staffId, bookings, tripRevis
           <FirstDropoff key={[student.id,student.photo,student.photo_review].join('/')} student={student}
             onStudent={setStudent} change={()=>{setBooking(undefined);setStudent(null)}} details={()=>openStudent(student.id)}/> :
         <OrderForm booking={booking} student={student} officeId={office?.id} settings={settings} services={services} onChangeStudent={() => {setBooking(undefined);setStudent(null);}} onStudent={setStudent}
-          onCreated={o => { setCreated(o); onCreated(); }} openOrder={openOrder} openStudent={openStudent} />
+          onCreated={o => { setCreated(o); onCreated(o); }} openOrder={openOrder} openStudent={openStudent} />
       )}
     </div>
   );
@@ -563,7 +590,7 @@ function OrderForm({ booking, student, officeId, settings, services, onChangeStu
   );
 }
 
-function Created({ o, onNext, onOpen }: { o: Order; onNext: () => void; onOpen: () => void }) {
+function Created({ o, onNext, onOpen,onSigned }: { onSigned:(id:number)=>void;o: Order; onNext: () => void; onOpen: () => void }) {
   const next = useRef<HTMLButtonElement>(null);
   const retail = o.customer_type === 'NON_STUDENT';
   const rules = useSignRules();
@@ -582,7 +609,7 @@ function Created({ o, onNext, onOpen }: { o: Order; onNext: () => void; onOpen: 
       </>}
       <p className="created-meta">{o.student_name}{retail ? ` · ${o.mobile || ''}` : translate(", room {value1}", { value1: o.room_no })}. {serviceLine(o)}: {plural(o.clothes_count, 'piece')}{Number(o.weight_kg) > 0 ? `, ${kg(o.weight_kg)}` : ''}{o.amount ? `. ${rupees(o.amount)} ${o.payment_status==='PAID'?'paid by '+(o.paid_method || o.intake_mode):'due at pickup'}` : ''}.</p>
       <p className="created-sub">{o.customer_kind === 'WALKIN' ? translate("Walk-in: tell them the order no. They show it at pickup.") : retail ? translate("The digital slip is on the customer’s phone.") : translate("The digital slip is already on the student’s phone.")}</p>
-      {rules.sign_dropoff && o.customer_kind !== 'WALKIN' && !signed && <CodeEntry o={o} kind="DROPOFF" onDone={() => setSigned(true)} />}
+      {rules.sign_dropoff && o.customer_kind !== 'WALKIN' && !signed && <CodeEntry o={o} kind="DROPOFF" onDone={() => {setSigned(true);onSigned(o.id);}} />}
       {signed && <div className="code-done"><Icon name="check" size={22} /><span><b>{translate("Confirmed by the")}{" "}{retail?translate("customer"):translate("student")}</b><small>{translate("They gave the code from their phone.")}</small></span></div>}
       <Button ref={next} tone={rules.sign_dropoff && !signed && o.customer_kind !== 'WALKIN' ? 'quiet' : 'primary'} size="lg" block icon="plus" onClick={onNext}>{rules.sign_dropoff && !signed && o.customer_kind !== 'WALKIN' ? translate("Next {value1} (not confirmed yet)", { value1: retail?'customer':'student' }) : retail?translate("Next customer"):translate("Next student")}</Button>
       <Button block onClick={onOpen}>{translate("Open this order")}</Button>
@@ -592,12 +619,20 @@ function Created({ o, onNext, onOpen }: { o: Order; onNext: () => void; onOpen: 
 
 /* ----------------------------------------------------------------- pickup */
 
-function UniversalScan({ retail, settings, onDone, openOrder, isAdmin, startIntake, canHandOver }: {
+function UniversalScan({ retail, settings, onDone, openOrder, isAdmin, startIntake, canHandOver,tasks,batch,setBatch,enqueue,removeTask,paused }: {
+  tasks:CounterTask[];batch:boolean;setBatch:(v:boolean)=>void;enqueue:(entries:CounterTask[])=>void;removeTask:(key:string)=>void;paused:boolean;
   retail:boolean; settings?:OpsSettings; onDone:()=>void; openOrder:(id:number)=>void; isAdmin:boolean;
   startIntake?: (next:{customer?:Customer;student?:number})=>void; canHandOver:boolean;
 }) {
   const [code, setCode] = useState('');
   const [scan, setScan] = useState(true);
+  const [resume,setResume]=useState(!paused);
+  useEffect(()=>{
+    if(paused){setResume(false);return;}
+    // Let the previous camera stream close and any follow-up navigation settle.
+    const timer=setTimeout(()=>setResume(true),250);
+    return ()=>clearTimeout(timer);
+  },[paused]);
   const [found, setFound] = useState<(Order & Partial<InvoiceQuote>) | null>(null);
   const [handed, setHanded] = useState<Order | null>(null);
   const { busy, error, setError, submit } = useFormAction();
@@ -606,18 +641,36 @@ function UniversalScan({ retail, settings, onDone, openOrder, isAdmin, startInta
   const [student,setStudent]=useState<number>();
   const active=useRef(true);
   const inFlight=useRef(false);
+  const [feedback,setFeedback]=useState('');
+  const buffer=useRef<string[]>([]);
   useEffect(()=>{active.current=true;return ()=>{ active.current=false; };},[]);
+  const add=(entries:CounterTask[])=>{
+    if(!active.current)return;
+    if(!entries.length){setError('No open orders found.');return;}
+    enqueue(entries);
+    setCode('');
+    setFeedback((entries.every(e=>tasks.some(t=>t.key===e.key))?'Already queued · ':'Added · ')+entries[0].title);
+  };
   const show=(order:Order & Partial<InvoiceQuote>)=>{
     if(!active.current)return;
     setCode('');
+    if(batch && order.via!=='GARMENT'){
+      if(order.status==='DELIVERED'||order.status==='CANCELLED')setError(order.order_no+' · '+order.status.toLowerCase());
+      else add([queueOrder(order)]);
+      return;
+    }
     if(order.via!=='GARMENT' && (!canHandOver || ['RECEIVED','WASHING'].includes(order.status))) {
       openOrder(order.id);
     } else setFound(order);
   };
   const lookup = async (raw:string) => {
     const value=raw.trim();
-    if(!value || busy || inFlight.current)return;
-    setScan(false);
+    if(!value || !active.current)return;
+    if(inFlight.current){
+      if(batch && !buffer.current.includes(value))buffer.current.push(value);
+      return;
+    }
+    if(!batch)setScan(false);
     setMatches([]);
     setStudent(undefined);
     inFlight.current=true;
@@ -628,14 +681,26 @@ function UniversalScan({ retail, settings, onDone, openOrder, isAdmin, startInta
       if(/^EJC:/i.test(value)){
         if(!retail || !startIntake){setError('Customer IDs require retail intake access. Check your workspace.');return;}
         const customer=await submit(()=>api<Customer>('/ops/retail/scan',{body:{code:value}}));
-        if(customer && active.current)startIntake({customer});
+        if(customer && active.current){
+          if(!batch)startIntake({customer});
+          else {
+            const open=canHandOver?await submit(()=>api<{rows:Order[]}>('/ops/orders?status=OPEN&customerId='+customer.user_id)):null;
+            add([...(open?.rows??[]).map(queueOrder),{key:'intake-'+customer.user_id,title:customer.name,detail:'New order',customer}]);
+          }
+        }
         return;
       }
       if(retail && /^EJS:/i.test(value)){setError('Choose a campus workspace to scan a student ID.');return;}
-      const result=await submit(()=>api<(Order & Partial<InvoiceQuote>)|{matches:Match[];intakeStudent?:number}>('/ops/scan',
-        {body:{code:value,garmentTags:true,studentLookup:!retail,intake:!!startIntake}}));
+      const result=await submit(()=>api<(Order & Partial<InvoiceQuote>)|{matches:Match[];intakeStudent?:number;studentName?:string}>('/ops/scan',
+        {body:{code:value,batch,garmentTags:true,studentLookup:!retail,intake:!!startIntake}}));
       if(!result || !active.current)return;
       if('matches' in result){
+        if(batch){
+          const entries=result.matches.map(m=>queueOrder({...m,student_name:result.studentName}));
+          if(result.intakeStudent && startIntake)entries.push({key:'intake-'+result.intakeStudent,title:result.studentName||value,detail:'New order',student:result.intakeStudent});
+          add(entries);
+          return;
+        }
         if(result.intakeStudent && startIntake && (!result.matches.length ||
           (result.matches.length===1 && result.matches[0].status!=='READY' && /^EJS:/i.test(value)))) {
           startIntake({student:result.intakeStudent});
@@ -646,7 +711,11 @@ function UniversalScan({ retail, settings, onDone, openOrder, isAdmin, startInta
         }
         else {setStudent(result.intakeStudent);setMatches(result.matches);}
       } else show(result);
-    } finally {inFlight.current=false;}
+    } finally {
+      inFlight.current=false;
+      const next=buffer.current.shift();
+      if(next && active.current)void lookup(next);
+    }
   };
   const selectOrder=async(id:number)=>{
     const order=await submit(()=>api<Order & Partial<InvoiceQuote>>('/ops/orders/'+id));
@@ -666,10 +735,24 @@ function UniversalScan({ retail, settings, onDone, openOrder, isAdmin, startInta
 
   return (
     <div className="sf-page pickup">
-      <h1>Scan</h1>
+      <header className="row-between"><h1>Scan</h1>
+        {!found && <Button icon="list" aria-pressed={batch} disabled={busy} onClick={()=>{reset();setFeedback('');setBatch(!batch);}}>{batch?'Single scan':'Batch scan'}</Button>}
+      </header>
+      {batch && !found && <p className="muted">Keep scanning, then choose anyone who’s ready. Closing their order keeps it in the queue.</p>}
+      {tasks.length>0 && <section aria-label="Counter queue">
+        <div className="row-between" aria-live="polite"><h2 className="sub">Waiting · {tasks.length}</h2>
+          <small>{feedback}</small>
+        </div>
+        <div className="counter-tasks">{tasks.map(task=><div key={task.key}>
+          <button disabled={busy} onClick={()=>task.order?openOrder(task.order):startIntake?.(task)}>
+            <b>{task.title}</b><small>{task.detail}</small>
+          </button>
+          <IconButton icon="x" label={'Remove '+task.title+' '+task.detail} onClick={()=>removeTask(task.key)}/>
+        </div>)}</div>
+      </section>}
       {!found ? (
         <>
-          {scan ? <Scanner hint="Point at an Everjoy ID, slip, garment tag or basket card" onResult={lookup} /> : <Button size="lg" block icon="camera" disabled={busy} onClick={reset}>Scan again</Button>}
+          {paused||!resume?null:scan ? <Scanner continuous={batch} hint="Point at an Everjoy ID, slip, garment tag or basket card" onResult={lookup} /> : <Button size="lg" block icon="camera" disabled={busy} onClick={reset}>Scan again</Button>}
           <form className="find-row" onSubmit={e => { e.preventDefault(); void lookup(code); }}>
             <label className="sr-only" htmlFor="orderno">{prompt}</label>
             <input id="orderno" maxLength={200} disabled={busy} className="find-input upper" value={code} onChange={e=>{setMatches([]);setCode(e.target.value);setError('')}} placeholder={prompt} autoCapitalize="characters" autoComplete="off" spellCheck={false} />
@@ -704,7 +787,7 @@ function UniversalScan({ retail, settings, onDone, openOrder, isAdmin, startInta
                   : found.via === 'CARD' ? translate("Found by card {value1}: check the person matches the photo and their ID card before handing over.", { value1: found.matched_card || found.tag_no })
                   : translate("Check the student’s physical ID card before handing over.")}</p>
               </div>
-              <HandOver o={found} payFirst={settings?.pay_before_pickup ?? true} isAdmin={isAdmin} onDone={o => { setHanded(o); onDone(); }} />
+              <HandOver o={found} payFirst={settings?.pay_before_pickup ?? true} isAdmin={isAdmin} onDone={o => { if(o.status==='DELIVERED'){setHanded(o);removeTask('order-'+o.id);}else {setFound(o);toast('Basket handed over · order still open');} onDone(); }} />
             </>
           )}
           {student && startIntake && <Button block icon="plus" onClick={()=>startIntake({student})}>New order for this student</Button>}
@@ -721,11 +804,11 @@ function OrderRow({o,onOpen,batch,selected,onSelect,onMove,onChat}:{
 }){
   const card=o.basket_cards || o.tag_no;
   return <li className={'rush-order'+(selected?' selected':'')}>
-    {batch && <input type="checkbox" checked={selected} disabled={!onSelect} onChange={e=>onSelect?.(e.target.checked)} aria-label={'Select '+o.order_no}/>}
+    {batch && <input type="checkbox" checked={selected} disabled={!onSelect} onChange={e=>onSelect?.(e.target.checked)} aria-label={'Select '+o.order_no+' '+(card??'')}/>}
     <button className="rush-order-open" onClick={onOpen}>
       <span><code>{o.order_no}</code> <StatusPill status={o.status} delivery={o.delivery_state} late={o.late} awaiting={isAwaiting(o)}/></span>
       <b>{o.student_name}{o.hostel_name && ' · '+o.hostel_name+' '+o.room_no}</b>
-      <small>{o.service_name || serviceLine(o)} · {o.clothes_count} pcs · {kg(o.weight_kg)} · {o.payment_status==='DUE'?'Due ':o.payment_status==='PAID'?'Paid ':''}{rupees(o.amount)}</small>
+      <small>{o.service_name || serviceLine(o)} · {o.clothes_count} pcs · {kg(o.weight_kg)} · {o.matched_card?'Invoice ':''}{o.payment_status==='DUE'?'Due ':o.payment_status==='PAID'?'Paid ':''}{rupees(o.amount)}</small>
     </button>
     <div>{card && <code>{card}</code>}
       {onChat ? <Button size="sm" icon="chat" tone="primary" onClick={onChat}>Chat</Button> :
@@ -736,7 +819,7 @@ function OrderRow({o,onOpen,batch,selected,onSelect,onMove,onChat}:{
 }
 
 function Orders({onHandover,retail,onChanged,openOrder,openChat,initialLane,office,canChat,revision,place}:{
-  onHandover?:(ids:number[])=>void;retail:boolean; onChanged:()=>void;openOrder:(id:number)=>void;openChat:(id:number)=>void;
+  onHandover?:(orders:Order[])=>void;retail:boolean; onChanged:()=>void;openOrder:(id:number)=>void;openChat:(id:number)=>void;
   initialLane?:string;office?:number;canChat:boolean;revision:number;place?:NonNullable<ReturnType<typeof useDashboard>['data']>[number];
 }) {
   const {can}=useEmployee();
@@ -754,28 +837,37 @@ function Orders({onHandover,retail,onChanged,openOrder,openChat,initialLane,offi
   },[lane,office,place?.offices.length]);
   const [q,setQ]=useState('');
   const [batch,setBatch]=useState(false);
-  const [sel,setSel]=useState<number[]>([]);
+  const [sel,setSel]=useState<string[]>([]);
   const [offset,setOffset]=useState(0);
   const scope=office===undefined?'':'&laundryOffice='+office;
-  const path='/ops/orders?status='+lane+scope+'&q='+encodeURIComponent(q)+'&limit=100&offset='+offset;
+  const path='/ops/orders?bySlip=1&status='+lane+scope+'&q='+encodeURIComponent(q)+'&limit=100&offset='+offset;
   const list=useLoad(async()=>({...await api<{rows:Order[];total:number}>(path),path}),[path,revision],{every:20_000});
   const data=list.data?.path===path?list.data:undefined;
-  const rows=data?.rows ?? [];
+  const rows=(data?.rows??[]).flatMap((order):Order[]=>{
+    if(!order.slips?.length||lane==='MESSAGES')return [order];
+    return order.slips.filter(s=>lane==='LATE'?['RECEIVED','WASHING'].includes(s.status):s.status===lane)
+      .map(s=>({...order,status:s.status,tag_no:s.tag,matched_card:s.tag,basket_cards:null,service_name:s.services,dropoff_needed:s.received?0:order.dropoff_needed,
+        late:s.status==='READY'?0:order.late,clothes_count:s.count,weight_kg:s.weight}));
+  });
+  const keyOf=(o:Order)=>o.id+'/'+(o.matched_card??'');
   const counts=office===undefined?place?.counts:place?.offices.find(o=>o.id===office)?.counts;
   const {busy,run}=useAction();
-  const movable=rows.filter(o=>!isAwaiting(o)).map(o=>o.id);
+  const movable=rows.filter(o=>!isAwaiting(o)).map(keyOf);
   const selected=sel.filter(id=>movable.includes(id));
   const all=!!movable.length && selected.length===movable.length;
   const editable=can('edit') && lane!=='MESSAGES';
-  const move=async(ids:number[],status:'WASHING'|'READY')=>{
-    if(!ids.length || busy)return;
-    const result=await run(()=>api<{changed:number}>('/ops/orders/status',{body:{ids,status}}));
-    if(result){toast(plural(result.changed,'order')+' moved to '+status.toLowerCase());setSel([]);void list.reload();onChanged();}
+  const move=async(keys:string[],status:'WASHING'|'READY')=>{
+    if(!keys.length || busy)return;
+    const targets=rows.filter(o=>keys.includes(keyOf(o)));
+    const ids=targets.map(o=>o.id);
+    const slipTags=targets.some(o=>o.matched_card)?targets.map(o=>o.matched_card??null):undefined;
+    const result=await run(()=>api<{changed:number}>('/ops/orders/status',{body:{ids,status,slipTags}}));
+    if(result){toast(plural(result.changed,'slip')+' moved to '+status.toLowerCase());setSel([]);void list.reload();onChanged();}
   };
   const jump=(next:DashboardLane,id?:number)=>go('orders/'+next+(id===undefined?'':'/'+id));
   return <section ref={filters} className="sf-page orders">
     <header className="row-between">
-      <div><h1>Orders</h1><small>{data?.total ?? '…'} in queue{batch?' · Batch mode on':''}</small></div>
+      <div><h1>Orders</h1><small>{data?rows.length:'…'} slips shown{batch?' · Batch mode on':''}</small></div>
       {editable && <Button icon="list" aria-pressed={batch} onClick={()=>{setSel([]);setBatch(!batch);}}>{batch?'Done':'Batch mode'}</Button>}
     </header>
     <nav className="rush-chips" aria-label="Order status">
@@ -791,10 +883,10 @@ function Orders({onHandover,retail,onChanged,openOrder,openChat,initialLane,offi
     {batch && !!movable.length && <label className="select-all"><input type="checkbox" checked={all} onChange={()=>setSel(all?[]:movable)}/> Select all shown</label>}
     {list.error && <ErrorNote error={list.error} retry={list.reload}/>}
     {!data ? !list.error && <Loading/> : !rows.length ? <Empty icon="washer" title={q?'No matching orders':'No orders in this queue'}/> :
-      <ul className="order-rows">{rows.map(o=><OrderRow key={o.id} o={o} onOpen={()=>openOrder(o.id)} batch={batch} selected={selected.includes(o.id)}
-        onSelect={movable.includes(o.id)?on=>setSel(prev=>on?[...prev,o.id]:prev.filter(id=>id!==o.id)):undefined}
+      <ul className="order-rows">{rows.map(o=><OrderRow key={keyOf(o)} o={o} onOpen={()=>openOrder(o.id)} batch={batch} selected={selected.includes(keyOf(o))}
+        onSelect={movable.includes(keyOf(o))?on=>setSel(prev=>on?[...prev,keyOf(o)]:prev.filter(id=>id!==keyOf(o))):undefined}
         onChat={lane==='MESSAGES'?()=>openChat(o.id):undefined}
-        onMove={!batch && editable && !isAwaiting(o) && o.status!=='READY'?()=>move([o.id],o.status==='RECEIVED'?'WASHING':'READY'):undefined}/>)}</ul>}
+        onMove={!batch && editable && !isAwaiting(o) && o.status!=='READY'?()=>move([keyOf(o)],o.status==='RECEIVED'?'WASHING':'READY'):undefined}/>)}</ul>}
     {(offset>0 || (data?.total ?? 0)>100) && <div className="row-between">
       <Button disabled={!offset} onClick={()=>{setOffset(offset-100);setSel([]);}}>Previous</Button>
       <Button disabled={offset+100>=(data?.total ?? 0)} onClick={()=>{setOffset(offset+100);setSel([]);}}>Next</Button>
@@ -802,7 +894,7 @@ function Orders({onHandover,retail,onChanged,openOrder,openChat,initialLane,offi
     {!!selected.length && <div className="bulk-bar" role="region" aria-label="Bulk actions">
       <span>{selected.length} selected</span>
       {lane!=='WASHING' && <Button size="sm" busy={busy} onClick={()=>move(selected,'WASHING')}>{lane==='READY'?'Back to washing':'Wash'}</Button>}
-      {lane==='READY' && onHandover && <Button size="sm" tone="primary" disabled={busy} onClick={()=>{onHandover(selected);setSel([]);}}>Batch handover</Button>}
+      {lane==='READY' && onHandover && <Button size="sm" tone="primary" disabled={busy} onClick={()=>{onHandover((data?.rows??[]).filter(order=>rows.some(o=>o.id===order.id && selected.includes(keyOf(o)))));setSel([]);}}>Batch handover</Button>}
       {lane!=='READY' && <Button size="sm" tone="primary" busy={busy} onClick={()=>move(selected,'READY')}>Mark ready</Button>}
     </div>}
   </section>;

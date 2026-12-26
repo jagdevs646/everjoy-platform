@@ -1,3 +1,4 @@
+import {OrderProgressLabel,SlipList} from '../../packages/web/slips';
 import type {CounterAvailability} from '../../packages/shared/store-hours';
 import {MyOrders} from './order-history';
 import {Prices} from './prices';
@@ -21,7 +22,7 @@ import { ChangePassword } from '../../packages/web/change-password';
 import { OtpStep } from '../../packages/web/auth';
 import { isApp, serverAddress, sessionGeneration } from '../../packages/web/platform';
 import { ago, back, firstName, go, kg, noteServerTime, plural, rupees, shrinkPhoto, toast, useAction, useFormAction, useLoad, useRoute, useScrollTop, when } from '../../packages/web/lib';
-import { Avatar, Brand, Button, Empty, ErrorNote, Field, Icon, IconButton, IconName, Loading, PayPill, Photo, Progress, QrImage, Sheet, SlipQr, isAwaiting, StatusPill, UpiQr, useNoScreenshots } from '../../packages/web/ui';
+import { Avatar, Brand, Button, Empty, ErrorNote, Field, Icon, IconButton, IconName, Loading, PayPill, Photo, Progress, QrImage, Sheet, SlipQr, UpiQr, useNoScreenshots } from '../../packages/web/ui';
 
 type MonthlyUsage = Usage & { baskets?:number[] };
 type StudentHome = {
@@ -113,14 +114,14 @@ export function StudentApp({ user, onSignOut, onUser, onSessionChange }: { user:
     const now = reqs.map(keyOf);
     const gone = seenKeys.current.filter(k => !now.includes(k));
     seenKeys.current = now;
-    if (gone.length) { toast(translate("Confirmed at the counter")); void home.reload(); }
+    if (gone.length) void home.reload();
   }, [pending]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [dismissed, setDismissed] = useState<string[]>([]);
   const openReq = reqs.find(r => !dismissed.includes(keyOf(r)));
   const openKey = openReq ? keyOf(openReq) : '';
   const closeCode = useCallback(() => setDismissed(d => [...d, openKey]), [openKey]);
   const answered = (p?: Pending) => { asked.current++; if (p) setPending(p); void home.reload(); };
-  const tab = ['orders','services', 'help', 'me'].includes(parts[0]) ? parts[0] : 'home';
+  const tab = ['pickups','orders','services', 'help', 'me'].includes(parts[0]) ? parts[0] : 'home';
   const base = tab === 'home' ? '' : tab;
   const [overlay, arg] = tab === 'home' ? parts : parts.slice(1);
   const closeOverlay = () => back(base);
@@ -135,6 +136,11 @@ export function StudentApp({ user, onSignOut, onUser, onSessionChange }: { user:
       {offline && <div className="offline-bar">{isApp ? translate("Can’t reach {value1}.", { value1: serverAddress().replace(/^https?:\/\//, '') }) : translate("You are offline.")}{" "}{translate("Showing your saved slips.")}</div>}
       <main className="st-main">
         {!data ? (home.error ? <div className="stack"><ErrorNote error={home.error} retry={home.reload} /><Button tone="plain" icon="logout" onClick={signOut}>{translate("Sign out")}</Button></div> : <Loading />) :
+          tab === 'pickups' && data.home_delivery ? <div className="st-page">
+            <a href="#/">‹ {translate('Home')}</a>
+            <h1>{translate("Pickups & deliveries")}</h1>
+            <HomeDelivery services={data.services??[]} profileAddress={isCustomerHome(data)?data.profile.address:undefined}/>
+          </div> :
           tab === 'orders' ? <MyOrders retail={isCustomerHome(data)} /> :
           tab === 'services' ? <Prices services={data.services??[]} workspace={data.workspace_name} hours={data.info.counter_hours}
             retail={isCustomerHome(data)} allowance={!isCustomerHome(data) && planOf(data).hosteler ? data.info.max_kg_per_order : undefined}
@@ -195,11 +201,13 @@ function HomePage({ home, paymentScope, pending, onOpenCodes }: { home: Home; pa
     pickup: `${t12(info.pickup_from)}–${t12(info.pickup_to)}`,
   } : null;
   const active = customer || p.status === 'ACTIVE';
-  const ready = open.filter(o => o.status === 'READY' && !o.delivery_state);
-  const readyNotice = ready.length === 1
+  const ready = open.filter(o => (o.status === 'READY'||o.slips?.some(s=>s.status==='READY')) && !o.delivery_state);
+  const readyNotice = ready.some(o=>o.slips?.length)
+    ? 'Baskets ready to collect · '+ready.flatMap(o=>o.slips?.filter(s=>s.status==='READY').map(s=>s.tag)??[o.tag_no||o.order_no]).join(', ')
+    : ready.length === 1
     ? translate("{value1} is ready. Collect it with your slip.", { value1: ready[0].order_no })
     : translate("{value1} orders are ready to collect.", { value1: ready.length });
-  const orders = customer ? open : [...ready, ...open.filter(o => o.status !== 'READY' || o.delivery_state)];
+  const orders = customer ? open : [...ready, ...open.filter(o => !ready.includes(o))];
   const greeting = (
     <section className="hello">
       <button type="button" className="hello-photo" onClick={() => go('me')} aria-label={translate("Profile")}><Avatar name={p.name} photo={p.photo} size={48} /></button>
@@ -254,7 +262,9 @@ function HomePage({ home, paymentScope, pending, onOpenCodes }: { home: Home; pa
           </span></p>}
         {customer && !home.home_delivery && <p className="timings-line"><Icon name="clock" size={16}/><span>Counter hours · {info.counter_hours}</span></p>}
         {customer && <RetailPayments/>}
-        {home.home_delivery && active && <HomeDelivery services={home.services??[]} profileAddress={customer?home.profile.address:undefined}/>}
+        {home.home_delivery && active && <button className="pickup-action" onClick={()=>go('pickups')}>
+          <Icon name="truck"/><span><b>{translate("Plan a pickup")}</b><small>{translate("Track pickups and deliveries")}</small></span><Icon name="next"/>
+        </button>}
         {customer && <ServiceRating/>}
         {customer ? null : (
           (home.laundry_offices_enabled || hours || active) && <div className="student-home-facts">
@@ -351,13 +361,13 @@ function OrderTag({ o }: { o: Order }) {
     <button className={`order-tag s-${o.status.toLowerCase()}`} onClick={() => go(`slip/${o.id}`)}>
       <span className="order-tag-top">
         <span className="tag-title">
-          <StatusPill status={o.status} delivery={o.delivery_state} awaiting={isAwaiting(o)} />
+          <OrderProgressLabel o={o}/>
           <span className="order-tag-no">{(o.basket_cards || o.tag_no) && <>{o.basket_cards ? translate("Cards") : translate("Card")} {o.basket_cards || o.tag_no} · </>}{o.order_no}</span>
         </span>
         {o.payment_status==='DUE' ? <span className="tag-due"><b>{rupees(o.amount)}</b><small>{translate('Due')}</small></span> : <PayPill o={o}/>}
       </span>
       <span className="order-tag-meta">{o.service_name ? `${o.service_name.replace(/lawndry/gi, "Laundry")}: ` : ''}{plural(o.clothes_count, 'piece')}{Number(o.weight_kg) > 0 ? `, ${kg(o.weight_kg)}` : ''}{o.service === 'EXPRESS' ? translate(", express") : ''}</span>
-      <Progress status={o.status} /><StageArt status={o.status} id={o.id}/>
+      {o.slips?.length?<SlipList o={o}/>:<><Progress status={o.status} /><StageArt status={o.status} id={o.id}/></>}
       <span className="order-tag-foot">
         <span>{timeLine}</span>
         <span className="order-tag-open">{translate("Open slip")}{" "}<Icon name="next" size={16} /></span>
@@ -490,7 +500,7 @@ function Slip({ id, cached, close, customer, onChat }: { customer:boolean; id: n
               <span className="slip-brand">{translate("Everjoy Laundry")}</span>
               <span className="slip-no">{order.tag_no ? <span className="card-no">{order.basket_cards || order.tag_no}</span> : order.order_no}</span>
               {order.tag_no && <span className="slip-order">{translate("Order")}{" "}{order.order_no}</span>}
-              <StatusPill status={order.status} delivery={order.delivery_state} awaiting={isAwaiting(order)} />
+              <OrderProgressLabel o={order}/>
             </header>
             {live && order.qr_key ? (
               <div className="slip-qr"><SlipQr orderId={order.id} slipKey={order.qr_key} size={220} /></div>
@@ -499,7 +509,7 @@ function Slip({ id, cached, close, customer, onChat }: { customer:boolean; id: n
             ) : (
               <div className={`slip-stamp ${order.status === 'CANCELLED' ? 'void' : ''}`}>{order.status === 'CANCELLED' ? translate("Cancelled") : translate("Collected {value1}", { value1: when(order.delivered_at, 'short') })}</div>
             )}
-            {order.status!=='CANCELLED' && <div className="slip-stage"><Progress status={order.status}/><StageArt status={order.status} id={id}/></div>}
+            {order.slips?.length?<SlipList o={order}/>:order.status!=='CANCELLED' && <div className="slip-stage"><Progress status={order.status}/><StageArt status={order.status} id={id}/></div>}
             <dl className="slip-facts">
               <div><dt>{translate("Clothes")}</dt><dd>{order.clothes_count}{order.returned_count != null && order.returned_count !== order.clothes_count ? translate(" ({value1} returned)", { value1: order.returned_count }) : ''}</dd></div>
               <div><dt>{translate("Weight")}</dt><dd>{kg(order.weight_kg)}</dd></div>
@@ -702,13 +712,14 @@ function NewComplaint({ categories, orderId, close, onDone }: { categories: stri
 
 function Profile({ home, onSaved, onSignOut, user, onUser }: { home: Home; onSaved: () => void; onSignOut: () => void; user: User; onUser: (u: User) => void }) {
   const [, sub] = useRoute();
-  if (isCustomerHome(home)) return <CustomerAccount profile={home.profile} onSignOut={onSignOut} user={user} onUser={onUser} onSaved={onSaved} sub={sub}/>;
+  if (isCustomerHome(home)) return <CustomerAccount delivery={!!home.home_delivery} profile={home.profile} onSignOut={onSignOut} user={user} onUser={onUser} onSaved={onSaved} sub={sub}/>;
   const p = home.profile;
   const status: Record<string, string> = { ACTIVE: 'Approved', PENDING: 'Waiting for approval', REJECTED: 'Needs a fix', SUSPENDED: 'On hold' };
   return (
     <div className="st-page">
       <div className="profile-heading"><h1>{translate("Profile")}</h1><LanguagePicker /><ThemePicker/></div>
       <ProfilePhoto p={p} onSaved={onSaved} />
+      {home.home_delivery && <HomeDelivery addressesOnly services={[]}/>}
       <dl className="profile-card">
         <div><dt>{translate("Name")}</dt><dd>{p.name}</dd></div>
         <div><dt>{translate("ID card no.")}</dt><dd>{p.id_card_no}</dd></div>
@@ -731,12 +742,13 @@ function Profile({ home, onSaved, onSignOut, user, onUser }: { home: Home; onSav
   );
 }
 
-function CustomerAccount({ profile, user, onUser, onSaved, onSignOut, sub }: {
-  profile:CustomerProfile; user:User; onUser:(u:User)=>void; onSaved:()=>void; onSignOut:()=>void; sub?:string;
+function CustomerAccount({ delivery, profile, user, onUser, onSaved, onSignOut, sub }: {
+  delivery:boolean;profile:CustomerProfile; user:User; onUser:(u:User)=>void; onSaved:()=>void; onSignOut:()=>void; sub?:string;
 }) {
   return <div className="st-page">
     <div className="profile-heading"><h1>{translate("Profile")}</h1><LanguagePicker /><ThemePicker/></div>
     <ProfilePhoto p={profile} onSaved={onSaved}/>
+    {delivery && <HomeDelivery addressesOnly services={[]} profileAddress={profile.address}/>}
     <dl className="profile-card">
       <div><dt>{translate("Name")}</dt><dd>{profile.name}</dd></div>
       <div><dt>{translate("Mobile")}</dt><dd>{profile.mobile}</dd></div>

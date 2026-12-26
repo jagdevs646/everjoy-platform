@@ -378,10 +378,13 @@ export function QrImage({ text, size = 240, dark = '#1B2A4A', alt = 'QR code for
  * Live camera scanner. Reads slip QRs and the common 1-D barcodes printed on
  * university ID cards. Needs HTTPS (or localhost) for camera access.
  */
-export function Scanner({ onResult, hint }: { onResult: (text: string) => void; hint: string }) {
+export function Scanner({ onResult, hint,continuous=false }: { continuous?:boolean; onResult: (text: string) => void; hint: string }) {
   const id = `scan-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const [error, setError] = useState('');
   const done = useRef(false);
+  const repeat=useRef(continuous);
+  repeat.current=continuous;
+  const last=useRef({text:'',at:0});
   const cb = useRef(onResult);
   cb.current = onResult;
   useEffect(() => {
@@ -405,7 +408,17 @@ export function Scanner({ onResult, hint }: { onResult: (text: string) => void; 
       return s.start(
         { facingMode: 'environment' },
         { fps: 12, qrbox: (w: number, h: number) => { const n = Math.floor(Math.min(w, h) * 0.72); return { width: n, height: n }; } },
-        text => { if (done.current) return; done.current = true; navigator.vibrate?.(60); cb.current(text); },
+        text => {
+          if(stopped || done.current)return;
+          if(repeat.current && last.current.text===text && Date.now()-last.current.at<1800){
+            last.current.at=Date.now();
+            return;
+          }
+          last.current={text,at:Date.now()};
+          done.current=!repeat.current;
+          navigator.vibrate?.(60);
+          cb.current(text);
+        },
         () => {},
       ).then(() => { started = true; if (stopped) void s.stop().then(() => s.clear()).catch(() => {}); });
     }).catch(() => setError(translate("Could not open the camera. Allow camera access, or type the number instead.")));
@@ -531,15 +544,19 @@ function PaymentQr({ order, amount, note, size = 200, showButton, hint, paymentS
 
 /* ------------------------------------------------------------------ brand */
 
-export function Brand({ sub }: { sub?: string }) {
-  return (
-    <span className="brand">
-      <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+export function BrandMark(){
+  return <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
         <path d="M9 3h14l6 6v18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9z" fill="currentColor" opacity=".16" />
         <path d="M9 3h14l6 6v18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
         <circle cx="16" cy="9.5" r="2.4" fill="none" stroke="currentColor" strokeWidth="2" />
         <path d="M10 18c2-1.6 4-1.6 6 0s4 1.6 6 0M10 23c2-1.6 4-1.6 6 0s4 1.6 6 0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      </svg>
+      </svg>;
+}
+
+export function Brand({ sub }: { sub?: string }) {
+  return (
+    <span className="brand">
+      <BrandMark/>
       <span className="brand-word">Everjoy<b>Laundry</b></span>
       {sub && <span className="brand-sub">{sub}</span>}
     </span>

@@ -1,6 +1,6 @@
 import { db, logActivity } from './db.js';
 import type { AuthUser } from './auth.js';
-import type { Settings } from './rules.js';
+import { getSettings,type Settings } from './rules.js';
 import { HttpError } from './util.js';
 import { currentWorkspace, workspaceId } from './workspace-context.js';
 
@@ -19,6 +19,11 @@ export async function customerAccess(id: number, selectedOnly: boolean) {
 
 // Link inside the invoice transaction. A stale counter or a cancelled request rolls the entire intake back.
 export async function linkBooking(id: number, user: number, order: number, actor: number) {
+  if((await getSettings()).sign_dropoff){
+    await db.lockRow('home_bookings',id);
+    if(await db.get("SELECT id FROM home_bookings WHERE id=? AND user_id=? AND state='ACCEPTED' AND assigned_to IS NOT NULL AND pickup_collected_at IS NULL",[id,user]))
+      throw new HttpError(409,'Confirm the pickup code with the driver before receiving this laundry.');
+  }
   const result = await db.run(`UPDATE home_bookings SET state='LINKED',order_id=?
     WHERE workspace_id=? AND id=? AND user_id=? AND state='ACCEPTED' AND order_id IS NULL`,
     [order,workspaceId(),id,user]);

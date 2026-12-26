@@ -29,6 +29,7 @@ export default defineConfig(({mode}) => {
       {src:iconPath+'/icon.svg',type:'image/svg+xml',sizes:'any',purpose:'any'},
     ],
   });
+  const studentManifest=manifestJson.replaceAll('/icons/customer/','/icons/student/').replace(palette.color,'#2F6FEB').replace(background,'#EAF2FB');
   const outDir = mode === 'app' ? 'dist' : 'apps/' + site + '/dist';
   // Keep APKs outside public/ so they never enter a native bundle or an unrelated site.
   const downloads = mode === 'app' || site==='owner' ? [] : (site === 'admin' ? ['Admin','Staff','Customer'] : [site === 'staff' ? 'Staff' : 'Customer'])
@@ -39,9 +40,9 @@ export default defineConfig(({mode}) => {
       name: 'everjoy-site',
       configureServer(server) {
         server.middlewares.use((req,res,next)=>{
-          if (req.url==='/manifest.webmanifest') {
+          if (req.url==='/manifest.webmanifest' || (site==='customer' && req.url==='/student.webmanifest')) {
             res.setHeader('Content-Type','application/manifest+json');
-            res.end(manifestJson);
+            res.end(req.url==='/student.webmanifest'?studentManifest:manifestJson);
             return;
           }
           const filename=downloads.find(file=>req.url==='/downloads/'+file);
@@ -80,6 +81,7 @@ export default defineConfig(({mode}) => {
           if (file.startsWith('st-') !== (site === 'customer')) fs.unlinkSync(path.join(imgs, file));
         }
         fs.writeFileSync(path.join(target, 'manifest.webmanifest'), manifestJson);
+        if(site==='customer')fs.writeFileSync(path.join(target,'student.webmanifest'),studentManifest);
       },
     }],
     build:{outDir, emptyOutDir:true, rolldownOptions: {input: site==='owner'?['index.html']:['index.html','guide/'+guide+'.html']}},

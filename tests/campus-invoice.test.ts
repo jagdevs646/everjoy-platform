@@ -1,3 +1,4 @@
+import {confirmCode,getRequest,requestKey} from '../apps/api/signoff.js';
 import { signInAdmin } from './sign-in.js';
 import request from 'supertest';
 import { beforeAll, afterAll, expect, it } from 'vitest';
@@ -87,4 +88,43 @@ it('shares baskets within one order, reserves every card, and releases them afte
     post('/ops/campus/orders', { ...second, requestId:'basket-cards-race-02' }),
   ]);
   expect(results.map(r=>r.status).sort()).toEqual([201,409]);
+});
+
+it('confirms, processes and releases distinct cards independently on one invoice', async()=>{
+  const post=(path:string,data:object)=>agent.post('/api'+path).set('x-ej','1').send(data);
+  await agent.put('/api/admin/settings').set('x-ej','1').send({sign_dropoff:true,sign_pickup:true,max_active_orders:0,card_series:[]}).expect(200);
+  const student=await db.get("SELECT user_id FROM students WHERE id_card_no='EJ2026006'");
+  const service=await db.get("SELECT id FROM services WHERE name='Ironing only' AND workspace_id=1");
+  const items=['S710','S710','S720'].map(tagNo=>({serviceId:service!.id,tagNo,clothesCount:2}));
+  const order=(await post('/ops/campus/orders',{studentId:student!.user_id,items,requestId:'scoped-slip-test-01'}).expect(201)).body;
+  expect(order.slips).toMatchObject([{tag:'S710',count:4,received:false},{tag:'S720',count:2,received:false}]);
+  const id=order.id, url='/ops/orders/'+id;
+  const codeFor=async(kind:'DROPOFF'|'PICKUP')=>confirmCode(requestKey((await getRequest(id,kind))!),id,kind,Math.floor(Date.now()/30000));
+  const ask=(kind:string,slipTag?:string,payMethod?:string)=>post(url+'/confirm-request',{kind,slipTag,payMethod});
+  const confirm=async(kind:'DROPOFF'|'PICKUP',slipTag:string|null)=>post(url+'/confirm',{kind,slipTag,code:await codeFor(kind)});
+  await ask('DROPOFF','S710').expect(200);
+  expect((await confirm('DROPOFF','S720')).status).toBe(409);
+  const partial=await confirm('DROPOFF','S710');
+  expect(partial.body.slips).toMatchObject([{received:true},{received:false}]);
+  await post('/ops/orders/status',{ids:[id],slipTag:'S720',status:'WASHING'}).expect(409);
+  await post('/ops/orders/status',{ids:[id],slipTag:'S710',status:'WASHING'}).expect(200);
+  await ask('DROPOFF','S710').expect(409);
+  await ask('DROPOFF').expect(200);
+  expect((await confirm('DROPOFF',null)).body.dropoff_ack).toBe('CODE');
+  await post('/ops/orders/status',{ids:[id,id],slipTags:['S710','S720'],status:'WASHING'}).expect(200);
+  await post('/ops/orders/status',{ids:[id],slipTag:'S710',status:'READY'}).expect(200);
+  const list=await agent.get('/api/ops/orders?status=READY&bySlip=1&q=S710').expect(200);
+  expect(list.body.rows[0].slips).toMatchObject([{status:'READY'},{status:'WASHING'}]);
+  await ask('PICKUP',undefined,'CASH').expect(409);
+  await ask('PICKUP','S710','CASH').expect(200);
+  const first=await confirm('PICKUP','S710');
+  expect(first.body).toMatchObject({status:'WASHING',slips:[{status:'DELIVERED'},{status:'WASHING'}]});
+  await post('/ops/scan',{code:'S710'}).expect(404);
+  await post('/ops/scan',{code:'S720'}).expect(200);
+  await ask('PICKUP','S710').expect(409);
+  await post('/ops/orders/status',{ids:[id],slipTag:'S720',status:'READY'}).expect(200);
+  await ask('PICKUP').expect(200);
+  const final=await confirm('PICKUP',null);
+  expect(final.body).toMatchObject({id,amount:order.amount,returned_count:6,status:'DELIVERED',slips:[{status:'DELIVERED'},{status:'DELIVERED'}]});
+  await post('/ops/scan',{code:'S720'}).expect(404);
 });

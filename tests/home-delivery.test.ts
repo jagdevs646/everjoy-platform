@@ -1,3 +1,4 @@
+import {confirmCode} from '../apps/api/signoff.js';
 import {scheduleOptions,distanceKm} from '../apps/api/pickup-schedule.js';
 import {defaultSettings} from '../apps/api/rules.js';
 import { signInAdmin, signInStaff } from './sign-in.js';
@@ -272,7 +273,15 @@ it('adds ready counter orders to the assigned pickup while keeping both handover
   const handOver=(orderId:number)=>driver.post(orderPath(orderId)+'/deliver').set(retail).send({returnedCount:3}).expect(200);
   await handOver(ready);
   expect((await queue()).rows[0]).toMatchObject({state:'ACCEPTED',pickup_collected_at:null});
-  await act('COLLECT').expect(200);
+  await settings({sign_dropoff:true});
+  await act('COLLECT').expect(409);
+  const accepted=(await a.get(me).expect(200)).body.rows.find((r:{id:number})=>r.id===id);
+  expect(accepted.collection_key).toBeTruthy();
+  expect((await queue()).rows[0].collection_key).toBeUndefined();
+  const code=confirmCode(accepted.collection_key,id,'DROPOFF',Math.floor(Date.now()/30000));
+  await driver.post(path).set(retail).send({action:'COLLECT',code}).expect(200);
+  expect((await a.get(me).expect(200)).body.rows.find((r:{id:number})=>r.id===id).collection_key).toBeUndefined();
+  await settings({sign_dropoff:false});
   await a.post(me+'/bookings/'+id).set(retail).send({action:'CANCEL'}).expect(409);
   expect((await driver.get(orderPath(unpaid)).set(retail).expect(200)).body.status).toBe('READY');
   const {body:received}=await admin.post(counter+'/orders').set(retail).send({...person,bookingId:id,

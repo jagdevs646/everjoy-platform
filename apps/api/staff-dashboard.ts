@@ -17,12 +17,17 @@ export async function staffDashboard(user:AuthUser) {
     const canChat = has(user,'people') && user.employee?.role_name!=='LAUNDRY_STAFF';
     const [groups, offices] = await Promise.all([
       db.all<Rollup>(`SELECT o.laundry_office_id AS office_id,
-        SUM(CASE WHEN o.status='RECEIVED' THEN 1 ELSE 0 END) AS received,
-        SUM(CASE WHEN o.status='WASHING' THEN 1 ELSE 0 END) AS washing,
-        SUM(CASE WHEN o.status='READY' THEN 1 ELSE 0 END) AS ready,
-        SUM(CASE WHEN o.status IN ('RECEIVED','WASHING') AND o.expected_at < ? THEN 1 ELSE 0 END) AS late,
-        ${canChat ? `SUM(CASE WHEN ${needsStaffReply} THEN 1 ELSE 0 END)` : '0'} AS messages
-        FROM orders o WHERE o.workspace_id=? AND o.deleted_at IS NULL AND o.status IN ('RECEIVED','WASHING','READY')
+        SUM(CASE WHEN COALESCE(s.stage,o.status)='RECEIVED' THEN 1 ELSE 0 END) AS received,
+        SUM(CASE WHEN COALESCE(s.stage,o.status)='WASHING' THEN 1 ELSE 0 END) AS washing,
+        SUM(CASE WHEN COALESCE(s.stage,o.status)='READY' THEN 1 ELSE 0 END) AS ready,
+        SUM(CASE WHEN COALESCE(s.stage,o.status) IN ('RECEIVED','WASHING') AND o.expected_at < ? THEN 1 ELSE 0 END) AS late,
+        ${canChat ? `COUNT(DISTINCT CASE WHEN ${needsStaffReply} THEN o.id END)` : '0'} AS messages
+        FROM orders o LEFT JOIN (
+          SELECT i.order_id,COALESCE(i.tag_no,parent.tag_no),MAX(i.slip_status) AS stage
+          FROM invoice_items i JOIN orders parent ON parent.id=i.order_id
+          WHERE parent.basket_cards IS NOT NULL AND parent.status IN ('RECEIVED','WASHING','READY')
+          GROUP BY i.order_id,COALESCE(i.tag_no,parent.tag_no)
+        ) s ON s.order_id=o.id WHERE o.workspace_id=? AND o.deleted_at IS NULL AND o.status IN ('RECEIVED','WASHING','READY')
         GROUP BY o.laundry_office_id`,[now,place.id]),
       db.all<{id:number;name:string;location:string}>('SELECT id,name,location FROM laundry_offices WHERE workspace_id=? ORDER BY lower(name),id',[place.id]),
     ]);

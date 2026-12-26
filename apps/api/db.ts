@@ -1,3 +1,4 @@
+import {migrateSlips} from './slips.js';
 import { migrateStaffPermissions } from './staff-permissions.js';
 import { correctLaundrySpelling } from './laundry-spelling.js';
 import { migratePush, queuePush } from './push.js';
@@ -413,6 +414,7 @@ export async function migrate(demo = false) {
   await migrateInvoices();
   await repairMigratedOrderActivity();
   await migrateInvoiceCards();
+  await migrateSlips();
   await migrateGarmentNotes();
   await migrateCampusLaundries();
   await migrateStorage();

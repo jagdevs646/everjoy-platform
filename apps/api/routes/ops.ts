@@ -1,3 +1,4 @@
+import {assertEditable,scopedSign,chooseSlips} from '../slips.js';
 import {tableParameter} from '../table-page.js';
 import { staffDashboard } from '../staff-dashboard.js';
 import {photoDecision,resetPhotoReview,reviewPhoto} from '../photo-review.js';
@@ -332,7 +333,7 @@ router.post('/ops/orders', handle(async (req, res) => {
 }));
 
 const orderFilters = z.object({
-  columns:tableParameter,
+  bySlip:z.literal('1').optional(),columns:tableParameter,
   account_tag:z.enum(['','campus','retail','walk_in']).optional(), 
   customerType:z.enum(['STUDENT','NON_STUDENT']).optional(), customerId:zId.optional(),
   status: z.string().optional(), q: z.string().optional(), from: z.string().optional(), to: z.string().optional(),
@@ -371,7 +372,7 @@ router.post('/ops/scan', handle(async (req, res) => {
           }
         }catch(e){if(!(e instanceof HttpError) || e.status!==404)throw e;}
       }
-      if(intake) return res.json({intakeStudent:student.user_id,matches});
+      if(intake) return res.json({intakeStudent:student.user_id,...(req.body.batch===true && {studentName:(await db.get('SELECT name FROM users WHERE id=?',[student.user_id]))?.name}),matches});
       if(!matches.length)throw new HttpError(404,'No open orders for this student.');
       if(matches.length>1)return res.json({matches});
       return res.json({...await orderDetail(matches[0].id),via:'STUDENT'});
@@ -383,9 +384,19 @@ router.post('/ops/scan', handle(async (req, res) => {
 }));
 
 router.post('/ops/orders/status', handle(async (req, res) => {
-  const b = parse(z.object({ ids: z.array(zId).min(1).max(200), status: z.enum(['RECEIVED', 'WASHING', 'READY']) }), req.body);
+  const b = parse(z.object({ ids: z.array(zId).min(1).max(200), slipTags:z.array(zText(1,60).nullable()).max(200).optional(), slipTag:zText(1,60).optional(), status: z.enum(['RECEIVED', 'WASHING', 'READY']) }), req.body);
   // Back to "received" re-opens staff-only corrections and cancelling, so only the admin may do it.
-  res.json({ changed: await setStatus(actor(req).id, b.ids, b.status, { allowBackToReceived: isAdmin(req) }) });
+  if(b.slipTags){
+    if(b.slipTags.length!==b.ids.length||b.slipTag)throw new HttpError(422,'Check the selected baskets.');
+    const jobs=b.ids.map((id,i)=>({id,slipTag:b.slipTags![i]??undefined})).sort((a,b)=>a.id-b.id);
+    const changed=await db.tx(async()=>{
+      let n=0;
+      for(const job of jobs)n+=await setStatus(actor(req).id,[job.id],b.status,{allowBackToReceived:isAdmin(req),slipTag:job.slipTag});
+      return n;
+    });
+    return res.json({changed});
+  }
+  res.json({ changed: await setStatus(actor(req).id, b.ids, b.status, { allowBackToReceived: isAdmin(req),slipTag:b.slipTag }) });
 }));
 
 router.post('/ops/orders/:id/pay', handle(async (req, res) => {
@@ -404,6 +415,7 @@ router.post('/ops/orders/:id/waive', requireRole('ADMIN'), handle(async (req, re
 
 const origin = (req: { ip?: string; get: (h: string) => string | undefined }): Origin => ({ ip: req.ip, userAgent: req.get('user-agent') });
 const zHandover = z.object({
+  slipTag:zText(1,60).optional(),
   returnedCount: z.coerce.number().int().min(0, 'Count cannot be negative').max(300),
   note: z.string().trim().max(200).default(''),
   payMethod: z.enum(['CASH', 'UPI']).optional(),
@@ -424,7 +436,7 @@ router.post('/ops/orders/:id/deliver', handle(async (req, res) => {
   await db.tx(async () => {   // payment + handover succeed or fail together
     await db.lockRow('orders', id);
     // Count, payment and status first (what staff must fix), then the confirmation, all before taking money.
-    const { s, o } = await checkHandover(id, b.returnedCount, b.note, !!b.payMethod);
+    const { s, o } = await checkHandover(id, b.returnedCount, b.note, !!b.payMethod,b.slipTag);
     let proof: Proof | undefined;
     if (b.override !== undefined) {
       if (me.role !== 'ADMIN') throw new HttpError(403, 'Only the admin can hand over without the student’s code.');
@@ -433,7 +445,7 @@ router.post('/ops/orders/:id/deliver', handle(async (req, res) => {
     } else if (await isWalkIn(o.student_id)) proof = { method: 'COUNTER' };
     if (s.sign_pickup && !proof) throw new HttpError(409, 'Ask the student for the code on their phone before you hand the clothes over.', { code: 'SIGN_NEEDED' });
     if (b.payMethod && o.payment_status === 'DUE') await recordPayment(me.id, id, b.payMethod, b.payRef);
-    await deliverOrder(me.id, id, b.returnedCount, b.note, proof, origin(req));
+    await deliverOrder(me.id, id, b.returnedCount, b.note, proof, origin(req),b.slipTag);
   });
   res.json(await orderDetail(id));
 }));
@@ -474,11 +486,12 @@ router.post('/ops/orders/:id/confirm-request', handle(async (req, res) => {
     if (await isWalkIn(o.student_id)) throw new HttpError(409, 'Walk-in customers have no app, so there is no code. Hand over at the counter.');
     if (b.kind === 'DROPOFF') {
       if (isConfirmed(o.dropoff_ack)) throw new HttpError(409, `The student already confirmed the drop-off of ${o.order_no}.`);
-      await openRequest(o, 'DROPOFF', actor(req).id);
+      await scopedSign(o,b.kind,b.slipTag);
+      await openRequest(o, 'DROPOFF', actor(req).id,{slip_tag:b.slipTag});
     } else {
-      const returned = b.returnedCount ?? o.clothes_count;
-      const { o: row } = await checkHandover(id, returned, b.note ?? '', !!b.payMethod);
-      await openRequest(o, 'PICKUP', actor(req).id, { returned_count: returned, note: b.note ?? '', pay_method: row.payment_status === 'DUE' ? b.payMethod ?? null : null, pay_ref: b.payRef ?? '' });
+      const returned = b.returnedCount ?? (await scopedSign(o,b.kind,b.slipTag)).clothes_count;
+      const { o: row } = await checkHandover(id, returned, b.note ?? '', !!b.payMethod,b.slipTag);
+      await openRequest(o, 'PICKUP', actor(req).id, { slip_tag:b.slipTag,returned_count: returned, note: b.note ?? '', pay_method: row.payment_status === 'DUE' ? b.payMethod ?? null : null, pay_ref: b.payRef ?? '' });
     }
   });
   res.json(await orderDetail(id));
@@ -497,27 +510,31 @@ router.delete('/ops/orders/:id/confirm-request', handle(async (req, res) => {
 /** Staff type the code the student reads from their phone. Right code: confirmed (and, for pickup, handed over). */
 router.post('/ops/orders/:id/confirm', handle(async (req, res) => {
   const id = parse(zId, req.params.id);
-  const b = parse(z.object({ kind: zKind, code: z.string().trim().regex(/^\d{6}$/, 'Type the 6-digit code from the student’s screen.') }), req.body);
+  const b = parse(z.object({ kind: zKind, slipTag:zText(1,60).nullable().optional(), code: z.string().trim().regex(/^\d{6}$/, 'Type the 6-digit code from the student’s screen.') }), req.body);
   const me = actor(req);
   const error = await db.tx(async () => {
     await db.lockRow('orders', id);
     const r = await checkRequestCode(id, b.kind, b.code);
     if (r instanceof HttpError) return r;
+    if(b.slipTag!==undefined && b.slipTag!==(r.slip_tag??null)) throw new HttpError(409,'The requested baskets changed. Reopen this order.');
     const at = nowIso();
     if (b.kind === 'DROPOFF') {
       const o = await orderForSign(id);
       if (isConfirmed(o.dropoff_ack)) throw new HttpError(409, `The student already confirmed the drop-off of ${o.order_no}.`);
-      await recordSignoff({ o, kind: 'DROPOFF', proof: { method: 'CODE' }, staffId: me.id, at, statement: statementFor('DROPOFF', o, at), origin: origin(req) });
+      const target=await scopedSign(o,b.kind,r.slip_tag);
+      const partial=o.basket_cards? (await chooseSlips(id,b.kind,r.slip_tag)).partial:false;
+      if(r.slip_tag)await db.run("UPDATE invoice_items SET slip_received=? WHERE workspace_id=? AND order_id=? AND COALESCE(tag_no,?)=?",[at,workspaceId(),id,o.tag_no,r.slip_tag]);
+      await recordSignoff({ o:target,partial, kind: 'DROPOFF', proof: { method: 'CODE' }, staffId: me.id, at, statement: statementFor('DROPOFF', target, at), origin: origin(req) });
       await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [id, 'DROPOFF']);
     } else {
       const returned = Number(r.returned_count);
       const note = r.note ?? '';
       if (r.pay_method) {
-        const { o } = await checkHandover(id, returned, note, true);
+        const { o } = await checkHandover(id, returned, note, true,r.slip_tag);
         if (o.payment_status === 'DUE' && !has(me,'billing')) throw new HttpError(403, 'You need billing permission to record this payment.');
         if (o.payment_status === 'DUE') await recordPayment(me.id, id, r.pay_method, r.pay_ref ?? '');
       }
-      await deliverOrder(me.id, id, returned, note, { method: 'CODE' }, origin(req));
+      await deliverOrder(me.id, id, returned, note, { method: 'CODE' }, origin(req),r.slip_tag);
     }
   });
   if (error) throw error;
@@ -590,6 +607,7 @@ router.patch('/ops/orders/:id/card', handle(async (req, res) => {
     await db.lockRow('workspaces', workspaceId());
     const o = await getOrderRow(id);
     if (!['RECEIVED', 'WASHING', 'READY'].includes(o.status)) throw new HttpError(409, `${o.order_no} is ${o.status.toLowerCase()}; its card can't be changed.`);
+    await assertEditable(id);
     const lines = await db.all<{ line_no: number; tag_no: string | null }>('SELECT line_no, tag_no FROM invoice_items WHERE order_id = ? ORDER BY line_no', [id]);
     if (b.lineCards && b.lineCards.length !== lines.length) throw new HttpError(400, 'Enter one basket assignment per service line.');
     if (!b.lineCards && o.basket_cards) throw new HttpError(409, 'Update the basket cards by service on the latest counter screen.');

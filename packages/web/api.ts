@@ -10,7 +10,9 @@ export type User = {
   id: number; workspace_id: number; role: Role; account_type?: 'MEMBER' | 'CUSTOMER'; name: string; login_id: string; must_change_password: boolean; complete_profile?: boolean; student_status?: string };
 export type OrderStatus = 'RECEIVED' | 'WASHING' | 'READY' | 'DELIVERED' | 'CANCELLED';
 export type LaundryOffice = { id: number; name: string; location: string };
+export type BasketSlip={tag:string;status:OrderStatus;count:number;weight:number;services:string;received:boolean;returned:number|null};
 export type Order = {
+  slips?:BasketSlip[];
   payment_at?:'BOOKING'|'PICKUP';payment_until?:string|null;
   account_tag?: AccountTag;
   delivery_state?: 'LINKED'|'DISPATCHED'|null;
@@ -40,7 +42,7 @@ export type Signoff = {
 };
 export type ConfirmKind = 'DROPOFF' | 'PICKUP';
 /** A code the counter is waiting for (staff see the status, never the code). */
-export type ConfirmRequest = { kind: ConfirmKind; returned_count: number | null; note: string | null; pay_method: string | null; status: 'WAITING' | 'DISPUTED'; reason: string | null;
+export type ConfirmRequest = { slip_tag?:string|null; kind: ConfirmKind; returned_count: number | null; note: string | null; pay_method: string | null; status: 'WAITING' | 'DISPUTED'; reason: string | null;
   tries: number; created_at: string; expires_at: string; seconds_left: number; staff_name: string };
 /** Codes the counter is waiting for: the app shows a pop-up and makes the code from `key`. */
 export type Pending = {
@@ -128,7 +130,7 @@ async function request<T>(path: string, init: ApiOptions, signal?: AbortSignal):
   const url = apiUrl(path);
   const sentWith = sessionGeneration();
   const headers = authHeaders();
-  if (typeof document!=='undefined' && document.documentElement.dataset.theme==='staff') headers['x-ej-portal']='staff';
+  if (typeof document!=='undefined' && document.documentElement?.dataset.theme==='staff') headers['x-ej-portal']='staff';
   if (init.workspace !== undefined) {
     if (init.workspace) headers['x-ej-workspace'] = init.workspace;
     else delete headers['x-ej-workspace'];

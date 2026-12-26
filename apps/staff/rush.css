@@ -132,3 +132,8 @@ html[data-staff-workspace] .sf-shell h2 {font-size:1.04rem;line-height:1.25}
   .sf-shell .bulk-bar {gap:6px;padding:8px;font-size:.8rem}
   .sf-shell .bulk-bar .btn {font-size:.78rem;padding:9px;white-space:normal;flex:1}
 }
+
+.counter-tasks {display:flex;overflow-x:auto;gap:10px;padding:6px 0 12px}
+.counter-tasks>div {display:flex;align-items:center;border:1px solid var(--accent);border-radius:14px;background:var(--surface-2);padding:4px;flex:none}
+.counter-tasks>div>button:first-child {display:grid;gap:3px;padding:9px;background:transparent;text-align:left;max-width:235px;overflow-wrap:anywhere;color:var(--ink)}
+.counter-tasks small {color:var(--accent-text)}

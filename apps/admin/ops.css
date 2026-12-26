@@ -19,8 +19,8 @@ html[data-theme=admin][data-mode=dark] {--accent:#0966cf;--accent-soft:#203c61;-
 .ops-symbol {display:inline-block;vertical-align:middle;white-space:nowrap;font:normal 18px/1 OpsSymbols;font-feature-settings:'liga';letter-spacing:normal;text-transform:none;flex:none}
 .ops-brand,.ops-tag,.ops-user,.ops-modules,.ops-exit,.ops-rail nav button,.ops-rail nav a,.ops-top,.ops-title,.ops-actions,.ops-meta,.ops-label,.ops-panel header,.ops-line,.ops-task,.ops-options {display:flex;align-items:center;gap:8px}
 .ops-brand {color:var(--ink);font:700 16px var(--font-display);text-decoration:none;white-space:nowrap}
-.ops-mark {display:inline-grid;place-items:center;width:28px;height:28px;border-radius:6px;color:white;background:var(--accent);flex:none}
-.ops-mark i {font-size:20px}
+.ops-mark {display:inline-grid;place-items:center;width:30px;height:30px;color:var(--accent);flex:none}
+.ops-mark .brand-mark {width:100%;height:100%}
 .ops-shell {--rail:224px;--top:calc(54px + env(safe-area-inset-top));min-height:100dvh;line-height:1.38}
 .ops-shell :is(a,button){text-decoration:none;cursor:pointer}
 .ops-shell button:disabled{cursor:default}
