@@ -15,7 +15,7 @@ export function SymbolIcon({name}:{name:string}){
   return <i aria-hidden="true" className="ops-symbol">{name}</i>;
 }
 export function OpsMark(){return <span className="ops-mark"><SymbolIcon name="local_laundry_service"/></span>}
-export function OfficeIntro(){
+export function OfficeIntro({owner=false}:{owner?:boolean}={}){
   const [paused,setPaused]=useState(false);
   return <section className="ops-intro">
     <div className="ops-mascot" data-paused={paused}>
@@ -26,9 +26,10 @@ export function OfficeIntro(){
         </svg>
       </button>
     </div>
+    {owner?<><h2>One view across your businesses.</h2><p>Monitor laundry operations, review service issues and reconcile monthly platform fees.</p></>:<>
     <h2>Every campus laundry office in view.</h2>
     <p>Compare orders, rush-hour counter traffic, and 2-sided verification trails across campuses and retail stores.</p>
-    <div className="ops-features"><b>2-Sided Codes</b><b>Student Directory</b><b>Audit Ledger</b></div>
+    <div className="ops-features"><b>2-Sided Codes</b><b>Student Directory</b><b>Audit Ledger</b></div></>}
   </section>;
 }
 
@@ -76,7 +77,7 @@ export function OpsShell(props:Props){
   const [actions,setActions]=useState<HTMLDivElement|null>(null);
   const [info,setInfo]=useState<HTMLDivElement|null>(null);
   const account=useRef<HTMLDetailsElement>(null);
-  const overview=useLoad(()=>can('view')?api<Overview>('/admin/overview'):Promise.resolve(undefined),[version],{every:60000});
+  const overview=useLoad(()=>places.length && can('view')?api<Overview>('/admin/overview'):Promise.resolve(undefined),[version,places.length],{every:60000});
   const data=overview.data;
   useEffect(()=>{setDrawer(false);expand(groups.findIndex(g=>g.includes(page)));account.current?.removeAttribute('open')},[page,editorTitle]);
   useEffect(()=>{

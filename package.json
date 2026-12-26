@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "concurrently -k -n api,customers,staff,admin \"npm:dev:api\" \"npm:dev:customer\" \"npm:dev:staff\" \"npm:dev:admin\"",
     "dev:api": "tsx watch apps/api/index.ts --demo --port 3001",
-    "build": "npm run check && npm run build:customer && npm run build:staff && npm run build:admin",
+    "build": "npm run check && npm run build:customer && npm run build:staff && npm run build:admin && npm run build:owner",
     "start": "tsx apps/api/index.ts",
     "test": "vitest run",
     "app:ios": "tsc --noEmit && vite build --mode app && cap sync ios",
@@ -13,6 +13,8 @@
     "check": "tsc --noEmit",
     "dev:customer": "vite --mode customer",
     "build:customer": "vite build --mode customer",
+    "dev:owner": "vite --mode owner",
+    "build:owner": "vite build --mode owner",
     "dev:admin": "vite --mode admin",
     "build:admin": "vite build --mode admin",
     "dev:staff": "vite --mode staff",

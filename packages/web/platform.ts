@@ -1,3 +1,4 @@
+import { clearPositions } from './scroll';
 /**
  * Website vs Android/iOS app. The same React code runs in both.
  *
@@ -76,7 +77,7 @@ const credentialsForServer = () => credentials?.server === server ? credentials 
 export const getToken = () => credentialsForServer()?.token ?? null;
 export const sessionGeneration = () => generation;
 /** Mark that a new session started (website cookie or app token), so stale 401s are ignored. */
-export const bumpSession = () => { generation++; };
+export const bumpSession = () => { generation++; clearPositions(); };
 
 // Serialize writes so an older native storage operation cannot undo a later sign-in or clear.
 function queueStorage(write: () => Promise<unknown>) {

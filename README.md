@@ -2,6 +2,10 @@
 
 Three Vite sites share React components in packages/web, business types in packages/shared and one Express API in apps/api. Derived from the existing Everjoy 2.0.9 codebase. Delivery is part of Staff. This is a separate demonstration system. Never use production credentials or the live database.
 
+For a separate empty installation, use the [Everjoy launch prompt](docs/launch-prompt.md). It starts with the Super Admin and keeps the demo database separate.
+
+For the separate owner website, see [Everjoy Network](docs/owner-network.md). It uses a dedicated installation and receives reports from explicitly connected businesses.
+
 ## Local setup
 
 <!-- coderabbit-ai-generated:v1 -->

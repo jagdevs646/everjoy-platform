@@ -8,7 +8,7 @@ import bcrypt from 'bcryptjs';
 import { limited, requireRole, unhit } from './auth.js';
 import type { NextFunction, Request, Response } from 'express';
 import type { AuthedRequest } from './auth.js';
-import { db, campusClientId, defaultServices, insertId, logActivity } from './db.js';
+import { blankInstallation, db, campusClientId, defaultServices, insertId, logActivity } from './db.js';
 import { HttpError, handle, codeKey, dayKey, nowIso, parse, zDate, zId } from './util.js';
 import { aggregateScopes, currentWorkspace, inWorkspace, outsideWorkspace, type Workspace } from './workspace-context.js';
 
@@ -66,7 +66,8 @@ export async function selectWorkspace(req: Request, _res: Response, next: NextFu
     }
     const choices = await visibleWorkspaces(user);
     const chosen = requested ? choices.find(w => String(w.id) === requested) : choices[0];
-    if (!chosen && user && ['/auth/me','/auth/password'].includes(path) && !requested) return next();
+    if (!chosen && !requested && (path === '/auth/me' || path === '/auth/password' && user)) return next();
+    if (!choices.length && !requested && !user && path === '/public/info') return next();
     if (!chosen) throw new HttpError(403, user ? 'No access here. Ask the admin.' : 'Choose a university.');
     return inWorkspace(chosen, next);
   } catch (error) { next(error); }
@@ -180,6 +181,8 @@ const datesValid = (b:{contract_from:string;contract_until:string}) => !b.contra
 workspaceRouter.post('/admin/workspaces', handle(async (req,res) => {
   const b = parse(schema.extend({address:addressField,kind:z.enum(['CAMPUS','RETAIL']).default('CAMPUS'),copy_from:zId.optional(),hostels:z.array(z.string().trim().min(1).max(40)).max(200).default([])}).refine(datesValid,'Check the contract dates').refine(pinValid,'Provide both latitude and longitude.'),req.body);
   const result = await outsideWorkspace(() => db.tx(async () => {
+    // The first workspace has no row to lock on a new installation.
+    if (db.dialect === 'postgres') await db.run("SELECT name FROM schema_versions WHERE name='hybrid-workspaces' FOR UPDATE");
     await db.lockRow('workspaces',1);
     const source = await db.get<{id:number}>('SELECT id FROM workspaces WHERE deleted_at IS NULL AND kind=? AND (?=0 OR id=?) ORDER BY id LIMIT 1',[b.kind,b.copy_from??0,b.copy_from??0]);
     if (b.copy_from && !source) throw new HttpError(400,'Choose a source workspace of the same type.');
@@ -195,7 +198,7 @@ workspaceRouter.post('/admin/workspaces', handle(async (req,res) => {
       [id,JSON.stringify({prefix:b.code+'-',suffix:'',start:1001,pad:0,reset:'NEVER'}),nowIso()]);
     if (source) await db.run(`INSERT INTO services(workspace_id,name,unit,rate,hosteler_rate,uses_allowance,active,sort,garment_rates,created_at)
       SELECT ?,name,unit,rate,hosteler_rate,uses_allowance,active,sort,garment_rates,created_at FROM services WHERE workspace_id=? AND deleted_at IS NULL`,[id,source.id]);
-    else {
+    else if (!await blankInstallation()) {
       // No surviving template of this kind. Let getSettings use its built-in defaults.
       const campus=b.kind==='CAMPUS';
       for(const [name,unit,rate,hostel,allowance,sort] of defaultServices()){

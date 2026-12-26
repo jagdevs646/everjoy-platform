@@ -3,7 +3,7 @@ import { businessLabel, useEmployee } from './employee';
 import { translate } from './i18n';
 import { lazy, Suspense, useCallback, useMemo, useState, type FormEvent } from 'react';
 import { api } from './api';
-import { useFormAction, useLoad, useRoute, useScrollTop } from './lib';
+import { useFormAction, useLoad, useRoute } from './lib';
 import { Button, ErrorNote, Field, Loading } from './ui';
 import type { Pin } from './delivery-map';
 import './styles/delivery.css';
@@ -49,7 +49,6 @@ export function Campuses({ onChanged,actions }: {actions?:(children:React.ReactN
   const [,scope,,action,target,child]=useRoute();
   const [name,setName]=useState('');
   const {busy,error,submit}=useFormAction();
-  useScrollTop([scope,action,target,child].join('/'));
   const base='#/w/'+scope+'/campuses';
   const navigate=(suffix:string)=>{window.location.hash=base+suffix;};
   if(!list.data && !list.error) return <Loading/>;
@@ -87,6 +86,10 @@ export function Campuses({ onChanged,actions }: {actions?:(children:React.ReactN
     ? <Button tone="primary" icon="plus" onClick={()=>navigate('/new/retail')}>{translate("Add retail outlet")}</Button>
     : <Button tone="primary" icon="plus" onClick={()=>navigate('/add-client')}>Add client</Button>;
   return <div className="stack">
+    {!places.length && !client && <section className="ad-card stack">
+      <h2>Set up your first workspace</h2>
+      <p>Choose Campus Clients for a university or Retail Outlets for a store. Add services, prices, hours and staff before opening registration.</p>
+    </section>}
     <nav className="ops-options workspace-sections" aria-label="Workspace sections">
       <a href={base} aria-current={!retailView?'page':undefined}>Campus Clients <small>B2B2C</small></a>
       <a href={base+'/retail'} aria-current={retailView?'page':undefined}>Retail Outlets <small>B2C</small></a>
@@ -140,7 +143,7 @@ function WorkspaceEditor({kind,place,places,clients,client,close,done}:{clients:
   },[]);
   const pin=useMemo(()=>coords.lat && coords.lng && Math.abs(Number(coords.lat))<=90 && Math.abs(Number(coords.lng))<=180
     ? {lat:Number(coords.lat),lng:Number(coords.lng)} : null,[coords]);
-  const [draft,setDraft]=useState({client_id:client?.id,address:place?.address||'',name:place?.name||'',code:place?.code||'',timezone:place?.timezone||'Asia/Kolkata',status:place?.status||'ACTIVE',
+  const [draft,setDraft]=useState({client_id:client?.id,address:place?.address||'',name:place?.name||'',code:place?.code||'',timezone:place?.timezone||'Asia/Kolkata',status:place?.status||(places.length?'ACTIVE':'PAUSED'),
     contact_name:place?.contact_name||'',contact_phone:place?.contact_phone||'',contract_from:place?.contract_from||'',contract_until:place?.contract_until||'',
     monthly_operating_cost:place?.monthly_operating_cost?.toString()||'',monthly_value:place?.monthly_value?.toString()||'',notes:place?.notes||'',copy_from:sources[0]?.id,hostels:''});
   const {busy,error,submit}=useFormAction();
@@ -179,7 +182,7 @@ function WorkspaceEditor({kind,place,places,clients,client,close,done}:{clients:
               <Field label={retail?'Outlet ID':'Institution ID'} hint="2–12 letters or digits, starting with a letter">
                 <input required maxLength={12} pattern="[A-Z][A-Z0-9]{1,11}" value={draft.code} onChange={e=>setDraft({...draft,code:e.target.value.toUpperCase()})}/>
               </Field>
-              <Field label={translate("Status")}><select value={draft.status} onChange={e=>setDraft({...draft,status:e.target.value as Place['status']})}><option value="ACTIVE">{translate("Active")}</option><option value="PAUSED">{translate("Paused")}</option></select></Field>
+              <Field label={translate("Status")} hint={!places.length ? 'Keep registration paused until your services and prices are ready.' : undefined}><select value={draft.status} onChange={e=>setDraft({...draft,status:e.target.value as Place['status']})}><option value="ACTIVE">{translate("Active")}</option><option value="PAUSED">{translate("Paused")}</option></select></Field>
             </div>
             <Field label="Timezone"><input required maxLength={80} value={draft.timezone} onChange={e=>setDraft({...draft,timezone:e.target.value})}/></Field>
           </section>
@@ -226,7 +229,7 @@ function WorkspaceEditor({kind,place,places,clients,client,close,done}:{clients:
               <select required value={draft.copy_from} onChange={e=>setDraft({...draft,copy_from:Number(e.target.value)})}>
                 {sources.map(w=><option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}
               </select>
-            </Field> : <p>Start with standard prices and rules. Review them and set up payments before taking orders.</p>}
+            </Field> : <p>Set up services, prices, rules and payments before taking orders.</p>}
             {!retail && <Field label={translate("Hostels, one per line")}><textarea value={draft.hostels} onChange={e=>setDraft({...draft,hostels:e.target.value})}/></Field>}
           </section>}
         </div>

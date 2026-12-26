@@ -82,7 +82,7 @@ export function appCors(req: Request, res: Response, next: NextFunction) {
   if (origin && APP_ORIGINS.has(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-ej, x-ej-client, x-ej-device, x-ej-workspace, x-ej-customer');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-ej, x-ej-client, x-ej-device, x-ej-workspace, x-ej-customer, x-ej-portal');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
     res.setHeader('Access-Control-Max-Age', '86400');
     if (req.method === 'OPTIONS') return res.status(204).end();
@@ -112,7 +112,7 @@ export async function loadUser(id: number, version?: number): Promise<AuthUser |
   const employee = u.role==='STUDENT' ? undefined : await readEmployee(u.id);
   if (u.role!=='STUDENT' && (!employee || employee.status!=='ACTIVE')) return null;
   const account_tag = u.account_type==='CUSTOMER'?'retail':u.account_type==='GUEST'?'walk_in':'campus';
-  return { ...(employee ? {employee} : {account_tag}), workspace_id: u.workspace_id, id: u.id, role: u.role, name: u.name, login_id: u.login_id, must_change_password: !!u.must_change_password, ...(u.account_type === 'CUSTOMER' ? { account_type:'CUSTOMER' as const } : {}), ...(u.account_type !== 'CUSTOMER' && u.complete_profile ? { complete_profile: true } : {}), ...(u.account_type !== 'CUSTOMER' && u.student_status ? { student_status: u.student_status } : {}) };
+  return { ...(process.env.NETWORK_KEY && process.env.NETWORK_ORIGIN ? {networkUsage:true} : {}), ...(employee ? {employee} : {account_tag}), workspace_id: u.workspace_id, id: u.id, role: u.role, name: u.name, login_id: u.login_id, must_change_password: !!u.must_change_password, ...(u.account_type === 'CUSTOMER' ? { account_type:'CUSTOMER' as const } : {}), ...(u.account_type !== 'CUSTOMER' && u.complete_profile ? { complete_profile: true } : {}), ...(u.account_type !== 'CUSTOMER' && u.student_status ? { student_status: u.student_status } : {}) };
 }
 
 /** Attach req.user when a valid bearer token (app) or session cookie (website) is present. */

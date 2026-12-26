@@ -6,14 +6,15 @@ import react from '@vitejs/plugin-react';
 const portals = {
   customer: {title:'Everjoy Laundry', port:5173, theme:'public', guide:'students', background:'#ECE9FA'},
   staff: {title:'Everjoy Laundry – Staff', port:5174, theme:'staff', guide:'staff', background:'#222931'},
+  owner: {title:'Everjoy Network', port:5176, theme:'admin', guide:'staff', background:'#F4F6F8'},
   admin: {title:'Everjoy Laundry – Admin', port:5175, theme:'admin', guide:'staff', background:'#F4F6F8'},
 };
 export default defineConfig(({mode}) => {
   const site = mode === 'app' ? (process.env.EJ_PORTAL || 'customer') : ['development','production'].includes(mode) ? 'customer' : mode;
   if (!Object.hasOwn(portals, site)) throw Error('Unknown site');
   const {title, port, theme, guide, background} = portals[site as keyof typeof portals];
-  const palette = JSON.parse(fs.readFileSync('android/portals.json', 'utf8'))[site];
-  const iconPath = '/icons/'+site;
+  const palette = JSON.parse(fs.readFileSync('android/portals.json', 'utf8'))[site==='owner'?'admin':site];
+  const iconPath = '/icons/'+(site==='owner'?'admin':site);
   const baseManifest = JSON.parse(fs.readFileSync('public/manifest.webmanifest', 'utf8'));
   const manifestJson = JSON.stringify({
     ...baseManifest,
@@ -30,9 +31,9 @@ export default defineConfig(({mode}) => {
   });
   const outDir = mode === 'app' ? 'dist' : 'apps/' + site + '/dist';
   // Keep APKs outside public/ so they never enter a native bundle or an unrelated site.
-  const downloads = mode === 'app' ? [] : (site === 'admin' ? ['Admin','Staff','Customer'] : [site === 'staff' ? 'Staff' : 'Customer'])
+  const downloads = mode === 'app' || site==='owner' ? [] : (site === 'admin' ? ['Admin','Staff','Customer'] : [site === 'staff' ? 'Staff' : 'Customer'])
     .map(label => 'Everjoy-'+label+'.apk');
-  const proxy = {'/api':'http://127.0.0.1:3001'};
+  const proxy = {'/api':site==='owner'?'http://127.0.0.1:3002':'http://127.0.0.1:3001'};
   return {
     plugins: [react(), {
       name: 'everjoy-site',
@@ -81,7 +82,7 @@ export default defineConfig(({mode}) => {
         fs.writeFileSync(path.join(target, 'manifest.webmanifest'), manifestJson);
       },
     }],
-    build:{outDir, emptyOutDir:true, rolldownOptions: {input: ['index.html','guide/'+guide+'.html']}},
+    build:{outDir, emptyOutDir:true, rolldownOptions: {input: site==='owner'?['index.html']:['index.html','guide/'+guide+'.html']}},
     server:{port, strictPort:true,proxy}, preview:{port,strictPort:true,proxy},
   };
 });

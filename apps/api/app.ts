@@ -1,3 +1,5 @@
+import {migrateOwner,owner} from './owner.js';
+import {observe,reporting,setupReporting} from './network-reporter.js';
 import { migrateOrderChat, orderChat } from './order-chat.js';
 import { customRoles } from './routes/custom-roles.js';
 import {master} from './routes/master.js';
@@ -33,8 +35,29 @@ export async function createApp({ demo = false } = {}) {
   if (process.env.NODE_ENV === 'production' && tp === 'true') {
     throw new Error('Set TRUST_PROXY to the trusted proxy addresses or the verified number of proxy hops.');
   }
+  if (process.env.EVERJOY_BLANK_INSTALL === '1' && (process.env.DEMO === '1' || process.argv.includes('--demo') || demo))
+    throw Error('Disable demo mode before starting a blank installation.');
+  const limit = Number(process.env.API_MAX_IN_FLIGHT ?? 64);
+  if (!Number.isSafeInteger(limit) || limit < 1) throw Error('Invalid API_MAX_IN_FLIGHT');
+  const hub=process.env.EVERJOY_OWNER==='1';
+  if(hub && (demo || process.env.NETWORK_KEY || process.env.NETWORK_ORIGIN || process.env.EVERJOY_BLANK_INSTALL!=='1' ||
+    (!process.env.DATABASE_URL && !process.env.DB_PATH))) throw Error('Use a dedicated blank database for the owner site.');
   await db.open();
-  await migrate();
+  if(hub){
+    const existing=await db.get(db.dialect==='postgres'
+      ? "SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename='schema_versions'"
+      : "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_versions'");
+    if(existing && !await db.get("SELECT name FROM schema_versions WHERE name='network-owner-v1'"))
+      throw Error('Use a new owner database, separate from any existing installation.');
+  }
+  await migrate(demo);
+  if(hub){
+    if(await db.get('SELECT id FROM workspaces LIMIT 1')) throw Error('Owner site requires a separate database without workspaces.');
+    await migrateOwner();
+  }else{
+    if(await db.get("SELECT name FROM schema_versions WHERE name='network-owner-v1'")) throw Error('Use owner mode with this database.');
+    await setupReporting();
+  }
   await migrateOrderChat();
   await initAuthSecret();
   await migrateAccess();
@@ -73,17 +96,56 @@ export async function createApp({ demo = false } = {}) {
   app.use('/api/stage-gifs',express.static(library,{index:false,redirect:false,maxAge:0}));
   const api = express.Router();
   api.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  api.use(appCors, csrf, express.json({ limit: '100kb' }), session, mustChangePassword, selectWorkspace, authorizeEmployee);
+  api.use(appCors, csrf);
+  api.get('/health', (_req, res) => res.json({ ok: true }));
+
+  // Bound concurrent work before parsing bodies or borrowing a database connection.
+  let active = 0;
+  api.use((_req, res, next) => {
+    if (active >= limit) {
+      res.set('Retry-After','2').status(503).json({error:'The laundry server is busy. Please try again shortly.'});
+      return;
+    }
+    active++;
+    const release = () => {
+      res.off('finish', release);
+      res.off('close', release);
+      active--;
+    };
+    res.once('finish', release);
+    res.once('close', release);
+    next();
+  });
+  // A separate readiness probe lets a monitor notice database outages too.
+  api.get('/ready', async (_req, res) => {
+    try {
+      await db.get('SELECT 1 AS ok');
+      res.json({ ok: true });
+    } catch { res.status(503).json({ ok: false }); }
+  });
+  api.use(express.json({ limit: '100kb' }), session, mustChangePassword);
+  if(hub){
+    api.use('/owner',owner);
+    api.use((req,_res,next)=>{
+      if(!['/auth/employee/login','/auth/employee/verify','/auth/logout','/auth/me','/auth/password'].includes(req.path))
+        return next(new HttpError(404,'Not found.'));
+      if(req.path==='/auth/employee/login' && req.body?.portal!=='admin')return next(new HttpError(403,'Owner access only.'));
+      next();
+    });
+  }else if(reporting())observe(api);
+  api.use(selectWorkspace, authorizeEmployee);
   // Signed-in requests also move orders along (washing / ready) on time, at most once a minute.
-  if (process.env.NODE_ENV !== 'test') api.use((req, _res, next) => { if ((req as { user?: unknown }).user) maybeAutoAdvance(); next(); });
+  if (!hub && process.env.NODE_ENV !== 'test') api.use((req, _res, next) => { if ((req as { user?: unknown }).user) maybeAutoAdvance(); next(); });
   api.get('/access/workspaces', async (req, res) => { res.json({ rows: await workingLocations((req as AuthedRequest).user) }); });
   api.get('/me/stages', (_req,res)=>res.json(stages));
-  api.get('/health', (_req, res) => res.json({ ok: true }));
   api.get('/files/:name', serveFile);
   api.use(employeeLoginRouter, master, customRoles, workspaceRouter, publicRoutes, studentRoutes, orderChat, retailRoutes, deliveryRouter, pushRouter, opsRoutes, adminRoutes, shiftRouter, officeWorkflowRouter);
   api.use((_req, _res, next) => next(new HttpError(404, 'Not found.')));
   app.use('/api', api);
 
+  if(hub)app.use(express.static(path.resolve('apps/owner/dist'),{dotfiles:'deny',setHeaders(res,file){
+    res.setHeader('Cache-Control',file.includes(path.sep+'assets'+path.sep)?'public, max-age=31536000, immutable':'no-cache');
+  }}));
   app.get('/', (_req, res) => res.json({service:'Everjoy Laundry API'}));
   app.use(errorHandler);
   return app;

@@ -85,6 +85,62 @@ type Props = {
   customize?: {open:boolean;close:()=>void;scope?:Record<string,string>;scopeFields?:Record<string,string>;applyScope?:(scope:Record<string,string>)=>void;resetScope?:()=>void};
 };
 
+// Only server-filtered tables may unmount rows. Local filters read rendered cell values.
+// Keep the complete page available for keyboard navigation, wrapped rows and printing.
+function useRowWindow(ref: React.RefObject<HTMLTableElement|null>, count:number, offset:number) {
+  const [range,setRange] = useState(()=>count>=75
+    ? {start:0,end:48,height:46}
+    : {start:0,end:Infinity,height:0});
+  useLayoutEffect(()=>{
+    const table=ref.current;
+    const viewport=table?.closest<HTMLElement>('.grid-viewport');
+    if (!table || !viewport || count < 75) {
+      setRange(old=>old.height ? {start:0,end:Infinity,height:0} : old);
+      return;
+    }
+    let frame=0;
+    let printing=false;
+    const measure=()=>{
+      const row=table.querySelector<HTMLElement>('tbody tr[data-row-key]');
+      const height=row?.getBoundingClientRect().height ?? 0;
+      const enabled=height>0 && viewport.clientHeight>0 && viewport.matches('.nowrap') &&
+        window.matchMedia('(min-width: 761px)').matches && !printing && !table.matches(':focus-within');
+      const first=enabled ? Math.floor(viewport.scrollTop/height) : 0;
+      const start=enabled ? Math.max(0,Math.min(first,count-1)-12) : 0;
+      const end=enabled ? Math.min(count,first+Math.ceil(viewport.clientHeight/height)+12) : Infinity;
+      const size=enabled ? height : 0;
+      setRange(old=>old.start===start && old.end===end && old.height===size ? old : {start,end,height:size});
+    };
+    const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(measure);};
+    const before=()=>{printing=true;measure();};
+    const after=()=>{printing=false;measure();};
+    const resize=new ResizeObserver(schedule);
+    resize.observe(viewport);
+    resize.observe(table);
+    const prefs=new MutationObserver(schedule);
+    prefs.observe(viewport,{attributes:true,attributeFilter:['class']});
+    viewport.addEventListener('scroll',schedule);
+    table.addEventListener('focusin',measure);
+    table.addEventListener('focusout',schedule);
+    window.addEventListener('beforeprint',before);
+    window.addEventListener('afterprint',after);
+    window.addEventListener('resize',schedule);
+    measure();
+    return ()=>{
+      cancelAnimationFrame(frame);
+      prefs.disconnect();
+      resize.disconnect();
+      viewport.removeEventListener('scroll',schedule);
+      table.removeEventListener('focusin',measure);
+      table.removeEventListener('focusout',schedule);
+      window.removeEventListener('beforeprint',before);
+      window.removeEventListener('afterprint',after);
+      window.removeEventListener('resize',schedule);
+    };
+  },[count,offset,ref]);
+  return range;
+}
+
 // Key paged tables by filter (never page). When all matches are selected,
 // store only explicitly unchecked keys, without downloading the whole dataset.
 export function AdminTable({ selectable=true, detailTitle, children: rows, headers, caption, className = '', total = rows.length, offset = 0, customers, loading, viewId, tableView, serverColumns, clientPage, leadingHeader, customize }: Props) {
@@ -151,6 +207,13 @@ export function AdminTable({ selectable=true, detailTitle, children: rows, heade
   const matches=rowOrder.map(row=>String(row.key)).filter(included);
   const keys=clientPage?matches.slice(clientPage.offset,clientPage.offset+clientPage.size):matches;
   const onPage=new Set(keys);
+  const range=useRowWindow(ref,serverColumns ? rowOrder.length : 0,offset);
+  const windowed=serverColumns && range.height>0 && range.start<rowOrder.length;
+  const start=windowed ? range.start : 0;
+  const end=windowed ? Math.min(range.end,rowOrder.length) : rowOrder.length;
+  const span=ordered.filter(visible).reduce((sum,c)=>sum+c.span,0)+Number(selectable)+Number(!!leadingHeader);
+  const spacer=(n:number)=>n>0 ? <tr aria-hidden="true"><td colSpan={span}
+    style={{height:n*range.height,padding:0,border:0,lineHeight:0}}/></tr> : null;
   useLayoutEffect(()=>{clientPage?.setTotal(matches.length);},[clientPage?.setTotal,matches.length]);
   const selected = (key: string) => selection.all !== selection.keys.has(key);
   const shown = keys.filter(selected).length;
@@ -182,7 +245,7 @@ export function AdminTable({ selectable=true, detailTitle, children: rows, heade
       </Button>}
       <Button size="sm" tone="plain" onClick={() => select(false)}>{translate('Clear')}</Button>
     </div>}
-    <table className={className} ref={ref}>
+    <table className={className} ref={ref} aria-rowcount={windowed ? rowOrder.length+1 : undefined}>
       {caption && <caption>{caption}</caption>}
       <thead><tr>{selectable && <PageCheck checked={checked} mixed={shown > 0 && !checked} disabled={loading || !keys.length}
         onChange={on => toggle(keys, on)} />}{leadingHeader}{table.enabled?ordered.map(c=>cloneElement(c.heading,{
@@ -194,7 +257,8 @@ export function AdminTable({ selectable=true, detailTitle, children: rows, heade
           data-active={!!view.filters[c.key]||sort?.key===c.key} onClick={()=>setMenu(c.key)}>
           {sort?.key===c.key?(sort.direction==='asc'?'↑':'↓'):view.filters[c.key]?'●':'▾'}
         </button></div>:c.heading.props.children)):headers}</tr></thead>
-      <tbody>{rowOrder.map((row, i) => {
+      <tbody>{spacer(start)}{rowOrder.slice(start,end).map((row, index) => {
+        const i=start+index;
         const key = String(row.key);
         const cells=table.enabled?cellElements(row.props.children):[];
         const prefix=leadingHeader?1:0;
@@ -207,6 +271,7 @@ export function AdminTable({ selectable=true, detailTitle, children: rows, heade
         return cloneElement(row, {
           className: [row.props.className, on && 'sel'].filter(Boolean).join(' '),
           hidden:!onPage.has(key),
+          'aria-rowindex':windowed ? i+2 : undefined,
           ...{'data-row-key':key},
           tabIndex:0,
           'aria-haspopup':'dialog',
@@ -220,6 +285,12 @@ export function AdminTable({ selectable=true, detailTitle, children: rows, heade
             if (event.key === 'Enter' || event.key === ' ') {
               event.preventDefault();
               event.currentTarget.click();
+            } else if (['ArrowUp','ArrowDown','Home','End'].includes(event.key)) {
+              event.preventDefault();
+              const rows = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLTableRowElement>('tr[data-row-key]:not([hidden])'));
+              const n = rows.indexOf(event.currentTarget);
+              const next = event.key==='Home' ? 0 : event.key==='End' ? rows.length-1 : n+(event.key==='ArrowDown'?1:-1);
+              rows[next]?.focus();
             } else row.props.onKeyDown?.(event);
           },
         },
@@ -229,6 +300,7 @@ export function AdminTable({ selectable=true, detailTitle, children: rows, heade
               onChange={e => toggle([key], e.target.checked)} />
           </td>, rendered);
       })}
+      {spacer(rowOrder.length-end)}
       {table.enabled && !keys.length && <tr><td colSpan={ordered.filter(visible).reduce((sum,c)=>sum+(c.heading.props.colSpan??1),0)+(selectable||leadingHeader?1:0)}>No matching rows.</td></tr>}
 
     </tbody>

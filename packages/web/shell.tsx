@@ -1,7 +1,8 @@
+import {monitorUsage} from './network-usage';
 import {Downloads} from './app-downloads';
 import { useRoute } from './lib';
 import { initializeLanguage, translate, useLanguage } from './i18n';
-import { type ComponentType, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, type ReactNode, type ComponentType, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, hasPendingBrowserSignOut, onSignedOut, signOutRequest, User } from './api';
 import { ChangePassword } from './change-password';
@@ -76,6 +77,9 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
   // Refresh rendered copy without resetting the current page or its draft.
   useLanguage();
   const [user, setUserState] = useState<User | null | undefined>(undefined);
+  useEffect(()=>{
+    if(user?.networkUsage && !user.must_change_password)return monitorUsage();
+  },[user?.networkUsage,user?.id,user?.must_change_password]);
   const setUser = useCallback((u: User | null) => { rememberUser(u); setUserState(u); }, []);
   // The server could not be reached at launch while a session may still be valid (e.g. counter Wi-Fi reconnecting).
   const [unreachable, setUnreachable] = useState(false);
@@ -201,7 +205,7 @@ function App({site, Login, Dashboard, CompleteProfile}: Screens) {
   else if (user.complete_profile && CompleteProfile) body = <CompleteProfile onDone={checkSession} onSignOut={signOut} />;
   else body = <Dashboard key={site === 'customer' ? userScope(user) : undefined} user={user} onSignOut={signOut} onUser={setUser} onSessionChange={refreshSession} />;
 
-  return <div className="app-root"><Suspense fallback={<div className="boot"><Loading /></div>}>{body}</Suspense><Toasts /></div>;
+  return <div className="app-root"><Suspense fallback={<div className="boot"><Loading /></div>}><ScreenBoundary>{body}</ScreenBoundary></Suspense><Toasts /></div>;
 }
 
 function Unreachable({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: () => void }) {
@@ -220,9 +224,31 @@ function Unreachable({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: (
   );
 }
 
+// Keep the session alive when a single screen fails. Never render stack traces or customer data.
+class ScreenBoundary extends Component<{children: ReactNode}, {failed: boolean}> {
+  state = {failed:false};
+  componentDidCatch(){window.dispatchEvent(new Event('ej-screen-failure'));}
+  static getDerivedStateFromError() { return {failed:true}; }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <main className="boot unreachable">
+      <div className="unreachable-card" role="alert">
+        <h1>We couldn’t display this screen</h1>
+        <p>If you just submitted an order or payment, check its status before submitting again.</p>
+        <button className="btn btn-primary" onClick={()=>window.location.reload()}>Reload</button>
+        <a href="#/" onClick={event=>{
+          event.preventDefault();
+          window.location.hash='/';
+          this.setState({failed:false});
+        }}>Back to home</a>
+      </div>
+    </main>;
+  }
+}
+
 export function mount(screens: Screens) {
   Promise.allSettled([initPlatform(), initializeLanguage()]).then(() => {
     if (isApp) document.documentElement.classList.add('is-app');
-    createRoot(document.getElementById('root')!).render(<App {...screens} />);
+    createRoot(document.getElementById('root')!).render(<ScreenBoundary><App {...screens} /></ScreenBoundary>);
   });
 }

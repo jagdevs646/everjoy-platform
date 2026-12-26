@@ -4,9 +4,10 @@ import { matchesOrderActivity } from './order-activity-migration.js';
 /** Walk-ins created by older campus clients during the workspace rollout. Keep the
  * original user/signoff rows so the signed audit fingerprint still verifies. */
 async function moveLegacyGuests() {
-  const retail = (await db.get<{id:number}>("SELECT id FROM workspaces WHERE kind='RETAIL' ORDER BY id LIMIT 1"))!.id;
   const guests = await db.all<{id:number;mobile:string;card:string;workspace_id:number}>(`SELECT u.id,u.mobile,s.id_card_no AS card,u.workspace_id
     FROM users u JOIN students s ON s.user_id=u.id WHERE s.kind='WALKIN' AND u.account_type='MEMBER' ORDER BY u.id`);
+  if (!guests.length) return;
+  const retail = (await db.get<{id:number}>("SELECT id FROM workspaces WHERE kind='RETAIL' ORDER BY id LIMIT 1"))!.id;
   for (const guest of guests) {
     const existing = await db.get<{user_id:number}>('SELECT user_id FROM customers WHERE workspace_id=? AND mobile=?',[retail,guest.mobile]);
     const owner = existing?.user_id ?? guest.id;

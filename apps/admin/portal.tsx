@@ -87,14 +87,16 @@ export function AdminApp(props: OfficeProps) {
   const scoped = parts[0] === 'w';
   const page = (scoped ? parts[2] : parts[0]) || '';
   const query = officeQuery().toString();
-  const place = scoped ? choices.find(w => w.code === parts[1]) : choices.find(w => String(w.id) === selectedWorkspace()) || rows[0];
+  const firstSetup = !!places.data && !rows.length && props.user.employee?.role_name === 'SUPER_ADMIN';
+  const place = firstSetup ? officeScopes[0] : scoped ? choices.find(w => w.code === parts[1]) : choices.find(w => String(w.id) === selectedWorkspace()) || rows[0];
   const [ready,setReady] = useState('');
   useEffect(() => {
     if (!place || !places.data) return;
     selectWorkspace(String(place.id));
     setReady(String(place.id));
-    if (!scoped) window.location.replace(officeLink(place,parts.join('/') + (query ? '?' + query : '')));
-  }, [place?.id, place?.code, scoped, page, !!places.data]);
+    if (firstSetup && (parts[1] !== place.code || page !== 'campuses')) window.location.replace(officeLink(place,'campuses'));
+    else if (!scoped) window.location.replace(officeLink(place,parts.join('/') + (query ? '?' + query : '')));
+  }, [place?.id, place?.code, scoped, page, firstSetup, parts[1], !!places.data]);
   if (!places.data) return places.error ? <ErrorNote error={places.error} retry={places.reload}/> : <Loading/>;
   if (!place) return <section className="ad-card"><h1>{translate("Workspace unavailable")}</h1><a href={officeLink(rows[0] || officeScopes[0])}>{translate("Open office")}</a></section>;
   if (ready !== String(place.id) || !scoped) return <Loading/>;

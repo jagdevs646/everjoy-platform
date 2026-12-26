@@ -300,9 +300,30 @@ export const db = new Db();
 /** Every table, in an order that respects foreign keys (used for JSON backups). */
 export const TABLES = ['users', 'hostels', 'students', 'settings', 'services', 'counters', 'orders', 'order_events', 'order_signoffs', 'notifications', 'announcements', 'complaints', 'complaint_updates', 'files', 'activity', 'campus_clients', 'workspaces', 'staff_workspaces', 'customers', 'workspace_settings', 'workspace_counters', 'invoice_items', 'shift_closes', 'laundry_offices', 'office_exceptions', 'delivery_access', 'delivery_addresses', 'home_bookings', 'customer_stats', 'service_ratings'] as const;
 
-export async function migrate() {
-  await migrateLegacySchema();
-  await migrateWorkspaces();
+// This flag only selects the initial contents of a new database. It never resets one.
+export async function blankInstallation() {
+  return !!await db.get("SELECT name FROM schema_versions WHERE name='blank-install-v1'");
+}
+
+export async function migrate(demo = false) {
+  const tables = await db.all<{name:string}>(db.dialect === 'postgres'
+    ? "SELECT tablename AS name FROM pg_tables WHERE schemaname='public'"
+    : "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
+  let blank = tables.some(t => t.name === 'schema_versions') && await blankInstallation();
+  if (process.env.EVERJOY_BLANK_INSTALL === '1' && !blank) {
+    if (demo || process.env.DEPLOYMENT === 'demo' || tables.length)
+      throw Error('Blank installation requires a new, empty database outside demo mode.');
+    if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD)
+      throw Error('Set the initial administrator email and password before installing.');
+    await db.tx(async () => {
+      await db.run('CREATE TABLE schema_versions (name TEXT PRIMARY KEY)');
+      await db.run("INSERT INTO schema_versions(name) VALUES ('blank-install-v1')");
+    });
+    blank = true;
+  }
+  if (blank && demo) throw Error('Demo data cannot be loaded into a blank installation.');
+  await migrateLegacySchema(blank);
+  await migrateWorkspaces(blank);
   await db.tx(async ()=>{
     if(db.dialect==='postgres') await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
     const name='workspace-address-v1';
@@ -498,7 +519,7 @@ export async function migrate() {
   `);
 }
 
-export async function migrateLegacySchema() {
+export async function migrateLegacySchema(blank = false) {
   const { id, blob } = db.types;
   await db.driver.script(`
     CREATE TABLE IF NOT EXISTS users (
@@ -761,6 +782,7 @@ export async function migrateLegacySchema() {
   // Emails sent per day and kind, so registrations can't use up the quota needed for sign-in codes.
   await db.driver.script('CREATE TABLE IF NOT EXISTS mail_counts (day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, kind))');
 
+  if (blank) return;
   // Default services the first time (admin edits names and prices in Rules & pricing).
   const count = await db.get<{ c: number }>('SELECT COUNT(*) AS c FROM services');
   if (!Number(count?.c)) {

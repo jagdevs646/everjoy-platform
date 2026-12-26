@@ -10,9 +10,9 @@ html[data-theme=admin] {
  --rule:var(--line);--ops-shadow:0 2px 4px #1d2d3e05;
 }
 html[data-theme=admin]:not([data-mode=dark]) {
- --accent:#0070f2;--accent-text:#0064d9;--accent-soft:#e4f0ff;--accent-hover:#0057bc;--focus:#0064d9;--brand:var(--accent);
+ --accent:#0069df;--accent-text:#0064d9;--accent-soft:#e4f0ff;--accent-hover:#0057bc;--focus:#0064d9;--brand:var(--accent);
  --bg:#f5f6f7;--surface:white;--surface-2:#f5f6f7;--field-bg:var(--surface);--line:#d9e0e6;
- --ink:#1d2d3e;--muted:#556b82;--ink-2:#354a5f;--good:#188918;--good-soft:#ebf5eb;
+ --ink:#1d2d3e;--muted:#556b82;--ink-2:#354a5f;--good:#136f13;--good-soft:#ebf5eb;
  --warn:#ac4b00;--warn-soft:#fff3e6;--bad:#cc1919;--bad-soft:#ffeaea;
 }
 html[data-theme=admin][data-mode=dark] {--accent:#0966cf;--accent-soft:#203c61;--accent-text:#95caff;--accent-hover:#075bb7;--brand:var(--accent-text)}

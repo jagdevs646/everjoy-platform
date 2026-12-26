@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import pg from 'pg';
 import request from 'supertest';
+import { employeeTotp } from '../apps/api/employee-login.js';
 import { createApp } from '../apps/api/app.js';
 import { db, insertId } from '../apps/api/db.js';
 import { processDataExports } from '../apps/api/data-exports.js';
@@ -32,13 +33,19 @@ if (testUrl) {
 process.env.DATABASE_URL = testUrl || 'pglite:';
 process.env.NODE_ENV = 'test';
 const password = crypto.randomBytes(24).toString('base64url');
+const concurrency = Number(process.env.EVERJOY_BENCHMARK_CONCURRENCY ?? 1);
+if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 20)
+  throw Error('Choose 1 to 20 concurrent requests for this local benchmark.');
+process.env.ADMIN_EMAIL = 'benchmark@everjoy.test';
 process.env.ADMIN_PASSWORD = password;
 process.env.DEMO_PASSWORD = password;
 const app = await createApp({ demo: true });
 try {
   const admin = request.agent(app);
-  await admin.post('/api/auth/login').set('x-ej', '1')
-    .send({ loginId: 'ADMIN', password: password }).expect(200);
+  const start = await admin.post('/api/auth/employee/login').set('x-ej', '1')
+    .send({ portal:'admin', login:process.env.ADMIN_EMAIL, password }).expect(200);
+  await admin.post('/api/auth/employee/verify').set('x-ej', '1')
+    .send({ challenge:start.body.challenge, code:employeeTotp(start.body.setup.secret) }).expect(200);
   await admin.post('/api/auth/password').set('x-ej', '1')
     .send({ current: password, next: 'SyntheticBenchmarkOnly!2026' }).expect(200);
   const hostel = await insertId("INSERT INTO hostels(name,workspace_id) VALUES ('Benchmark hall',1)", []);
@@ -49,12 +56,17 @@ try {
   async function p95(get: (iteration: number) => PromiseLike<unknown>) {
     await get(0);
     const samples: number[] = [];
-    for (let i = 0; i < 20; i++) {
-      const start = performance.now();
-      await get(i);
-      samples.push(performance.now() - start);
-    }
-    return Math.round(samples.sort((a,b) => a-b)[18] * 10) / 10;
+    let next = 0;
+    await Promise.all(Array.from({length:concurrency}, async () => {
+      while (next < Math.max(20, concurrency*4)) {
+        const i = next++;
+        const start = performance.now();
+        await get(i);
+        samples.push(performance.now() - start);
+      }
+    }));
+    const rank = Math.ceil(samples.length * .95) - 1;
+    return Math.round(samples.sort((a,b) => a-b)[rank] * 10) / 10;
   }
 
   let previous = 0;
@@ -94,7 +106,7 @@ try {
     await processDataExports();
     const { text } = await admin.get(`/api/admin/data-exports/${job.id}/download`).expect(200);
     assert.equal((text.match(/"RECOVERY-SCALE-\d+"/g) ?? []).length, students);
-    console.log(JSON.stringify({ students, orders: students, studentDeepPageP95ms,
+    console.log(JSON.stringify({ concurrency, students, orders: students, studentDeepPageP95ms,
       studentLookupP95ms, registerDeepPageP95ms, staffReportP95ms,
       exportMs: Math.round(performance.now() - started), exportBytes: Buffer.byteLength(text) }));
   }

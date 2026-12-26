@@ -169,11 +169,30 @@ export function Sheet({ title, onClose, children, size = 'md', footer, className
   close.current = onClose;
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current(); };
+    const sheet = ref.current!;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('dialog[open]') ||
+          Array.from(document.querySelectorAll('.sheet-backdrop > .sheet')).at(-1) !== sheet) return;
+      if (e.key === 'Escape') { e.preventDefault(); close.current(); return; }
+      if (e.key !== 'Tab') return;
+      const stops = Array.from(sheet.querySelectorAll<HTMLElement>(
+        'button, a[href], input, select, textarea, summary, [tabindex], [contenteditable=true]'
+      )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+      const first = stops[0], last = stops.at(-1);
+      if (!first || !sheet.contains(document.activeElement) || document.activeElement === sheet ||
+          document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        ((e.shiftKey ? last : first) ?? sheet).focus();
+      }
+    };
     document.addEventListener('keydown', onKey);
     document.body.classList.add('no-scroll');
     ref.current?.focus();
-    return () => { document.removeEventListener('keydown', onKey); document.body.classList.remove('no-scroll'); prev?.focus?.(); };
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      if (!document.querySelector('.sheet-backdrop > .sheet')) document.body.classList.remove('no-scroll');
+      prev?.focus?.({preventScroll:true});
+    };
   }, []);
   return createPortal(
     <div className="sheet-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>

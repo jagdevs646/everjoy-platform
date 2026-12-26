@@ -4,6 +4,7 @@ import { apiUrl, authHeaders, bumpSession, clearExportsFolder, EXPORTS_DIR, getT
 export type Role = 'ADMIN' | 'STAFF' | 'STUDENT';
 export type AccountTag = 'campus' | 'retail' | 'walk_in';
 export type User = {
+  networkUsage?:boolean;
   employee?:{role_name:string; permissions:string[]; status:'ACTIVE'|'SUSPENDED'|'INACTIVE'; email:string|null; custom_role_name?:string|null};
   account_tag?: AccountTag;
   id: number; workspace_id: number; role: Role; account_type?: 'MEMBER' | 'CUSTOMER'; name: string; login_id: string; must_change_password: boolean; complete_profile?: boolean; student_status?: string };
@@ -72,7 +73,7 @@ export type Complaint = {
 };
 export type Notice = { id: number; title: string; body: string; order_id: number | null; read_at: string | null; created_at: string };
 
-export class ApiError extends Error { constructor(public status: number, message: string, public details?: Record<string, any>) { super(message); } }
+export class ApiError extends Error { constructor(public status: number, message: string, public details?: Record<string, any>, public retryAfterMs?: number) { super(message); } }
 
 const listeners = new Set<() => void>();
 /** Called when any request comes back 401, so the app can drop to the sign-in screen. */
@@ -80,12 +81,54 @@ export const onSignedOut = (fn: () => void) => { listeners.add(fn); return () =>
 
 const noServer = () => new ApiError(0, 'This app has no laundry server address yet. Set it on the sign-in screen, or ask the laundry office.');
 
-export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; form?: FormData; as?: 'blob'|'no-content'; workspace?: string } = {}): Promise<T> {
+type ApiOptions = { method?: string; body?: unknown; form?: FormData; as?: 'blob'|'no-content'; workspace?: string };
+const reads = new Map<string, Promise<unknown>>();
+
+export async function api<T = unknown>(path: string, init: ApiOptions = {}): Promise<T> {
+  const reading = !init.form && init.body === undefined && (init.method ?? 'GET') === 'GET';
+  if (!reading) {
+    // A read after a write must never join a pre-write snapshot.
+    reads.clear();
+    try { return await request<T>(path, init); }
+    finally { reads.clear(); }
+  }
+  if (init.as || (path.startsWith('/auth/') && path !== '/auth/me') ||
+      /\/(claim-code|backup|export|download)(?:[/?]|$)/.test(path)) return request<T>(path, init);
+  const generation = sessionGeneration();
+  const server = serverAddress();
+  const scope = () => init.workspace ?? authHeaders()['x-ej-workspace'] ?? '';
+  const workspace = scope();
+  const key = JSON.stringify([server,generation,workspace,path]);
+  const pending = reads.get(key);
+  if (pending) return pending as Promise<T>;
+  const read = async (): Promise<T> => {
+    for (let attempt=0; ; attempt++) {
+      try {
+        return await request<T>(path, init, AbortSignal.timeout?.(45_000));
+      } catch (error) {
+        if (!(error instanceof ApiError) || ![0,502,503,504].includes(error.status) ||
+            attempt >= 2 || globalThis.navigator?.onLine === false) throw error;
+        const delay = Math.max(error.retryAfterMs ?? 0, 500 * 2 ** attempt + Math.random()*250);
+        if (delay > 5000) throw error;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        if (generation !== sessionGeneration() || server !== serverAddress() || workspace !== scope() ||
+            reads.get(key) !== result) throw error;
+      }
+    }
+  };
+  const result = read();
+  reads.set(key, result);
+  try { return await result; }
+  finally { if (reads.get(key) === result) reads.delete(key); }
+}
+
+async function request<T>(path: string, init: ApiOptions, signal?: AbortSignal): Promise<T> {
   const destination = serverAddress();
   if (isApp && !destination) throw noServer();
   const url = apiUrl(path);
   const sentWith = sessionGeneration();
   const headers = authHeaders();
+  if (typeof document!=='undefined' && document.documentElement.dataset.theme==='staff') headers['x-ej-portal']='staff';
   if (init.workspace !== undefined) {
     if (init.workspace) headers['x-ej-workspace'] = init.workspace;
     else delete headers['x-ej-workspace'];
@@ -96,8 +139,9 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   let res: Response;
   // Native credential headers must stay on the selected server.
   try {
-    res = await fetch(url, { method: init.method || (body ? 'POST' : 'GET'), headers, body, credentials: isApp ? 'omit' : 'same-origin', redirect: isApp ? 'error' : 'follow' });
+    res = await fetch(url, { signal, method: init.method || (body ? 'POST' : 'GET'), headers, body, credentials: isApp ? 'omit' : 'same-origin', redirect: isApp ? 'error' : 'follow' });
   } catch {
+    if(path!=='/network-usage' && typeof window!=='undefined')window.dispatchEvent(new Event('ej-network-failure'));
     throw new ApiError(0, isApp ? `Could not reach the laundry server (${destination.replace(/^https?:\/\//, '')}). Check your internet.` : 'No connection. Check your internet and try again.');
   }
   // A 401 only ends the session it was sent with. If someone signed in again or changed their
@@ -114,7 +158,9 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
       const office = data.details.laundry_office as LaundryOffice;
       message = translate("This student should drop off at {office} ({location}).", { office: office.name, location: office.location });
     }
-    throw new ApiError(res.status, message, data.details ?? undefined);
+    const after = res.headers?.get('retry-after');
+    const wait = after && /^\d+$/.test(after) ? Number(after)*1000 : after ? Date.parse(after)-Date.now() : 0;
+    throw new ApiError(res.status, message, data.details ?? undefined, Number.isFinite(wait) ? wait : 0);
   }
   if (init.as === 'no-content' && (res.status !== 204 || res.redirected)) {
     throw new ApiError(res.status, 'The laundry server sent an unexpected reply. Try again.');

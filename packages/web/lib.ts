@@ -63,10 +63,7 @@ export function useRoute() {
   return parts;
 }
 let pushed = 0;   // in-app navigations we can safely undo with history.back()
-/** New page → start at the top (sheets/overlays don't count as pages). */
-export function useScrollTop(page: string) {
-  useEffect(() => { window.scrollTo(0, 0); }, [page]);
-}
+export { usePosition as useScrollTop } from './scroll';
 export const go = (path: string) => { pushed++; window.location.hash = `/${path.replace(/^\//, '')}`; };
 /** Close a sheet/page: real "back" when we navigated here, otherwise jump to the fallback. */
 export const back = (fallback: string) => {
@@ -151,7 +148,10 @@ export function useAction() {
 export function useFormAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const submitting = useRef(false);
   const submit = useCallback(async <T,>(fn: () => Promise<T>, success?: string): Promise<T | undefined> => {
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setError('');
     try {
@@ -162,6 +162,7 @@ export function useFormAction() {
       setError((e as Error).message);
       return undefined;
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }, []);

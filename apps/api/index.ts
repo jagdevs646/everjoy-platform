@@ -1,3 +1,4 @@
+import {startReporting} from './network-reporter.js';
 import { processPushQueue } from './push.js';
 import { processDataExports } from './data-exports.js';
 import { processFileDeletions } from './file-records.js';
@@ -33,19 +34,22 @@ const server = app.listen(port, () => {
   console.log(`Everjoy Laundry running on http://localhost:${port} (${db.dialect === 'postgres' ? 'Postgres' : 'SQLite'}${demo ? ', demo data' : ''})`);
 });
 
-// Move orders to washing / ready on time, even when nobody is using the site.
-setInterval(() => maybeAutoAdvance(), 5 * 60_000).unref();
+if(process.env.EVERJOY_OWNER!=='1'){
+  startReporting();
+  // Move orders to washing / ready on time, even when nobody is using the site.
+  setInterval(() => maybeAutoAdvance(), 5 * 60_000).unref();
 
-setInterval(() => void processDataExports().catch(() => console.error('Data export worker unavailable')), 3000).unref();
-setInterval(() => void processPushQueue().catch(() => console.error('Phone notification worker unavailable')), 10_000).unref();
-let cleaningFiles = false;
-setInterval(async () => {
-  if (cleaningFiles) return;
-  cleaningFiles = true;
-  try { await processFileDeletions(); }
-  catch { console.error('Private file cleanup unavailable'); }
-  finally { cleaningFiles = false; }
-}, 60_000).unref();
+  setInterval(() => void processDataExports().catch(() => console.error('Data export worker unavailable')), 3000).unref();
+  setInterval(() => void processPushQueue().catch(() => console.error('Phone notification worker unavailable')), 10_000).unref();
+  let cleaningFiles = false;
+  setInterval(async () => {
+    if (cleaningFiles) return;
+    cleaningFiles = true;
+    try { await processFileDeletions(); }
+    catch { console.error('Private file cleanup unavailable'); }
+    finally { cleaningFiles = false; }
+  }, 60_000).unref();
+}
 
 // Render and other hosts send SIGTERM before stopping or redeploying: finish requests, close the database.
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

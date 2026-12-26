@@ -21,7 +21,7 @@ async function relaxSqliteIdentity(table: 'users' | 'students', column: 'login_i
 }
 
 /** Run once at startup. The copy and constraint changes commit together. */
-export async function migrateWorkspaces() {
+export async function migrateWorkspaces(blank = false) {
   const { id } = db.types;
   await db.driver.script('CREATE TABLE IF NOT EXISTS schema_versions (name TEXT PRIMARY KEY)');
   if (await db.get("SELECT name FROM schema_versions WHERE name = 'hybrid-workspaces'")) return;
@@ -37,7 +37,7 @@ export async function migrateWorkspaces() {
         id ${id}, kind TEXT NOT NULL CHECK(kind IN ('CAMPUS','RETAIL')), name TEXT NOT NULL, code TEXT NOT NULL UNIQUE,
         status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','PAUSED')), timezone TEXT NOT NULL,
         contact_name TEXT, contact_phone TEXT, contract_from TEXT, contract_until TEXT, monthly_value DOUBLE PRECISION, notes TEXT)`);
-      await db.run("INSERT INTO workspaces(kind,name,code,timezone) VALUES ('CAMPUS','Campus','CAMPUS',?), ('RETAIL','Everjoy Customers','RETAIL',?)",
+      if (!blank) await db.run("INSERT INTO workspaces(kind,name,code,timezone) VALUES ('CAMPUS','Campus','CAMPUS',?), ('RETAIL','Everjoy Customers','RETAIL',?)",
         [process.env.APP_TZ || 'Asia/Kolkata', process.env.APP_TZ || 'Asia/Kolkata']);
       await db.run('CREATE TABLE staff_workspaces (user_id INTEGER NOT NULL REFERENCES users(id), workspace_id INTEGER NOT NULL REFERENCES workspaces(id), PRIMARY KEY(user_id,workspace_id))');
       await db.run("INSERT INTO staff_workspaces SELECT id,1 FROM users WHERE role='STAFF'");
@@ -49,7 +49,7 @@ export async function migrateWorkspaces() {
       await db.run('CREATE TABLE workspace_counters (workspace_id INTEGER NOT NULL REFERENCES workspaces(id), name TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY(workspace_id,name))');
       await db.run('INSERT INTO workspace_settings SELECT 1,key,value,updated_at,updated_by FROM settings');
       await db.run('INSERT INTO workspace_counters SELECT 1,name,value FROM counters');
-      await db.run("INSERT INTO workspace_settings (workspace_id,key,value,updated_at) VALUES (2,'order_no_format',?,?)",
+      if (!blank) await db.run("INSERT INTO workspace_settings (workspace_id,key,value,updated_at) VALUES (2,'order_no_format',?,?)",
         [JSON.stringify({prefix:'RETAIL-',suffix:'',pad:0,start:1001,reset:'NEVER'}), new Date().toISOString()]);
       for (const table of workspaceTables) {
         if (['invoice_items','customers','workspace_settings','workspace_counters'].includes(table)) continue;

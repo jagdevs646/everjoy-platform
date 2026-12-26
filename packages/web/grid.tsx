@@ -6,6 +6,7 @@ import { translate, uiLocale } from './i18n';
  * on this computer. On phones the tables show as cards, so only the paging applies there.
  */
 import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { usePosition } from './scroll';
 import { Button, Icon } from './ui';
 
 type RowHeight = 'compact' | 'normal' | 'tall';
@@ -201,6 +202,7 @@ export function GridFrame({ grid, total, shown, children, extra, minWidths, scro
     };
   }, [scrollLabel]);
 
+  usePosition('grid/'+grid.id+'/'+grid.page+'/'+grid.size, box);
   const hasWidths = Object.keys(prefs.widths).length > 0;
   const table = <div ref={box} role={scrollLabel ? "region" : undefined} aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}
     className={`ledger-wrap grid${scrollLabel ? " grid-viewport" : ""} rows-${prefs.height} ${prefs.wrap ? 'wrap' : 'nowrap'}${hasWidths ? ' sized' : ''}`}>
