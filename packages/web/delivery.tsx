@@ -92,7 +92,7 @@ export function HomeDelivery({addressesOnly,services,profileAddress,estimate}:{a
       <small>{b.address}</small>
       {b.collection_key && <CollectionCode key={b.collection_key} booking={b.id} token={b.collection_key}/>}
       <SlipList o={{slips:b.slips,delivery_state:b.state==='DISPATCHED'?'DISPATCHED':'LINKED'}}/>
-      {b.order_id ? <button className="delivery-link" onClick={()=>go('pickups/slip/'+b.order_id)}>{t('Open slip')}</button> :
+      {b.order_id ? <button className="delivery-link" onClick={()=>go('pickups/slip/'+b.order_id)}>{t('View order')}</button> :
         !b.pickup_collected_at && <button className="delivery-link" disabled={busy} onClick={()=>cancel(b)}>{t('Cancel pickup')}</button>}
     </div>)}
     {(error || list.error) && <ErrorNote error={error || list.error!} retry={list.reload}/>}

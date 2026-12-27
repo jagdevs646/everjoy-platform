@@ -2,3 +2,5 @@
 .basket-slip {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:12px;background:var(--surface-2);color:var(--ink);border-radius:12px}
 .basket-slip small {display:block;color:var(--ink-2);overflow-wrap:anywhere;margin-top:4px}
 .basket-slip .status-row {grid-column:1/-1}
+.basket-list-label {font-size:.875rem;color:var(--ink-2)}
+.confirm-baskets {display:flex;flex-wrap:wrap;gap:4px 10px;padding:10px 12px;background:var(--surface-2);border-radius:10px;overflow-wrap:anywhere}

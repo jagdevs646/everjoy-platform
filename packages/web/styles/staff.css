@@ -266,3 +266,12 @@ html[data-theme='staff'] h1 { font-stretch: 85%; font-weight: 800; letter-spacin
   .retail-booking-summary > :nth-child(2),.retail-booking-summary > :nth-child(4) {grid-column:1/-1}
   .retail-booking-summary > :nth-child(3) {grid-row:1;grid-column:2}
 }
+.handover-scope {display:grid;gap:8px;border:0;padding:0;margin:0;min-width:0}
+.handover-scope legend {font-weight:700;margin-bottom:8px}
+.handover-scope label,.handover-basket-option {display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.handover-scope label:has(input:checked),.handover-basket-option:has(input:checked) {border-color:var(--accent)}
+.handover-scope input,.handover-basket-option input {flex:none;width:18px;height:18px;margin:0;accent-color:var(--accent)}
+.handover-scope small,.handover-basket-option small {display:block;color:var(--muted);overflow-wrap:anywhere;margin-top:3px}
+.handover-basket-options {display:grid;gap:8px}
+.handover-basket-option > span:first-of-type {flex:1;min-width:0}
+.handover-scope-summary {display:grid;gap:4px;padding:12px;border-radius:12px;background:var(--surface-2);overflow-wrap:anywhere}

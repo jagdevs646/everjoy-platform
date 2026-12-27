@@ -39,7 +39,7 @@ function Owner({onSignOut}:{onSignOut:()=>void}){
   const add=()=>show({id:'',tab:'Details'});
   return <div className="nw">
     <header className="nw-top">
-      <a className="ops-brand" href="#/overview"><OpsMark/>Everjoy Network</a>
+      <a className="ops-brand" href="#/overview"><OpsMark/>LMP Network</a>
       <div className="nw-tools"><ThemePicker/><span className="nw-owner"><I name="verified_user"/>Platform owner</span>
         <button aria-label="Sign out" title="Sign out" onClick={onSignOut}><I name="logout"/></button></div>
     </header>

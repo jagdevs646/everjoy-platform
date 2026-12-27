@@ -362,7 +362,7 @@ function OrderTag({ o }: { o: Order }) {
       <span className="order-tag-top">
         <span className="tag-title">
           <OrderProgressLabel o={o}/>
-          <span className="order-tag-no">{(o.basket_cards || o.tag_no) && <>{o.basket_cards ? translate("Cards") : translate("Card")} {o.basket_cards || o.tag_no} · </>}{o.order_no}</span>
+          <span className="order-tag-no">{o.order_no}{!o.slips?.length && o.tag_no && <> · {translate("Card")} {o.tag_no}</>}</span>
         </span>
         {o.payment_status==='DUE' ? <span className="tag-due"><b>{rupees(o.amount)}</b><small>{translate('Due')}</small></span> : <PayPill o={o}/>}
       </span>
@@ -370,7 +370,7 @@ function OrderTag({ o }: { o: Order }) {
       {o.slips?.length?<SlipList o={o}/>:<><Progress status={o.status} /><StageArt status={o.status} id={o.id}/></>}
       <span className="order-tag-foot">
         <span>{timeLine}</span>
-        <span className="order-tag-open">{translate("Open slip")}{" "}<Icon name="next" size={16} /></span>
+        <span className="order-tag-open">{translate("Laundry slip")}{" "}<Icon name="next" size={16} /></span>
       </span>
     </button>
   );
@@ -498,8 +498,8 @@ function Slip({ id, cached, close, customer, onChat }: { customer:boolean; id: n
             <span className="slip-hole" aria-hidden="true" />
             <header>
               <span className="slip-brand">{translate("Everjoy Laundry")}</span>
-              <span className="slip-no">{order.tag_no ? <span className="card-no">{order.basket_cards || order.tag_no}</span> : order.order_no}</span>
-              {order.tag_no && <span className="slip-order">{translate("Order")}{" "}{order.order_no}</span>}
+              <span className="slip-no">{order.order_no}</span>
+              {!order.slips?.length && order.tag_no && <span className="slip-order">{translate("Card")} {order.tag_no}</span>}
               <OrderProgressLabel o={order}/>
             </header>
             {live && order.qr_key ? (
@@ -563,7 +563,8 @@ function CodePopup({ r, onClose, onDone }: { r: Pending['requests'][number]; onC
   return (
     <Sheet title={r.kind === 'DROPOFF' ? translate("Confirm your drop-off") : translate("Confirm your collection")} onClose={onClose} size="sm" className="code-popup">
       <div className="stack">
-        <p className="handover-ask-head"><span className="card-no">{r.tag_no ?? r.order_no}</span><span>{r.staff_name}{" "}{translate("at the counter is waiting for your code.")}</span></p>
+        <p className="handover-ask-head"><span className="card-no">{r.order_no}</span><span>{r.staff_name}{" "}{translate("at the counter is waiting for your code.")}</span></p>
+        {r.tag_no && <p className="confirm-baskets"><b>{translate(r.handover_scope === 'WHOLE' ? 'Whole order' : r.handover_scope === 'REMAINING' ? 'All remaining baskets' : r.handover_scope === 'SELECTED' ? 'Selected baskets' : 'Basket cards')}</b> {r.tag_no}</p>}
         <p className="confirm-sentence">“{r.statement}”</p>
         {r.amount > 0 && <p className="handover-ask-pay"><Icon name="rupee" size={18} />{translate("You pay")}{" "}{rupees(r.amount)}{" "}{translate("at the counter")}{r.pay_method ? ` (${r.pay_method === 'UPI' ? 'UPI' : 'cash'})` : ''}.</p>}
         {wrong ? (

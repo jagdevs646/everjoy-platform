@@ -39,6 +39,6 @@ Use the current reviewed revision. Implement any necessary host-specific configu
 - Verify customer, staff and admin permissions, keyboard and mobile navigation, interrupted requests, restored backups and rollback in staging. Confirm production domains serve the intended revision and no routes or installers point to demo services. Keep the previous release recoverable. Report actual links, version, cost, evidence, any outstanding blockers and the owner’s first login steps. Do not claim launch readiness for anything unverified.
 
 
-### 5. Optional connection to Everjoy Network
+### 5. Optional connection to LMP Network
 
 If the owner wants this installation connected, follow [the owner guide](owner-network.md). Confirm that all workspaces here belong to the same reporting business and that the business has authorized reporting. Keep the owner database, domain, credentials and MFA key separate. Configure only NETWORK_ORIGIN and NETWORK_KEY on the business API. Never turn on owner mode in a laundry installation. Verify the matching business, counts, timestamps, fees and access. If the owner site or consent is missing, leave reporting disabled and include it in the handoff.

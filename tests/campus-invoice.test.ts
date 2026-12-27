@@ -128,3 +128,33 @@ it('confirms, processes and releases distinct cards independently on one invoice
   expect(final.body).toMatchObject({id,amount:order.amount,returned_count:6,status:'DELIVERED',slips:[{status:'DELIVERED'},{status:'DELIVERED'}]});
   await post('/ops/scan',{code:'S720'}).expect(404);
 });
+
+it('binds one pickup code to the selected ready cards and keeps the other card open', async () => {
+  const post = (path:string,data:object) => agent.post('/api'+path).set('x-ej','1').send(data);
+  await agent.put('/api/admin/settings').set('x-ej','1').send({sign_dropoff:false,sign_pickup:true,max_active_orders:0,dropoff_cooldown_hours:0,card_series:[]}).expect(200);
+  const student = await db.get("SELECT user_id FROM students WHERE id_card_no='EJ2026005'");
+  const service = await db.get("SELECT id FROM services WHERE name='Ironing only' AND workspace_id=1");
+  const items = ['B901','B902','B903'].map(tagNo=>({serviceId:service!.id,tagNo,clothesCount:2}));
+  const created = await post('/ops/campus/orders',{studentId:student!.user_id,items,requestId:'grouped-cards-confirmation'}).expect(201);
+  const id = created.body.id;
+  const order = '/ops/orders/'+id;
+  const slipTags = ['B901','B902'];
+  const ready = (slipTag:string) => post('/ops/orders/status',{ids:[id],slipTag,status:'READY'}).expect(200);
+  const ask = (cards:string[]) => post(order+'/confirm-request',{kind:'PICKUP',slipTag:cards,payMethod:'CASH'});
+  const confirm = async (cards:string[]) => {
+    const code = confirmCode(requestKey((await getRequest(id,'PICKUP'))!),id,'PICKUP',Math.floor(Date.now()/30000));
+    return post(order+'/confirm',{kind:'PICKUP',slipTag:cards,code});
+  };
+  await ready('B901');
+  await ready('B902');
+  await ask(['B901','B903']).expect(409);
+  const pending = await ask([...slipTags].reverse()).expect(200);
+  expect(pending.body.confirm_requests[0]).toMatchObject({slip_tags:slipTags,returned_count:4});
+  expect((await confirm(['B901'])).status).toBe(409);
+  const partial = await confirm(slipTags);
+  expect(partial.body).toMatchObject({payment_status:'PAID',slips:[{status:'DELIVERED'},{status:'DELIVERED'},{status:'RECEIVED'}]});
+  await ask(slipTags).expect(409);
+  await ready('B903');
+  await ask(['B903']).expect(200);
+  expect((await confirm(['B903'])).body).toMatchObject({status:'DELIVERED',returned_count:6,amount:created.body.amount});
+});

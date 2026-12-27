@@ -1,4 +1,4 @@
-# Everjoy Network
+# LMP Network
 
 The owner website manages multiple independent Everjoy installations. A reporting connection represents one business including all campuses and retail outlets in that installation. Use separate installations for unrelated businesses. A website address alone cannot connect an external product.
 

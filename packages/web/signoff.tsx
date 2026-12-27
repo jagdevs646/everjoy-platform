@@ -1,4 +1,4 @@
-import {basketScope} from './slips';
+import {basketScope,sameBasketSelection} from './slips';
 import { translate } from './i18n';
 /**
  * Two-sided register on screen. When staff take an order or hand clothes back, the student's app shows a
@@ -89,7 +89,7 @@ export const ackLabel = (ack?: string | null, kind?: 'DROPOFF' | 'PICKUP') =>
  * Staff type the code the student reads from their phone. Sends the student a new code when none is
  * waiting (or `start` asks to). For pickup, `start` holds the counted clothes and payment.
  */
-export function CodeEntry({ o, kind, start, onDone, onBack, autoStart,slipTag }: { slipTag?:string;
+export function CodeEntry({ o, kind, start, onDone, onBack, autoStart,slipTag,slipTags }: { slipTag?:string; slipTags?:string[];
   o: Order; kind: ConfirmKind; start?: { returnedCount: number; note: string; payMethod?: 'CASH' | 'UPI'; payRef?: string };
   onDone: (o: Order) => void; onBack?: () => void; autoStart?: boolean;
 }) {
@@ -104,13 +104,13 @@ export function CodeEntry({ o, kind, start, onDone, onBack, autoStart,slipTag }:
   const req = cur.confirm_requests?.find(r => r.kind === kind);
   const input = useRef<HTMLInputElement>(null);
 
-  const send = async (tag?:string) => {
+  const send = async (tag?:string, tags?:string[]) => {
     revision.current++;
-    const r = await sending.submit(() => api<Order>(`/ops/orders/${o.id}/confirm-request`, { body: { kind, ...(start ?? {}),slipTag:tag } }));
+    const r = await sending.submit(() => api<Order>(`/ops/orders/${o.id}/confirm-request`, { body: { kind, ...(start ?? {}),slipTag:tags ?? tag } }));
     revision.current++;
     if (r) { setCur(r); setSeen(Date.now()); setCode(''); input.current?.focus(); }
   };
-  useEffect(() => { if (autoStart && !req && !(kind==='DROPOFF' && o.slips?.length)) void send(slipTag); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (autoStart && !req && !(kind==='DROPOFF' && o.slips?.length)) void send(slipTag, slipTags); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // Watch for "something is wrong" from the student, and the request expiring.
   useEffect(() => {
     let live = true;
@@ -125,9 +125,9 @@ export function CodeEntry({ o, kind, start, onDone, onBack, autoStart,slipTag }:
     return () => { live = false; clearInterval(t); };
   }, [o.id]);
   const confirm = async (value = code) => {
-    if (value.length !== 6 || sending.busy || checking.busy) return;
+    if (value.length !== 6 || sending.busy || checking.busy || scopeChanged) return;
     revision.current++;
-    const r = await checking.submit(() => api<Order>(`/ops/orders/${o.id}/confirm`, { body: { kind, code: value,slipTag:req?.slip_tag??null } }), kind === 'DROPOFF' ? translate("Drop-off confirmed by the student") : translate("{value1} handed over", { value1: o.order_no }));
+    const r = await checking.submit(() => api<Order>(`/ops/orders/${o.id}/confirm`, { body: { kind, code: value,slipTag:req?.slip_tags??req?.slip_tag??null } }), kind === 'DROPOFF' ? translate("Drop-off confirmed by the student") : translate("{value1} handed over", { value1: o.order_no }));
     revision.current++;
     if(r && kind==='DROPOFF' && r.slips?.some(s=>!s.received)){
       setCur(r);setCode('');return;
@@ -137,14 +137,17 @@ export function CodeEntry({ o, kind, start, onDone, onBack, autoStart,slipTag }:
   const left = req ? Math.max(0, (req.seconds_left ?? 600) - Math.round((Date.now() - seen) / 1000)) : 0;
   const remaining=cur.slips?.filter(s=>kind==='DROPOFF'?!s.received:s.status!=='DELIVERED')??[];
   const tag=req?req.slip_tag:slipTag;
-  const selected=remaining.filter(s=>!tag||s.tag===tag);
+  const tags = req ? req.slip_tags : slipTags;
+  const selected=remaining.filter(s=>tags ? tags.includes(s.tag) : !tag || s.tag===tag);
+  const scopeChanged = kind==='PICKUP' && !!req &&
+    ((req.slip_tag??'')!==(slipTag??'') || !sameBasketSelection(req.slip_tags??[], slipTags??[]));
   const target=selected.length?basketScope(cur,selected):cur;
   const sentence = kind === 'DROPOFF' ? dropoffSentence(target) : pickupSentence(target, req?.returned_count ?? start?.returnedCount ?? cur.clothes_count, req?.note ?? start?.note);
 
   return (
     <section className="code-box" aria-label={kind === 'DROPOFF' ? translate("Student confirms the drop-off") : translate("Student confirms they received the clothes")}>
       <h2><Icon name="lock" size={18} />{kind === 'DROPOFF' ? translate("Student confirms the drop-off") : translate("Student confirms they received it")}</h2>
-      {kind==='PICKUP' && req && (req.slip_tag??'')!==(slipTag??'') ?
+      {scopeChanged ?
         <ErrorNote error="The requested baskets changed. Go back and reopen this order."/> : <>
       {kind==='DROPOFF' && remaining.length>0 && <div className="stack">
         <b>Request code for</b>
@@ -172,7 +175,7 @@ export function CodeEntry({ o, kind, start, onDone, onBack, autoStart,slipTag }:
       )}
       {sending.error && <ErrorNote error={sending.error} />}
       <div className="code-actions">
-        <Button type="button" tone="plain" busy={sending.busy} disabled={checking.busy} icon="phone" onClick={()=>send(tag??undefined)}>{!req && kind==="DROPOFF" && remaining.length?"Send for all remaining":req ? translate("Send a new code") : translate("Send the code")}</Button>
+        <Button type="button" tone="plain" busy={sending.busy} disabled={checking.busy} icon="phone" onClick={()=>send(tag??undefined, tags)}>{!req && kind==="DROPOFF" && remaining.length?"Send for all remaining":req ? translate("Send a new code") : translate("Send the code")}</Button>
       </div></>}
       {onBack && <Button type="button" tone="plain" onClick={onBack}>{translate("Back")}</Button>}
     </section>
