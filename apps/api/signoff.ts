@@ -176,6 +176,7 @@ export async function resetDropoff(o: { id: number; order_no: string; student_id
 
 export type ConfirmRequest = {
   slip_tag?:string|null;
+  slip_tags_json?:string|null;
   order_id: number; kind: SignKind; staff_id: number; secret: string; returned_count: number | null; note: string | null;
   pay_method: 'CASH' | 'UPI' | null; pay_ref: string | null; status: 'WAITING' | 'DISPUTED'; reason: string | null; tries: number; created_at: string; expires_at: string;
 };
@@ -205,15 +206,15 @@ async function getSignoffTries(orderId: number, kind: SignKind, at: string) {
 const tooManyCodes = () => new HttpError(429, `Too many wrong codes. Wait up to ${REQUEST_MINUTES} minutes before sending the student a new code.`);
 
 /** Ask the student to confirm: a pop-up with the code opens on their app. Replaces an earlier request. */
-export async function openRequest(o: OrderForSign, kind: SignKind, staffId: number, extra: { slip_tag?:string; returned_count?: number; note?: string; pay_method?: string | null; pay_ref?: string } = {}) {
+export async function openRequest(o: OrderForSign, kind: SignKind, staffId: number, extra: { slip_tag?:string; slip_tags?:string[]; returned_count?: number; note?: string; pay_method?: string | null; pay_ref?: string } = {}) {
   await db.tx(async () => {
     await db.lockRow('orders', o.id);
     const at = nowIso();
     const tries = await getSignoffTries(o.id, kind, at);
     if (tries >= MAX_TRIES) throw tooManyCodes();
     await db.run(`DELETE FROM confirm_requests WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [o.id, kind]);
-    await db.run(`INSERT INTO confirm_requests (workspace_id, order_id, kind, staff_id, secret, slip_tag, returned_count, note, pay_method, pay_ref, status, tries, created_at, expires_at)
-      VALUES (${workspaceId()}, ?,?,?,?,?,?,?,?,?,?,?,?,?)`, [o.id, kind, staffId, crypto.randomBytes(18).toString('base64url'),extra.slip_tag??null, extra.returned_count ?? null, extra.note || null,
+    await db.run(`INSERT INTO confirm_requests (workspace_id, order_id, kind, staff_id, secret, slip_tag, slip_tags_json, returned_count, note, pay_method, pay_ref, status, tries, created_at, expires_at)
+      VALUES (${workspaceId()}, ?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [o.id, kind, staffId, crypto.randomBytes(18).toString('base64url'),extra.slip_tag??null, extra.slip_tags ? JSON.stringify(extra.slip_tags) : null, extra.returned_count ?? null, extra.note || null,
       extra.pay_method ?? null, extra.pay_ref || null, 'WAITING', tries, at, new Date(Date.parse(at) + REQUEST_MINUTES * 60_000).toISOString()]);
     await notify(o.student_id, kind === 'DROPOFF' ? `Confirm your drop-off ${o.order_no}` : `Confirm you received ${o.order_no}`,
       'Open the app: tell the staff the code on your screen to confirm.', o.id);

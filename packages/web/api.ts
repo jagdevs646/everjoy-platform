@@ -42,11 +42,12 @@ export type Signoff = {
 };
 export type ConfirmKind = 'DROPOFF' | 'PICKUP';
 /** A code the counter is waiting for (staff see the status, never the code). */
-export type ConfirmRequest = { slip_tag?:string|null; kind: ConfirmKind; returned_count: number | null; note: string | null; pay_method: string | null; status: 'WAITING' | 'DISPUTED'; reason: string | null;
+export type ConfirmRequest = { slip_tag?:string|null; slip_tags?:string[]; pay_ref?:string|null; kind: ConfirmKind; returned_count: number | null; note: string | null; pay_method: string | null; status: 'WAITING' | 'DISPUTED'; reason: string | null;
   tries: number; created_at: string; expires_at: string; seconds_left: number; staff_name: string };
 /** Codes the counter is waiting for: the app shows a pop-up and makes the code from `key`. */
 export type Pending = {
   requests: { order_id: number; kind: ConfirmKind; order_no: string; tag_no: string | null; staff_name: string; created_at: string; statement: string;
+    handover_scope?: 'SELECTED' | 'REMAINING' | 'WHOLE';
     key: string; step_seconds: number; pay_method: string | null; amount: number; seconds_left: number }[];
 };
 export type Student = {

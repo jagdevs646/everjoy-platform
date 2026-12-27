@@ -1,4 +1,4 @@
-import {attachSlips,scopedSign} from '../slips.js';
+import {attachSlips,scopedSign,requestBasketSelection,chooseSlips,scoped} from '../slips.js';
 import {counterAvailability} from '../counter-hours.js';
 import {resetPhotoReview} from '../photo-review.js';
 import {paymentEligible} from '../billing.js';
@@ -130,10 +130,14 @@ async function pendingFor(studentId: number) {
     JOIN users u ON u.id = r.staff_id WHERE o.student_id = ? AND r.status = 'WAITING' AND r.expires_at > ? ORDER BY r.created_at`, [studentId, at]);
   const requests = [];
   for (const r of rows.slice(0, 4)) {
-    const o = await scopedSign(await orderForSign(r.order_id),r.kind,r.slip_tag);
+    const order = await orderForSign(r.order_id);
+    const selection = requestBasketSelection(r);
+    const group = order.basket_cards ? await chooseSlips(order.id, r.kind, selection) : null;
+    const o = group ? scoped(order, group.selected) : order;
     const due = await db.get<{ amount: number; payment_status: string }>('SELECT amount, payment_status FROM orders WHERE id = ?', [r.order_id]);
     requests.push({
       order_id: r.order_id, kind: r.kind, order_no: o.order_no, tag_no: o.basket_cards ?? o.tag_no, staff_name: r.staff_name, created_at: r.created_at,
+      handover_scope: r.kind === 'PICKUP' && group ? (group.partial ? 'SELECTED' : group.hasPrevious ? 'REMAINING' : 'WHOLE') : undefined,
       statement: statementFor(r.kind, o, at, r.returned_count ?? undefined, r.note ?? ''),
       key: requestKey(r), step_seconds: CODE_STEP_SECONDS, pay_method: r.pay_method,
       amount: r.kind === 'PICKUP' && due?.payment_status === 'DUE' ? due.amount : 0,
@@ -160,7 +164,7 @@ router.post('/me/orders/:id/dispute', handle(async (req, res) => {
     if (!r || r.status !== 'WAITING' || r.expires_at <= nowIso()) throw new HttpError(409, 'The counter is not waiting for you on this order any more.');
     const at = nowIso();
     await db.run(`UPDATE confirm_requests SET status = 'DISPUTED', reason = ? WHERE workspace_id = ${workspaceId()} AND (order_id = ? AND kind = ?)`, [b.reason, id, b.kind]);
-    const target=await scopedSign(o,b.kind,r.slip_tag);
+    const target=await scopedSign(o,b.kind,requestBasketSelection(r));
     await recordSignoff({ o:target, kind: b.kind, proof: { method: 'PHONE', dispute: b.reason }, staffId: r.staff_id, at,
       statement: statementFor(b.kind, target, at, r.returned_count ?? undefined, r.note ?? ''), origin: origin(req), returned: r.returned_count ?? undefined });
     await disputeComplaint(o, b.kind, b.reason, at);

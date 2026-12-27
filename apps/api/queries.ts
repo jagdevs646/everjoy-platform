@@ -119,9 +119,9 @@ export async function orderDetail(id: number, opts: { includeQr?: boolean } = {}
   const events = await db.all(`SELECT e.type, e.note, e.at, u.name AS by_name, u.role AS by_role FROM order_events e LEFT JOIN actor_names u ON u.id = e.by_user WHERE e.order_id = ? ORDER BY e.id`, [id]);
   const signoffs = await signoffsFor(id, !!opts.includeQr);
   // Codes the counter is waiting for (staff see the status, never the code).
-  const requests = opts.includeQr ? [] : (await db.all<Record<string, unknown> & { expires_at: string }>(`SELECT r.kind,r.slip_tag,r.returned_count, r.note, r.pay_method, r.status, r.reason, r.tries,
+  const requests = opts.includeQr ? [] : (await db.all<Record<string, unknown> & { expires_at: string; slip_tags_json: string | null }>(`SELECT r.kind,r.slip_tag,r.slip_tags_json,r.returned_count, r.note, r.pay_method, r.pay_ref, r.status, r.reason, r.tries,
       r.created_at, r.expires_at, u.name AS staff_name FROM confirm_requests r JOIN actor_names u ON u.id = r.staff_id WHERE r.order_id = ? AND r.expires_at > ?`, [id, nowIso()]))
-    .map(r => ({ ...r, seconds_left: Math.max(0, Math.round((Date.parse(r.expires_at) - Date.now()) / 1000)) }));
+    .map(({slip_tags_json, ...r}) => ({ ...r, slip_tags: slip_tags_json ? JSON.parse(slip_tags_json) : undefined, seconds_left: Math.max(0, Math.round((Date.parse(r.expires_at) - Date.now()) / 1000)) }));
   const items = await db.all('SELECT line_no,service_id,service_name,garment,unit,rate,weight_kg,clothes_count,amount,within_kg,extra_kg,tag_no,condition_note,care_note FROM invoice_items WHERE order_id=? ORDER BY line_no',[id]);
   await attachSlips([o]);
   return { ...o, items, events, signoffs, confirm_requests: requests };

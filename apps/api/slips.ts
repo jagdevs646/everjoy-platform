@@ -6,12 +6,18 @@ export async function migrateSlips(){
   const name='basket-progress-v1';
   await db.tx(async()=>{
     if(db.dialect==='postgres')await db.run('LOCK TABLE schema_versions IN EXCLUSIVE MODE');
-    if(await db.get('SELECT name FROM schema_versions WHERE name=?',[name]))return;
-    for(const column of ['slip_status TEXT','slip_received TEXT','slip_delivered TEXT','slip_returned INTEGER']){
-      await db.run('ALTER TABLE invoice_items ADD COLUMN '+column);
+    if(!await db.get('SELECT name FROM schema_versions WHERE name=?',[name])){
+      for(const column of ['slip_status TEXT','slip_received TEXT','slip_delivered TEXT','slip_returned INTEGER']){
+        await db.run('ALTER TABLE invoice_items ADD COLUMN '+column);
+      }
+      await db.run('ALTER TABLE confirm_requests ADD COLUMN slip_tag TEXT');
+      await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
     }
-    await db.run('ALTER TABLE confirm_requests ADD COLUMN slip_tag TEXT');
-    await db.run('INSERT INTO schema_versions(name) VALUES (?)',[name]);
+    const groupVersion = 'basket-handover-selection-v1';
+    if(!await db.get('SELECT name FROM schema_versions WHERE name=?',[groupVersion])){
+      await db.run('ALTER TABLE confirm_requests ADD COLUMN slip_tags_json TEXT');
+      await db.run('INSERT INTO schema_versions(name) VALUES (?)',[groupVersion]);
+    }
   });
 }
 
@@ -49,25 +55,33 @@ export async function slipsFor(id:number){
   await attachSlips([row]);
   return row.slips;
 }
-export async function chooseSlips(id:number,kind:'DROPOFF'|'PICKUP',tag?:string|null){
+export type BasketSelection = string | string[] | null | undefined;
+
+export function requestBasketSelection(request: {slip_tag?: string | null; slip_tags_json?: string | null}): BasketSelection {
+  return request.slip_tags_json ? JSON.parse(request.slip_tags_json) as string[] : request.slip_tag;
+}
+
+export async function chooseSlips(id:number,kind:'DROPOFF'|'PICKUP',selection?:BasketSelection){
   const slips=await slipsFor(id);
   const remaining=slips.filter(s=>kind==='DROPOFF'?!s.received:s.status!=='DELIVERED');
-  const selected=remaining.filter(s=>!tag||s.tag===tag);
-  if(!selected.length)throw new HttpError(409,'This basket is unavailable or already confirmed. Refresh the order.');
-  if(kind==='PICKUP' && selected.some(s=>s.status!=='READY') && (tag||new Set(slips.map(s=>s.status)).size>1))
+  const tags = typeof selection === 'string' ? [selection] : selection;
+  const selected=tags ? remaining.filter(s=>tags.includes(s.tag)) : remaining;
+  if(!selected.length || (tags && selected.length !== tags.length))
+    throw new HttpError(409,'Some selected baskets are unavailable or already confirmed. Refresh the order.');
+  if(kind==='PICKUP' && selected.some(s=>s.status!=='READY') && (tags||new Set(slips.map(s=>s.status)).size>1))
     throw new HttpError(409,'Select a ready basket or wait until all remaining baskets are ready.');
-  return {selected,partial:selected.length<remaining.length};
+  return {selected,partial:selected.length<remaining.length,hasPrevious:remaining.length<slips.length};
 }
 export function scoped<T extends {clothes_count:number;weight_kg:number;service_name:string|null;tag_no:string|null}>(o:T,selected:Slip[]){
   return {...o,clothes_count:selected.reduce((n,s)=>n+s.count,0),weight_kg:selected.reduce((n,s)=>n+s.weight,0),
     tag_no:selected[0].tag,basket_cards:selected.map(s=>s.tag).join(', '),service_name:selected.map(s=>s.services).join(', ')};
 }
-export async function scopedSign<T extends Parameters<typeof scoped>[0] & {id:number;basket_cards?:string|null}>(o:T,kind:'DROPOFF'|'PICKUP',tag?:string|null){
+export async function scopedSign<T extends Parameters<typeof scoped>[0] & {id:number;basket_cards?:string|null}>(o:T,kind:'DROPOFF'|'PICKUP',selection?:BasketSelection){
   if(!o.basket_cards){
-    if(tag)throw new HttpError(409,'This order has no separate baskets.');
+    if(selection)throw new HttpError(409,'This order has no separate baskets.');
     return o;
   }
-  return scoped(o,(await chooseSlips(o.id,kind,tag)).selected);
+  return scoped(o,(await chooseSlips(o.id,kind,selection)).selected);
 }
 export async function assertEditable(id:number){
   if(await db.get('SELECT 1 FROM invoice_items WHERE order_id=? AND (slip_delivered IS NOT NULL OR slip_received IS NOT NULL OR slip_status IS NOT NULL)',[id]))

@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
 const portals = {
   customer: {title:'Everjoy Laundry', port:5173, theme:'public', guide:'students', background:'#ECE9FA'},
   staff: {title:'Everjoy Laundry – Staff', port:5174, theme:'staff', guide:'staff', background:'#222931'},
-  owner: {title:'Everjoy Network', port:5176, theme:'admin', guide:'staff', background:'#F4F6F8'},
+  owner: {title:'LMP Network', port:5176, theme:'admin', guide:'staff', background:'#F4F6F8'},
   admin: {title:'Everjoy Laundry – Admin', port:5175, theme:'admin', guide:'staff', background:'#F4F6F8'},
 };
 export default defineConfig(({mode}) => {
@@ -19,7 +19,7 @@ export default defineConfig(({mode}) => {
   const manifestJson = JSON.stringify({
     ...baseManifest,
     name:title,
-    short_name:site === 'customer' ? 'Everjoy' : 'Everjoy '+site,
+    short_name:site === 'customer' ? 'Everjoy' : site === 'owner' ? title : 'Everjoy '+site,
     description:site === 'customer' ? 'Laundry services for customers and campus students.' : title+' portal',
     background_color:background,
     theme_color:palette.color,
@@ -60,6 +60,7 @@ export default defineConfig(({mode}) => {
         return branded.replace('/apps/customer/main.tsx', '/apps/'+site+'/main.tsx')
           .replace('data-theme="public"', 'data-theme="'+theme+'"')
           .replace('name="theme-color" content="#EAF2FB"', 'name="theme-color" content="'+background+'"')
+          .replace('name="apple-mobile-web-app-title" content="Everjoy"', 'name="apple-mobile-web-app-title" content="'+(site === 'owner' ? title : 'Everjoy')+'"')
           .replace('<title>Everjoy Laundry</title>', '<title>'+title+'</title>')
           .replace(/<meta name="description".*\/>/, tag => site === 'customer' ? tag : '<meta name="robots" content="noindex,nofollow" />');
       }},

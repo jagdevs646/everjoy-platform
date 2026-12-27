@@ -1,4 +1,4 @@
-import {chooseSlips,moveSlips,rollup,scoped} from './slips.js';
+import {chooseSlips,moveSlips,rollup,scoped,type BasketSelection} from './slips.js';
 import {billingSchema} from './billing.js';
 import {blankBilling} from '../../packages/shared/billing.js';
 import { defaultCounterHours, openDay, hoursLabel } from '../../packages/shared/store-hours.js';
@@ -906,17 +906,17 @@ export async function recordPayment(actorId: number, id: number, method: 'CASH' 
 }
 
 /** Checks before clothes leave the counter (also used before asking the student to confirm on their phone). */
-export async function checkHandover(id: number, returnedCount: number, note: string, paying = false, slipTag?:string|null) {
+export async function checkHandover(id: number, returnedCount: number, note: string, paying = false, selection?:BasketSelection) {
   const s = await getSettings();
   const o = await getOrderRow(id);
   if (o.status === 'DELIVERED') throw new HttpError(409, `${o.order_no} was already handed over. Do not give clothes again.`);
   if (o.status === 'CANCELLED') throw new HttpError(409, `${o.order_no} was cancelled.`);
   if (s.pay_before_pickup && o.payment_status === 'DUE' && !paying) throw new HttpError(409, `Collect ₹${o.amount} before handing over ${o.order_no}.`);
-  if(!o.basket_cards&&slipTag)throw new HttpError(409,'Check the basket assignment.');
-  const group=o.basket_cards?await chooseSlips(id,'PICKUP',slipTag):null;
+  if(!o.basket_cards&&selection)throw new HttpError(409,'Check the basket assignment.');
+  const group=o.basket_cards?await chooseSlips(id,'PICKUP',selection):null;
   const expected=group?group.selected.reduce((n,s)=>n+s.count,0):o.clothes_count;
   if (returnedCount !== expected && !note.trim()) throw new HttpError(422, `Count mismatch: ${expected} given, ${returnedCount} returned. Add a note explaining why.`);
-  if (!group?.selected.every(s=>s.received) && await db.get(`SELECT id FROM orders WHERE id = ? AND ${awaitingSql()}`, [id])) {
+  if ((Array.isArray(selection) && group?.selected.some(s=>!s.received)) || (!group?.selected.every(s=>s.received) && await db.get(`SELECT id FROM orders WHERE id = ? AND ${awaitingSql()}`, [id]))) {
     throw new HttpError(409, `${o.order_no} needs drop-off confirmation before handover.`, { code: 'NOT_CONFIRMED' });
   }
   return { s, o, group };
@@ -926,10 +926,10 @@ export async function checkHandover(id: number, returnedCount: number, note: str
  * Hand the clothes back. With "student confirms collection" on (default), `proof` is needed: the student's
  * finger signature on the counter screen, their confirmation in the app, or (admin only) an override with a reason.
  */
-export async function deliverOrder(actorId: number, id: number, returnedCount: number, note: string, proof?: Proof, origin?: Origin, slipTag?:string|null) {
+export async function deliverOrder(actorId: number, id: number, returnedCount: number, note: string, proof?: Proof, origin?: Origin, selection?:BasketSelection) {
   await db.tx(async () => {
     await db.lockRow('orders', id);
-    const { s, o, group } = await checkHandover(id, returnedCount, note,false,slipTag);
+    const { s, o, group } = await checkHandover(id, returnedCount, note,false,selection);
     if (s.sign_pickup && !proof) throw new HttpError(409, 'Ask the student for the code on their phone before you hand the clothes over.', { code: 'SIGN_NEEDED' });
     // Match intake's per-student lock so a new order sees any handover already committed.
     if (currentWorkspace().kind === 'CAMPUS') await db.lockRow('users', o.student_id);
@@ -939,14 +939,14 @@ export async function deliverOrder(actorId: number, id: number, returnedCount: n
       const wid=workspaceId();
       const prior=await db.get<{n:number}>('SELECT SUM(slip_returned) AS n FROM invoice_items WHERE order_id=?',[id]);
       total+=Number(prior?.n??0);
-      const cards=group.selected.map(s=>s.tag).join(', ');
-      // Keep counts once per handover, even when a card covers several services.
-      const lines=await db.all<{line_no:number}>(`SELECT line_no FROM invoice_items WHERE order_id=? AND slip_delivered IS NULL
-        AND (?='' OR COALESCE(tag_no,?)=?) ORDER BY line_no`,[id,slipTag||'',o.tag_no,slipTag||'']);
-      if(!lines.length)throw new HttpError(409,'No remaining baskets.');
+      const tags=group.selected.map(s=>s.tag);
+      const cards=tags.join(', ');
+      const scope = `order_id=? AND slip_delivered IS NULL AND COALESCE(tag_no,?) IN (${tags.map(()=>'?').join(',')})`;
+      // Store the verified total once. A count mismatch does not tell us which basket differed.
+      const firstLine=await db.get<{line_no:number}>(`SELECT line_no FROM invoice_items WHERE ${scope} ORDER BY line_no LIMIT 1`,[id,o.tag_no,...tags]);
+      if(!firstLine)throw new HttpError(409,'No remaining baskets.');
       await db.run(`UPDATE invoice_items SET slip_status='DELIVERED',slip_delivered=?,slip_returned=CASE WHEN line_no=? THEN CAST(? AS INTEGER) ELSE NULL END
-        WHERE workspace_id=? AND order_id=? AND slip_delivered IS NULL AND (?='' OR COALESCE(tag_no,?)=?)`,
-        [at,lines[0].line_no,returnedCount,wid,id,slipTag||'',o.tag_no,slipTag||'']);
+        WHERE workspace_id=? AND ${scope}`,[at,firstLine.line_no,returnedCount,wid,id,o.tag_no,...tags]);
       if(proof){
         const so=scoped(await orderForSign(id),group.selected);
         await recordSignoff({o:so,kind:'PICKUP',proof,staffId:actorId,at,origin,returned:returnedCount,partial:group.partial,
@@ -954,7 +954,7 @@ export async function deliverOrder(actorId: number, id: number, returnedCount: n
       }
       await logActivity(actorId,'BASKET_HANDOVER','order',o.order_no,cards+' · '+returnedCount+' pieces '+note);
       if(group.partial){
-        if(slipTag===o.tag_no)await db.run('UPDATE orders SET tag_key=NULL WHERE workspace_id=? AND id=?',[wid,id]);
+        if(o.tag_no && tags.includes(o.tag_no))await db.run('UPDATE orders SET tag_key=NULL WHERE workspace_id=? AND id=?',[wid,id]);
         await rollup(id,at);
         await db.run("DELETE FROM confirm_requests WHERE workspace_id=? AND order_id=? AND kind='PICKUP'",[wid,id]);
         await db.run("UPDATE home_bookings SET state='LINKED',pickup_booking_id=NULL WHERE workspace_id=? AND order_id=? AND state='DISPATCHED' AND NOT EXISTS (SELECT 1 FROM invoice_items i JOIN orders o ON i.order_id=o.id WHERE i.order_id=? AND COALESCE(i.slip_status,o.status)='READY')",[wid,id,id]);

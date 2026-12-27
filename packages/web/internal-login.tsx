@@ -92,7 +92,7 @@ export function InternalLogin({ owner, intro, mark, portal, onSignedIn }: Props)
   return (
     <div className="employee-login login-layout">
       <header>
-        {mark?<div className="ops-brand">{mark} {owner?'Everjoy Network':'Everjoy Laundry'}</div>:<Brand/>}
+        {mark?<div className="ops-brand">{mark} {owner?'LMP Network':'Everjoy Laundry'}</div>:<Brand/>}
         <div className="employee-tools"><LanguagePicker /><ThemePicker /></div>
       </header>
       {intro ?? <LoginScene kind={portal}/>}

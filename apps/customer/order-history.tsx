@@ -40,7 +40,7 @@ export function MyOrders({retail}:{retail:boolean}) {
     </header>
     {day && <button className="link-btn" onClick={()=>{setDay('');setOffset(0)}}>{t('Clear date')}</button>}
     <label className="catalog-search"><Icon name="search" size={20}/>
-      <input type="search" maxLength={80} placeholder={t(retail?'Search order, service or garment':'Search order, card or service')}
+      <input type="search" maxLength={80} placeholder={t(retail?'Search order, card, service or garment':'Search order, card or service')}
         aria-label={t('Search your laundry orders')} value={search} onChange={e=>setSearch(e.target.value)}/>
     </label>
     <div className="customer-filters" role="group" aria-label={t('Order status')}>
@@ -51,8 +51,10 @@ export function MyOrders({retail}:{retail:boolean}) {
     {list.error?<ErrorNote error={list.error} retry={list.reload}/>:list.loading?<Loading/>:!rows.length ?
       <Empty title={t(query || day || group!=='all'?'No matching orders':'No orders yet')}>{t(query || day || group!=='all'?'Try a different search or filter.':'Your laundry history will show up here after your first drop-off.')}</Empty> :
       <ul className="order-cards">
-        {rows.map(o=><li key={o.id}>
-          <button className="past-order" onClick={()=>go('orders/'+(retail?'invoice':'slip')+'/'+o.id)}>
+        {rows.map(o=>{
+          const OrderSummary = retail ? 'div' : 'button';
+          return <li key={o.id}>
+          <OrderSummary className="past-order" onClick={retail ? undefined : ()=>go('orders/slip/'+o.id)}>
             <span className="past-title"><b>{o.order_no}{retail && ' · '+rupees(o.amount)}</b>
               <small>{[when(o.received_at,'date'),o.service_name,retail && plural(o.clothes_count,'piece'),retail && o.weight_kg>0 && kg(o.weight_kg)].filter(Boolean).join(' · ')}</small>
             </span>
@@ -66,12 +68,12 @@ export function MyOrders({retail}:{retail:boolean}) {
                 {o.status==='CANCELLED'?<Icon name="next" size={16}/>:o.payment_status!=='NONE'?<PayPill o={o}/>:<b>{o.amount?rupees(o.amount):t('Free')}</b>}
               </span>
             </>}
-          </button>
+          </OrderSummary>
           {retail && <div className="past-links">
             <button onClick={()=>go('orders/slip/'+o.id)}>{t('Laundry slip')}</button>
             <button onClick={()=>go('orders/invoice/'+o.id)}>{t('Bill & invoice')}</button>
           </div>}
-        </li>)}
+        </li>})}
       </ul>}
     {offset>0 && <Button block onClick={()=>setOffset(offset-pageSize)}>{t('Newer orders')}</Button>}
     {offset+rows.length<total && <Button block onClick={()=>setOffset(offset+pageSize)}>{t('Show older orders')}</Button>}

@@ -1,4 +1,4 @@
-import {SlipList,basketScope} from './slips';
+import {SlipList,basketScope,sameBasketSelection} from './slips';
 import {CardInput} from './basket-card';
 export {DefaultBasketCard} from './basket-card';
 import { useEmployee } from './employee';
@@ -6,7 +6,7 @@ import { OrderChat } from './order-chat';
 import { translate } from './i18n';
 /* Building blocks shared by the staff counter and the admin office. */
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { api, Complaint, Hostel, Order, Plan, Service, Student, Usage } from './api';
+import { api, BasketSlip, Complaint, Hostel, Order, Plan, Service, Student, Usage } from './api';
 import { InvoiceQuote, InvoiceSummary } from './invoice';
 import { GarmentTags } from './garment-tags';
 import { eventLabel } from './order-events';
@@ -216,42 +216,85 @@ type HandoverProps={ refresh?:()=>void; o: Order & Partial<InvoiceQuote>; payFir
 
 export function HandOver(props:HandoverProps){
   const {o}=props;
-  const [choice,setChoice]=useState<string>();
-  if(!o.slips?.length || (isAwaiting(o)&&!o.slips.some(s=>s.received)))return <HandoverForm {...props}/>;
-  const pending=o.slips.filter(s=>s.status!=='DELIVERED');
-  const ready=pending.filter(s=>s.received && s.status==='READY');
-  const selected=ready.filter(s=>choice===s.tag || (choice==='' && ready.length===pending.length));
+  const slips = o.slips ?? [];
+  const pending = slips.filter(s => s.status !== 'DELIVERED');
+  const ready = pending.filter(s => s.received && s.status === 'READY');
   const waiting=o.confirm_requests?.find(r=>r.kind==='PICKUP');
-  if(choice===undefined || !selected.length)return <section className="stack">
-    <h3>Choose what to hand over</h3>
-    <b>{o.student_name} · {o.order_no}</b>
-    {waiting && <small>Code pending for {waiting.slip_tag||'all remaining baskets'}. Sending another code replaces it.</small>}
-    {o.payment_status==='DUE' && <p>Collect the full invoice once, at the first handover.</p>}
-    {ready.length===pending.length && ready.length>1 && <Button tone="primary" onClick={()=>setChoice('')}>{ready.length===o.slips.length?'Whole order':'All remaining'} · {ready.length} baskets</Button>}
-    {pending.map(s=><Button key={s.tag} disabled={s.status!=='READY'||!s.received} onClick={()=>setChoice(s.tag)}>
-      {s.tag} · {s.count} pc · {s.status==='READY'?s.services:s.status.toLowerCase()}
-    </Button>)}
-    {props.onCancel && <Button onClick={props.onCancel}>Back</Button>}
-  </section>;
-  const scoped=basketScope(o,selected);
+  const waitingTags = waiting?.slip_tags ?? (waiting?.slip_tag ? [waiting.slip_tag] : pending.map(s=>s.tag));
+  const [mode, setMode] = useState<'all' | 'selected'>(() =>
+    ready.length === pending.length && (!o.matched_card || ready.length === 1) &&
+    (!waiting || sameBasketSelection(waitingTags, pending.map(s=>s.tag))) ? 'all' : 'selected');
+  const [checked, setChecked] = useState<string[]>(() => waiting ? waitingTags : o.matched_card ? [o.matched_card] : []);
+  const [reviewed, setReviewed] = useState<string[] | null>(null);
+  if(!slips.length || (isAwaiting(o) && !slips.some(s=>s.received))) return <HandoverForm {...props}/>;
+
+  const allReady = pending.length > 0 && ready.length === pending.length;
+  const picked = mode === 'all' ? (allReady ? ready : []) : ready.filter(s=>checked.includes(s.tag));
+  const selected = ready.filter(s=>reviewed?.includes(s.tag));
+  const allLabel = pending.length === slips.length ? 'Whole order' : 'All remaining baskets';
+  if (reviewed && selected.length === reviewed.length) {
+    const scoped = basketScope(o, selected);
+    const resume = waiting && sameBasketSelection(waitingTags, reviewed);
+    const whole = mode === 'all' && selected.length === pending.length;
+    return <section className="stack">
+      <HandoverSummary order={o.order_no} label={whole ? allLabel : 'Selected baskets'} selected={selected} />
+      <Button type="button" tone="plain" onClick={()=>setReviewed(null)}>Change selection</Button>
+      <HandoverForm {...props} key={JSON.stringify(reviewed)}
+        slipTags={resume && !waiting.slip_tags ? undefined : reviewed}
+        slipTag={resume ? waiting.slip_tag ?? undefined : undefined}
+        o={{...scoped, status:'READY', dropoff_needed:0, confirm_requests:resume ? [waiting] : []}}/>
+    </section>;
+  }
+
   return <section className="stack">
-    <Button tone="plain" onClick={()=>setChoice(undefined)}>‹ Change baskets</Button>
-    <HandoverForm {...props} key={choice} slipTag={choice||undefined} o={{...scoped,status:'READY',dropoff_needed:0,
-      confirm_requests:o.confirm_requests?.filter(r=>(r.slip_tag??'')===choice)}}/>
+    <h3>Choose what to hand over</h3>
+    <b>{o.order_no}</b>
+    {waiting && <small>Code pending for {waitingTags.join(', ')}. Requesting a different code replaces it.</small>}
+    {o.payment_status==='DUE' && <p>Collect the full invoice once, at the first handover.</p>}
+    <fieldset className="handover-scope">
+      <legend>Handover scope</legend>
+      <label><input type="radio" name="handover-scope" checked={mode==='all'} onChange={()=>setMode('all')} disabled={!allReady}/>
+        <span><b>{allLabel}</b><small>{allReady ? plural(pending.length, 'basket') : 'Available when every remaining basket is ready'}</small></span>
+      </label>
+      <label><input type="radio" name="handover-scope" checked={mode==='selected'} onChange={()=>setMode('selected')}/>
+        <span><b>Selected baskets</b><small>Choose the cards you’re handing over now.</small></span>
+      </label>
+    </fieldset>
+    <div className="handover-basket-options" role="group" aria-label="Basket cards">
+      {slips.map(s=>{
+        const selectable = ready.includes(s);
+        return <label key={s.tag} className="handover-basket-option">
+          {mode === 'selected' && <input type="checkbox" checked={selectable && checked.includes(s.tag)} disabled={!selectable}
+            onChange={e=>setChecked(e.target.checked ? [...checked,s.tag] : checked.filter(tag=>tag!==s.tag))}/>}
+          <span><b>Card {s.tag}</b><small>{s.services} · {plural(s.count, 'piece')}{s.weight > 0 && ' · '+kg(s.weight)}</small></span>
+          <StatusPill status={s.status} awaiting={!s.received && s.status==='RECEIVED'}/>
+        </label>;
+      })}
+    </div>
+    {picked.length > 0 && <HandoverSummary order={o.order_no} label={mode==='all' ? allLabel : 'Selected baskets'} selected={picked}/>}
+    <Button type="button" tone="primary" block disabled={!picked.length} onClick={()=>setReviewed(picked.map(s=>s.tag).sort())}>Continue to handover</Button>
+    {props.onCancel && <Button onClick={props.onCancel}>Back</Button>}
   </section>;
 }
 
-function HandoverForm({ o, payFirst, onDone, onCancel, isAdmin, refresh,slipTag }:HandoverProps & {slipTag?:string}) {
+function HandoverSummary({order,label,selected}:{order:string;label:string;selected:BasketSlip[]}){
+  return <div className="handover-scope-summary">
+    <b>{label} · {order}</b>
+    <span>Cards {selected.map(s=>s.tag).join(', ')} · {plural(selected.reduce((total,s)=>total+s.count,0), 'piece')}</span>
+  </div>;
+}
+
+function HandoverForm({ o, payFirst, onDone, onCancel, isAdmin, refresh,slipTag,slipTags }:HandoverProps & {slipTag?:string;slipTags?:string[]}) {
   const rules = useSignRules();
   const {driver} = useEmployee();
-  const [count, setCount] = useState(String(o.clothes_count));
-  const [note, setNote] = useState('');
+  const waiting = o.confirm_requests?.find(r => r.kind === 'PICKUP');
+  const [count, setCount] = useState(String(waiting?.returned_count ?? o.clothes_count));
+  const [note, setNote] = useState(waiting?.note ?? '');
   const [verified,setVerified]=useState(false);
-  const [method, setMethod] = useState<'CASH' | 'UPI'>(o.intake_mode || 'CASH');
-  const [ref, setRef] = useState('');
+  const [method, setMethod] = useState<'CASH' | 'UPI'>(waiting?.pay_method === 'UPI' || waiting?.pay_method === 'CASH' ? waiting.pay_method : o.intake_mode || 'CASH');
+  const [ref, setRef] = useState(waiting?.pay_ref ?? '');
   const [override, setOverride] = useState(false);
   const [why, setWhy] = useState('');
-  const waiting = o.confirm_requests?.some(r => r.kind === 'PICKUP');
   const [askCode, setAskCode] = useState(!!waiting);
   const { busy, error, submit } = useFormAction();
   const walkIn = o.customer_kind === 'WALKIN';
@@ -259,7 +302,7 @@ function HandoverForm({ o, payFirst, onDone, onCancel, isAdmin, refresh,slipTag 
   const mismatch = Number(count) !== o.clothes_count;
   const needsPay = o.payment_status === 'DUE';
   const codeNeeded = rules.sign_pickup && !walkIn && !override;
-  const start = { slipTag,returnedCount: Number(count), note: mismatch ? note : '', ...(needsPay ? { payMethod: method, payRef: ref } : {}) };
+  const start = { slipTag:slipTags ?? slipTag,returnedCount: Number(count), note: mismatch ? note : '', ...(needsPay ? { payMethod: method, payRef: ref } : {}) };
 
   const go = async (e: FormEvent) => {
     e.preventDefault();
@@ -272,7 +315,7 @@ function HandoverForm({ o, payFirst, onDone, onCancel, isAdmin, refresh,slipTag 
     <ErrorNote error={translate("Resolve drop-off confirmation in Order details before handing over.")} />
     {onCancel && <Button tone="plain" block onClick={onCancel}>{translate("Back")}</Button>}
   </div>;
-  if (askCode) return <CodeEntry o={o} kind="PICKUP" slipTag={slipTag} start={waiting ? undefined : start} autoStart={!waiting} onDone={onDone} onBack={() => setAskCode(false)} />;
+  if (askCode) return <CodeEntry o={o} kind="PICKUP" slipTag={slipTag} slipTags={slipTags} start={start} autoStart={!waiting} onDone={onDone} onBack={() => setAskCode(false)} />;
 
   return (
     <form className="handover stack" onSubmit={go}>
